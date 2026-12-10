@@ -1,0 +1,80 @@
+{
+  "app": {
+    "name": "WMS",
+    "title": "Quản lý kho"
+  },
+  "common": {
+    "search": "Tìm",
+    "loading": "Đang tải…",
+    "empty": "Chưa có dữ liệu",
+    "prev": "‹ Trước",
+    "next": "Sau ›",
+    "showing": "Hiển thị {from}–{to} / {total}",
+    "yes": "Có",
+    "no": "Không",
+    "soon": "sắp có",
+    "error": "Đã có lỗi"
+  },
+  "language": {
+    "label": "Ngôn ngữ",
+    "vi": "Tiếng Việt",
+    "en": "English"
+  },
+  "nav": {
+    "overview": "Tổng quan",
+    "dashboard": "Dashboard",
+    "inbound": "Nhập kho",
+    "inboundOrders": "Phiếu nhập",
+    "receipts": "Nhận hàng",
+    "returns": "Trả hàng",
+    "outbound": "Xuất kho",
+    "outboundOrders": "Đơn xuất",
+    "waves": "Đợt soạn hàng",
+    "packing": "Đóng gói",
+    "shipments": "Chuyến giao",
+    "inventory": "Tồn kho",
+    "stock": "Tra cứu tồn",
+    "ledger": "Sổ giao dịch",
+    "counts": "Kiểm kê",
+    "adjustments": "Điều chỉnh",
+    "tasks": "Tác vụ",
+    "taskBoard": "Điều phối tác vụ",
+    "master": "Dữ liệu gốc",
+    "products": "Sản phẩm",
+    "locations": "Vị trí",
+    "partners": "Đối tác",
+    "system": "Hệ thống",
+    "users": "Người dùng",
+    "settings": "Cấu hình",
+    "logout": "Đăng xuất"
+  },
+  "login": {
+    "title": "Đăng nhập",
+    "username": "Tên đăng nhập",
+    "password": "Mật khẩu",
+    "submit": "Đăng nhập",
+    "submitting": "Đang đăng nhập…"
+  },
+  "dashboard": {
+    "title": "Tổng quan",
+    "welcome": "Xin chào, {name}",
+    "warehouses": "{count, plural, other {Bạn được làm việc ở # kho}}",
+    "placeholder": "Các ô số liệu (đơn chờ xử lý, tác vụ đang chờ, cảnh báo tồn) sẽ hiện ở đây khi có API /dashboard/summary.",
+    "today": "Hôm nay: {date}"
+  },
+  "products": {
+    "title": "Sản phẩm",
+    "searchPlaceholder": "SKU, tên, barcode",
+    "sku": "SKU",
+    "name": "Tên sản phẩm",
+    "barcode": "Barcode",
+    "tracking": "Quản lý",
+    "lot": "Lô",
+    "expiry": "HSD",
+    "serial": "Serial",
+    "minStock": "Tồn tối thiểu",
+    "status": "Trạng thái",
+    "active": "Đang dùng",
+    "inactive": "Ngừng dùng"
+  }
+}

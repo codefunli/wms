@@ -1,0 +1,80 @@
+{
+  "app": {
+    "name": "WMS",
+    "title": "Warehouse management"
+  },
+  "common": {
+    "search": "Search",
+    "loading": "Loading…",
+    "empty": "No data yet",
+    "prev": "‹ Prev",
+    "next": "Next ›",
+    "showing": "Showing {from}–{to} of {total}",
+    "yes": "Yes",
+    "no": "No",
+    "soon": "soon",
+    "error": "Something went wrong"
+  },
+  "language": {
+    "label": "Language",
+    "vi": "Tiếng Việt",
+    "en": "English"
+  },
+  "nav": {
+    "overview": "Overview",
+    "dashboard": "Dashboard",
+    "inbound": "Inbound",
+    "inboundOrders": "Inbound orders",
+    "receipts": "Receiving",
+    "returns": "Returns",
+    "outbound": "Outbound",
+    "outboundOrders": "Outbound orders",
+    "waves": "Pick waves",
+    "packing": "Packing",
+    "shipments": "Shipments",
+    "inventory": "Inventory",
+    "stock": "Stock lookup",
+    "ledger": "Stock ledger",
+    "counts": "Stock counts",
+    "adjustments": "Adjustments",
+    "tasks": "Tasks",
+    "taskBoard": "Task board",
+    "master": "Master data",
+    "products": "Products",
+    "locations": "Locations",
+    "partners": "Partners",
+    "system": "System",
+    "users": "Users",
+    "settings": "Settings",
+    "logout": "Sign out"
+  },
+  "login": {
+    "title": "Sign in",
+    "username": "Username",
+    "password": "Password",
+    "submit": "Sign in",
+    "submitting": "Signing in…"
+  },
+  "dashboard": {
+    "title": "Overview",
+    "welcome": "Hi, {name}",
+    "warehouses": "{count, plural, one {You work in # warehouse} other {You work in # warehouses}}",
+    "placeholder": "Metric tiles (open orders, open tasks, stock alerts) will appear here once the /dashboard/summary API exists.",
+    "today": "Today: {date}"
+  },
+  "products": {
+    "title": "Products",
+    "searchPlaceholder": "SKU, name, barcode",
+    "sku": "SKU",
+    "name": "Product name",
+    "barcode": "Barcode",
+    "tracking": "Tracking",
+    "lot": "Lot",
+    "expiry": "Expiry",
+    "serial": "Serial",
+    "minStock": "Min stock",
+    "status": "Status",
+    "active": "Active",
+    "inactive": "Inactive"
+  }
+}

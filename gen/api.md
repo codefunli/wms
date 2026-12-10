@@ -1,0 +1,476 @@
+## 7. Thiết kế API
+
+API REST, tài liệu hóa bằng OpenAPI 3 (springdoc-openapi). Swagger UI tại `/swagger-ui.html`; frontend sinh client TypeScript từ `/v3/api-docs`.
+
+### 7.1. Quy ước chung
+
+| Chủ đề | Quy ước |
+|---|---|
+| Đường dẫn gốc | `/api/v1`. Tài nguyên dạng danh từ số nhiều, `kebab-case`: `/inbound-orders`, `/cycle-counts` |
+| Định dạng | JSON, tên trường `camelCase`. Ngày `yyyy-MM-dd`, thời điểm ISO-8601 có múi giờ (`2026-12-10T08:30:00+07:00`) |
+| Số lượng | Kiểu `BigDecimal`, tối đa 3 chữ số thập phân. Trong JSON gửi dạng số, không gửi dạng chuỗi |
+| Xác thực | `Authorization: Bearer <accessToken>`. Access token sống 15 phút, refresh token sống 7 ngày (lưu trong cookie `HttpOnly`) |
+| Phân quyền | Mỗi endpoint gắn một quyền (`@PreAuthorize("hasAuthority('INBOUND_RECEIVE')")`). Cột "Quyền" ở các bảng dưới là mã trong bảng `permissions` |
+| Phạm vi kho | Dữ liệu theo kho bắt buộc có `warehouseId` (trong query khi đọc, trong body khi tạo). Server kiểm tra `user_warehouses`; sai kho trả `403 WAREHOUSE_FORBIDDEN` |
+| CRUD chuẩn | `GET /x` (danh sách), `GET /x/{id}`, `POST /x`, `PUT /x/{id}`, `DELETE /x/{id}`. Dữ liệu gốc: `DELETE` là xóa mềm (đặt `isActive=false`) |
+| Hành động nghiệp vụ | `POST /x/{id}/<động-từ>`, ví dụ `POST /inbound-orders/{id}/confirm`. Không đổi trạng thái qua `PUT` |
+| Chứng từ có dòng | Tạo cả phiếu và dòng trong một request. Chỉ sửa được khi ở `DRAFT`; `PUT` thay toàn bộ danh sách dòng |
+| Phân trang | Query `page` (từ 0), `size` (mặc định 20, tối đa 200), `sort=field,asc\|desc`. Response dạng `PageResponse` (mục 7.3) |
+| Lọc | Query param theo tên trường: `status=DRAFT,CONFIRMED` (nhiều giá trị cách bằng dấu phẩy), `fromDate`, `toDate`, `q` (tìm theo mã hoặc tên) |
+| Khóa lạc quan | Bản ghi trả về có `version`. `PUT` và các hành động trên chứng từ gửi lại `version`; lệch thì trả `409 VERSION_CONFLICT` |
+| Chống gửi trùng | Hành động quét mã và xác nhận trên PDA gửi header `Idempotency-Key: <uuid>`. Server lưu kết quả 24 giờ (Redis); gửi lại cùng key thì trả lại kết quả cũ, không ghi tồn hai lần |
+| Ngôn ngữ | Client gửi `Accept-Language: vi` hoặc `en` (mặc định `vi`). Server dịch `title`, `detail`, `errors[].message`, nhãn trong `/lookups/enums`, phiếu in PDF và tiêu đề cột file Excel. `code`, giá trị enum và dữ liệu gốc (tên sản phẩm, đối tác) **không** đổi theo ngôn ngữ |
+| Lỗi | Chuẩn RFC 7807 `application/problem+json`, có thêm trường `code` (mục 7.2) |
+| Xuất file | Endpoint báo cáo nhận `format=xlsx\|pdf`, trả file với `Content-Disposition: attachment` |
+| Đánh số chứng từ | Server tự sinh: `PN-20261210-0001` (nhập), `PX-…` (xuất), `NH-…` (nhận hàng), `KK-…` (kiểm kê), `DC-…` (điều chỉnh), `TS-…` (tác vụ), `DS-…` (đợt soạn), `GH-…` (chuyến giao), `TH-…` (trả hàng), `GD-…` (giao dịch tồn kho) |
+
+### 7.2. Mã lỗi
+
+| HTTP | `code` | Khi nào |
+|---|---|---|
+| 400 | `VALIDATION_ERROR` | Dữ liệu vào sai; `errors[]` liệt kê theo trường |
+| 401 | `UNAUTHORIZED` / `TOKEN_EXPIRED` | Chưa đăng nhập / token hết hạn (frontend gọi refresh) |
+| 403 | `FORBIDDEN` / `WAREHOUSE_FORBIDDEN` | Thiếu quyền / không được thao tác ở kho này |
+| 404 | `NOT_FOUND` | Không có bản ghi |
+| 404 | `BARCODE_NOT_FOUND` | Mã quét không khớp sản phẩm hoặc vị trí nào |
+| 409 | `VERSION_CONFLICT` | Bản ghi đã bị người khác sửa |
+| 409 | `DUPLICATE_CODE` | Trùng mã (SKU, mã vị trí, số chứng từ…) |
+| 409 | `INVALID_STATE` | Hành động không hợp lệ với trạng thái hiện tại (ví dụ giao đơn chưa đóng gói) |
+| 422 | `INSUFFICIENT_STOCK` | Không đủ tồn khả dụng để phân bổ hoặc chuyển |
+| 422 | `OVER_RECEIPT` | Nhận vượt số dự kiến quá ngưỡng cho phép |
+| 422 | `WRONG_LOCATION` / `WRONG_PRODUCT` / `WRONG_LOT` | Quét sai vị trí, sản phẩm hoặc lô so với tác vụ |
+| 422 | `LOCATION_BLOCKED` / `LOCATION_FULL` | Vị trí bị khóa / vượt sức chứa |
+| 422 | `LOT_REQUIRED` / `EXPIRY_REQUIRED` | SKU có theo dõi lô hoặc hạn dùng nhưng không nhập |
+| 422 | `LOT_EXPIRED` | Lô đã hết hạn, không được phân bổ |
+| 422 | `LOT_EXPIRY_MISMATCH` | Lô đã tồn tại với hạn dùng khác hạn vừa nhập |
+| 409 | `REQUEST_IN_PROGRESS` | Request cùng `Idempotency-Key` đang được xử lý |
+| 422 | `IDEMPOTENCY_KEY_REUSED` | Dùng lại `Idempotency-Key` cho một request có nội dung khác |
+| 422 | `APPROVAL_SELF` | Người tạo phiếu điều chỉnh tự duyệt phiếu của mình |
+
+Ví dụ:
+
+```json
+{
+  "type": "https://wms.local/errors/insufficient-stock",
+  "title": "Không đủ tồn khả dụng",
+  "status": 422,
+  "code": "INSUFFICIENT_STOCK",
+  "detail": "SKU SP-001 cần 120, khả dụng 80",
+  "instance": "/api/v1/outbound-orders/58/allocate",
+  "traceId": "9f2c1e7a4b",
+  "errors": [{ "field": "lines[0].orderedQty", "message": "Thiếu 40" }]
+}
+```
+
+### 7.3. Mẫu dữ liệu dùng chung
+
+```json
+// PageResponse<T>
+{ "content": [ ... ], "page": 0, "size": 20, "totalElements": 135, "totalPages": 7 }
+
+// Tham chiếu rút gọn, dùng trong mọi response có khóa ngoại
+{ "id": 12, "code": "SP-001", "name": "Nước suối 500ml" }
+```
+
+Response của chứng từ luôn trả kèm `id`, `xxxNo`, `status`, `version`, `createdAt`, `createdBy` (tham chiếu rút gọn) và `allowedActions` (danh sách hành động người dùng hiện tại được làm, ví dụ `["confirm","cancel"]`) để frontend bật/tắt nút mà không phải lặp lại logic trạng thái.
+
+### 7.4. Danh sách endpoint
+
+Ký hiệu cột **Mã CN** là mã chức năng ở mục 3. Đường dẫn đều nằm dưới `/api/v1`.
+
+#### 7.4.1. Xác thực và người dùng
+
+| Method | Path | Mô tả | Quyền | Mã CN |
+|---|---|---|---|---|
+| POST | `/auth/login` | Đăng nhập, trả access token, đặt cookie refresh token | công khai | SYS-01 |
+| POST | `/auth/refresh` | Cấp access token mới từ refresh token | công khai | SYS-01 |
+| POST | `/auth/logout` | Thu hồi refresh token | đã đăng nhập | SYS-01 |
+| GET | `/auth/me` | Thông tin người dùng, quyền, danh sách kho được gán | đã đăng nhập | SYS-02 |
+| PUT | `/auth/me/password` | Đổi mật khẩu | đã đăng nhập | SYS-01 |
+| PUT | `/auth/me/preferences` | Lưu ngôn ngữ (`locale`: `vi` / `en`) và kho mặc định | đã đăng nhập | SYS-07 |
+| GET / POST | `/users` | Danh sách / tạo người dùng | `USER_MANAGE` | SYS-02 |
+| GET / PUT | `/users/{id}` | Xem / sửa | `USER_MANAGE` | SYS-02 |
+| PUT | `/users/{id}/roles` | Gán vai trò (`roleIds[]`) | `USER_MANAGE` | SYS-02 |
+| PUT | `/users/{id}/warehouses` | Gán kho (`warehouseIds[]`) | `USER_MANAGE` | SYS-02 |
+| POST | `/users/{id}/lock`, `/unlock`, `/reset-password` | Khóa, mở khóa, đặt lại mật khẩu | `USER_MANAGE` | SYS-01 |
+| GET / POST / PUT | `/roles`, `/roles/{id}` | Quản lý vai trò | `ROLE_MANAGE` | SYS-02 |
+| PUT | `/roles/{id}/permissions` | Gán quyền (`permissionIds[]`) | `ROLE_MANAGE` | SYS-02 |
+| GET | `/permissions` | Danh sách quyền, nhóm theo module | `ROLE_MANAGE` | SYS-02 |
+
+#### 7.4.2. Dữ liệu gốc
+
+| Method | Path | Mô tả | Quyền | Mã CN |
+|---|---|---|---|---|
+| CRUD | `/categories` | Danh mục | `MASTER_VIEW` / `MASTER_EDIT` | MD-04 |
+| GET | `/categories/tree` | Cây danh mục | `MASTER_VIEW` | MD-04 |
+| CRUD | `/uoms` | Đơn vị tính | `MASTER_VIEW` / `MASTER_EDIT` | MD-02 |
+| CRUD | `/products` | Sản phẩm; lọc `q`, `categoryId`, `isActive`, `trackLot` | `MASTER_VIEW` / `MASTER_EDIT` | MD-01, MD-03 |
+| GET / PUT | `/products/{id}/uoms` | Xem / thay danh sách đơn vị quy đổi | `MASTER_VIEW` / `MASTER_EDIT` | MD-02 |
+| GET | `/products/lookup?barcode=` | **Quét mã:** trả sản phẩm + đơn vị + hệ số quy đổi ứng với barcode | `MASTER_VIEW` | MD-01 |
+| POST | `/products/import` | Import Excel (multipart); trả số dòng thành công và lỗi từng dòng | `MASTER_EDIT` | MD-07 |
+| GET | `/products/import/template` | Tải file Excel mẫu | `MASTER_VIEW` | MD-07 |
+| CRUD | `/partners` | Đối tác; lọc `type=SUPPLIER\|CUSTOMER\|CARRIER` | `MASTER_VIEW` / `MASTER_EDIT` | MD-06 |
+| CRUD | `/warehouses` | Kho | `WAREHOUSE_MANAGE` | MD-05 |
+| CRUD | `/warehouses/{id}/zones` | Khu trong kho | `WAREHOUSE_MANAGE` | MD-05 |
+| CRUD | `/locations` | Vị trí; lọc `warehouseId`, `zoneId`, `status`, `q` | `MASTER_VIEW` / `WAREHOUSE_MANAGE` | MD-05 |
+| POST | `/locations/bulk` | Sinh hàng loạt theo dải: dãy A–C, kệ 01–10, tầng 1–4, ô 01–05 | `WAREHOUSE_MANAGE` | MD-05 |
+| GET | `/locations/lookup?warehouseId=&code=` | **Quét mã** vị trí | `MASTER_VIEW` | MD-05 |
+| POST | `/locations/{id}/block`, `/unblock` | Khóa / mở vị trí | `WAREHOUSE_MANAGE` | MD-05 |
+| GET | `/lots` | Lô; lọc `productId`, `expiryBefore`, `status` | `MASTER_VIEW` | IN-03 |
+| PUT | `/lots/{id}` | Sửa ngày sản xuất, hạn dùng, trạng thái (`HOLD`) | `INVENTORY_ADJUST` | IN-03 |
+
+#### 7.4.3. Nhập kho và trả hàng
+
+| Method | Path | Mô tả | Quyền | Mã CN |
+|---|---|---|---|---|
+| GET / POST | `/inbound-orders` | Danh sách / tạo phiếu nhập kèm dòng | `INBOUND_VIEW` / `INBOUND_EDIT` | IN-01 |
+| GET / PUT / DELETE | `/inbound-orders/{id}` | Xem / sửa / xóa (chỉ `DRAFT`) | `INBOUND_VIEW` / `INBOUND_EDIT` | IN-01 |
+| POST | `/inbound-orders/{id}/confirm` | `DRAFT` → `CONFIRMED` | `INBOUND_EDIT` | IN-01 |
+| POST | `/inbound-orders/{id}/cancel` | Hủy (khi chưa nhận hàng) | `INBOUND_EDIT` | IN-01 |
+| POST | `/inbound-orders/{id}/close` | Đóng phiếu dù còn thiếu hàng → `COMPLETED` | `INBOUND_EDIT` | IN-02 |
+| POST | `/inbound-orders/{id}/receipts` | Bắt đầu một lần nhận hàng (chọn cửa nhận) | `INBOUND_RECEIVE` | IN-02 |
+| GET | `/receipts`, `/receipts/{id}` | Danh sách / chi tiết lần nhận | `INBOUND_VIEW` | IN-02 |
+| POST | `/receipts/{id}/scan` | **Quét nhận một mặt hàng** (barcode, số lượng, lô, hạn dùng) | `INBOUND_RECEIVE` | IN-02, IN-03 |
+| DELETE | `/receipts/{id}/lines/{lineId}` | Xóa dòng quét nhầm (khi lần nhận chưa hoàn tất) | `INBOUND_RECEIVE` | IN-02 |
+| PUT | `/receipts/{id}/lines/{lineId}/qc` | Ghi kết quả QC: `PASSED`, `FAILED`, `QUARANTINE` | `INBOUND_QC` | IN-04 |
+| POST | `/receipts/{id}/complete` | Hoàn tất lần nhận, **sinh tác vụ cất hàng** | `INBOUND_RECEIVE` | IN-02, IN-05 |
+| GET | `/putaway/suggestions?warehouseId=&productId=&lotId=&qty=` | Gợi ý 3 vị trí cất hàng | `INBOUND_RECEIVE` | IN-05 |
+| GET | `/receipts/{id}/labels?format=pdf` | In nhãn hàng / pallet | `INBOUND_RECEIVE` | IN-07 |
+| CRUD | `/return-orders` | Phiếu trả hàng | `RETURN_VIEW` / `RETURN_EDIT` | IN-08 |
+| POST | `/return-orders/{id}/receive` | Nhận hàng trả về khu cách ly | `RETURN_EDIT` | IN-08 |
+| POST | `/return-orders/{id}/inspect` | Ghi tình trạng và cách xử lý từng dòng | `RETURN_EDIT` | IN-08 |
+| POST | `/return-orders/{id}/close` | Thực hiện xử lý: nhập lại kho / hủy / trả NCC | `RETURN_EDIT` | IN-08 |
+
+#### 7.4.4. Tồn kho, kiểm kê, điều chỉnh
+
+| Method | Path | Mô tả | Quyền | Mã CN |
+|---|---|---|---|---|
+| GET | `/inventory/balances` | Tồn chi tiết; lọc `warehouseId`, `productId`, `locationId`, `lotId`, `status`, `expiryBefore`, `availableOnly` | `INVENTORY_VIEW` | INV-01 |
+| GET | `/inventory/summary` | Tồn gộp theo sản phẩm (thực tế, đã giữ, khả dụng, số vị trí) | `INVENTORY_VIEW` | INV-01 |
+| GET | `/inventory/by-location/{locationId}` | Hàng đang nằm ở một vị trí (dùng khi quét vị trí trên PDA) | `INVENTORY_VIEW` | INV-01 |
+| GET | `/inventory/transactions` | Sổ giao dịch; lọc `productId`, `locationId`, `txnType`, `refType`, `refId`, `fromDate`, `toDate`, `performedBy` | `INVENTORY_VIEW` | INV-02 |
+| POST | `/inventory/moves` | Chuyển vị trí (từ, đến, sản phẩm, lô, số lượng) | `INVENTORY_MOVE` | INV-03 |
+| POST | `/inventory/status-changes` | Đổi trạng thái tồn (ví dụ `AVAILABLE` → `QUARANTINE`) | `INVENTORY_ADJUST` | INV-05 |
+| GET | `/inventory/alerts` | Cảnh báo; `type=LOW_STOCK\|EXPIRING\|SLOW_MOVING`, `days` | `INVENTORY_VIEW` | INV-08 |
+| GET / POST | `/cycle-counts` | Danh sách / lập phiếu kiểm kê (theo khu, vị trí, sản phẩm hoặc toàn kho) | `COUNT_VIEW` / `COUNT_MANAGE` | INV-06 |
+| GET | `/cycle-counts/{id}` | Chi tiết kèm dòng; kiểm mù thì ẩn `systemQty` với người đếm | `COUNT_VIEW` | INV-06 |
+| POST | `/cycle-counts/{id}/start` | Chụp số tồn vào dòng, sinh tác vụ `COUNT` | `COUNT_MANAGE` | INV-06 |
+| POST | `/cycle-counts/{id}/count` | **Quét đếm:** vị trí, sản phẩm, lô, số đếm được | `COUNT_EXECUTE` | INV-06 |
+| POST | `/cycle-counts/{id}/lines/{lineId}/recount` | Yêu cầu đếm lại một dòng | `COUNT_MANAGE` | INV-06 |
+| POST | `/cycle-counts/{id}/submit` | Chuyển sang `REVIEW`, tính chênh lệch | `COUNT_MANAGE` | INV-06 |
+| POST | `/cycle-counts/{id}/complete` | Hoàn tất, **sinh phiếu điều chỉnh** cho các dòng lệch | `COUNT_MANAGE` | INV-06, INV-07 |
+| GET / POST | `/stock-adjustments` | Danh sách / tạo phiếu điều chỉnh | `INVENTORY_VIEW` / `INVENTORY_ADJUST` | INV-07 |
+| GET / PUT | `/stock-adjustments/{id}` | Xem / sửa (khi `DRAFT`) | `INVENTORY_VIEW` / `INVENTORY_ADJUST` | INV-07 |
+| POST | `/stock-adjustments/{id}/submit` | Gửi duyệt | `INVENTORY_ADJUST` | INV-07 |
+| POST | `/stock-adjustments/{id}/approve` | Duyệt, **ghi sổ tồn** | `ADJUST_APPROVE` | INV-07 |
+| POST | `/stock-adjustments/{id}/reject` | Từ chối (bắt buộc lý do) | `ADJUST_APPROVE` | INV-07 |
+| POST | `/transfers` | Chuyển kho: tạo đồng thời đơn xuất ở kho đi và phiếu nhập ở kho đến | `TRANSFER_CREATE` | INV-04 |
+
+#### 7.4.5. Xuất kho
+
+| Method | Path | Mô tả | Quyền | Mã CN |
+|---|---|---|---|---|
+| GET / POST | `/outbound-orders` | Danh sách / tạo đơn xuất kèm dòng | `OUTBOUND_VIEW` / `OUTBOUND_EDIT` | OUT-01 |
+| GET / PUT / DELETE | `/outbound-orders/{id}` | Xem / sửa / xóa (chỉ `DRAFT`) | `OUTBOUND_VIEW` / `OUTBOUND_EDIT` | OUT-01 |
+| POST | `/outbound-orders/{id}/confirm` | `DRAFT` → `CONFIRMED` | `OUTBOUND_EDIT` | OUT-01 |
+| POST | `/outbound-orders/{id}/allocate` | **Phân bổ và giữ tồn**; `strategy` tùy chọn, mặc định theo cấu hình SKU | `OUTBOUND_ALLOCATE` | OUT-02 |
+| POST | `/outbound-orders/allocate` | Phân bổ nhiều đơn (`orderIds[]`), theo thứ tự ưu tiên | `OUTBOUND_ALLOCATE` | OUT-02 |
+| POST | `/outbound-orders/{id}/deallocate` | Giải phóng tồn đã giữ (khi chưa soạn) | `OUTBOUND_ALLOCATE` | OUT-02 |
+| POST | `/outbound-orders/{id}/cancel` | Hủy đơn: giải phóng giữ tồn, hủy tác vụ, sinh tác vụ trả hàng đã soạn về kệ | `OUTBOUND_EDIT` | OUT-08 |
+| GET / POST | `/waves` | Danh sách / tạo đợt soạn (`orderIds[]` hoặc tiêu chí lọc) | `WAVE_MANAGE` | OUT-03 |
+| GET | `/waves/{id}` | Chi tiết đợt và tiến độ | `OUTBOUND_VIEW` | OUT-03 |
+| POST | `/waves/{id}/release` | Phát hành: **sinh tác vụ `PICK`** đã sắp theo lộ trình | `WAVE_MANAGE` | OUT-03, OUT-04 |
+| GET | `/waves/{id}/pick-list?format=pdf` | In danh sách soạn hàng | `OUTBOUND_VIEW` | OUT-04 |
+| POST | `/outbound-orders/{id}/packages` | Mở thùng mới cho đơn | `OUTBOUND_PACK` | OUT-06 |
+| POST | `/packages/{id}/scan` | **Quét hàng vào thùng** (barcode, số lượng, lô) | `OUTBOUND_PACK` | OUT-06 |
+| DELETE | `/packages/{id}/items/{itemId}` | Bỏ hàng khỏi thùng (khi thùng chưa đóng) | `OUTBOUND_PACK` | OUT-06 |
+| POST | `/packages/{id}/close` | Đóng thùng, nhập cân nặng | `OUTBOUND_PACK` | OUT-06 |
+| GET | `/packages/{id}/label?format=pdf` | In nhãn thùng / phiếu đóng gói | `OUTBOUND_PACK` | OUT-06 |
+| GET / POST | `/shipments` | Danh sách / tạo chuyến giao (đơn vị vận chuyển) | `SHIPMENT_VIEW` / `SHIPMENT_MANAGE` | OUT-07 |
+| POST | `/shipments/{id}/packages` | Thêm thùng vào chuyến (`packageIds[]` hoặc quét mã thùng) | `SHIPMENT_MANAGE` | OUT-07 |
+| PUT | `/shipments/{id}` | Cập nhật mã vận đơn | `SHIPMENT_MANAGE` | OUT-07 |
+| POST | `/shipments/{id}/ship` | **Xác nhận xuất:** trừ tồn, ghi sổ, đơn → `SHIPPED` | `SHIPMENT_MANAGE` | OUT-07 |
+
+#### 7.4.6. Tác vụ kho (dùng chủ yếu trên PDA)
+
+| Method | Path | Mô tả | Quyền | Mã CN |
+|---|---|---|---|---|
+| GET | `/tasks` | Danh sách; lọc `warehouseId`, `taskType`, `status`, `assignedTo`, `zoneId`, `refType`, `refId` | `TASK_VIEW` | TSK-01 |
+| GET | `/tasks/my` | Tác vụ đang giao cho tôi | `TASK_EXECUTE` | TSK-02 |
+| POST | `/tasks/next?taskType=` | Nhận tác vụ tiếp theo phù hợp (ưu tiên, gần khu đang đứng) | `TASK_EXECUTE` | TSK-02 |
+| POST | `/tasks/{id}/claim` | Tự nhận một tác vụ | `TASK_EXECUTE` | TSK-02 |
+| POST | `/tasks/{id}/assign` | Quản lý giao cho nhân viên (`userId`) | `TASK_ASSIGN` | TSK-02 |
+| POST | `/tasks/{id}/start` | Bắt đầu làm | `TASK_EXECUTE` | TSK-03 |
+| POST | `/tasks/{id}/confirm` | **Xác nhận** sau khi quét vị trí, sản phẩm, lô, số lượng; làm từng phần được | `TASK_EXECUTE` | TSK-03, IN-06, OUT-04 |
+| POST | `/tasks/{id}/short` | Báo thiếu hàng ở vị trí (tác vụ `PICK`): hệ thống phân bổ lại hoặc báo quản lý | `TASK_EXECUTE` | OUT-05 |
+| POST | `/tasks/{id}/release` | Trả tác vụ về hàng đợi | `TASK_EXECUTE` | TSK-02 |
+| POST | `/tasks/{id}/cancel` | Hủy tác vụ | `TASK_ASSIGN` | TSK-01 |
+| POST | `/tasks/replenishment/generate` | Sinh tác vụ bổ sung hàng cho khu soạn hàng (job định kỳ cũng gọi) | `TASK_ASSIGN` | TSK-04 |
+
+#### 7.4.7. Báo cáo và hệ thống
+
+| Method | Path | Mô tả | Quyền | Mã CN |
+|---|---|---|---|---|
+| GET | `/dashboard/summary?warehouseId=` | Các chỉ số dashboard | `REPORT_VIEW` | RPT-01 |
+| GET | `/reports/stock-movement` | Nhập – xuất – tồn theo kỳ (`fromDate`, `toDate`, `groupBy=product\|category`) | `REPORT_VIEW` | RPT-02 |
+| GET | `/reports/abc` | Phân loại ABC theo số lượng hoặc lượt xuất | `REPORT_VIEW` | RPT-03 |
+| GET | `/reports/expiring` | Hàng sắp hết hạn (`days`) | `REPORT_VIEW` | RPT-03 |
+| GET | `/reports/slow-moving` | Hàng không xuất trong `days` ngày | `REPORT_VIEW` | RPT-03 |
+| GET | `/reports/inventory-accuracy` | Độ chính xác tồn kho sau kiểm kê | `REPORT_VIEW` | RPT-04 |
+| GET | `/reports/on-time-shipping` | Tỷ lệ giao đúng hạn | `REPORT_VIEW` | RPT-04 |
+| GET | `/reports/productivity` | Năng suất theo nhân viên, loại tác vụ | `REPORT_VIEW` | RPT-04, TSK-05 |
+| GET | `/audit-logs` | Nhật ký; lọc `userId`, `entityType`, `entityId`, `fromDate`, `toDate` | `AUDIT_VIEW` | SYS-03 |
+| GET / PUT | `/settings` | Cấu hình (chiến lược xuất mặc định, ngưỡng nhận vượt, ngày cảnh báo hết hạn…) | `SETTINGS_MANAGE` | SYS-04 |
+| GET | `/lookups/enums` | Toàn bộ danh sách giá trị trạng thái và loại, kèm nhãn theo `Accept-Language` | đã đăng nhập | SYS-07 |
+
+Mọi endpoint báo cáo nhận thêm `format=xlsx|pdf` để xuất file (RPT-05).
+
+#### 7.4.8. Realtime (WebSocket / STOMP)
+
+Kết nối `wss://<host>/ws` (STOMP), xác thực bằng access token trong header `CONNECT`.
+
+| Kênh | Nội dung | Mã CN |
+|---|---|---|
+| `/topic/warehouses/{id}/tasks` | Tác vụ mới, tác vụ đổi trạng thái (cập nhật bảng điều phối) | SYS-05 |
+| `/topic/warehouses/{id}/alerts` | Cảnh báo tồn thấp, hàng sắp hết hạn | SYS-05 |
+| `/user/queue/notifications` | Thông báo riêng: được giao tác vụ, phiếu điều chỉnh được duyệt hoặc từ chối | SYS-05 |
+
+#### 7.4.9. Tích hợp (giai đoạn 4)
+
+| Method | Path | Mô tả |
+|---|---|---|
+| POST | `/integrations/inbound-orders` | ERP đẩy phiếu nhập; trùng `externalRef` thì cập nhật thay vì tạo mới |
+| POST | `/integrations/outbound-orders` | ERP / sàn TMĐT đẩy đơn xuất |
+| GET | `/integrations/inventory?updatedSince=` | Hệ thống ngoài lấy tồn khả dụng |
+| CRUD | `/webhooks` | Đăng ký webhook cho sự kiện `inbound.received`, `outbound.shipped`, `inventory.changed` |
+
+Xác thực bằng API key (`X-API-Key`) cấp cho từng hệ thống, không dùng JWT của người dùng.
+
+### 7.5. Ảnh hưởng dữ liệu của các API thay đổi tồn kho
+
+Mọi API dưới đây chạy trong **một transaction** và đều đi qua `InventoryService`. Đây là danh sách duy nhất các chỗ được phép thay đổi `inventory_balances`.
+
+| API | `inventory_balances` | `inventory_transactions` | Bảng khác |
+|---|---|---|---|
+| `POST /receipts/{id}/scan` | + `qty_on_hand` tại vị trí nhận (trạng thái `QUARANTINE` nếu SKU cần QC, ngược lại `AVAILABLE`) | `RECEIPT` | Thêm `receipt_lines`; tạo `lots` nếu chưa có; cộng `inbound_order_lines.received_qty`; phiếu → `RECEIVING` |
+| `PUT /receipts/{id}/lines/{lineId}/qc` | Đổi trạng thái `QUARANTINE` → `AVAILABLE` hoặc `DAMAGED` | `STATUS_CHANGE` | `receipt_lines.qc_status` |
+| `POST /receipts/{id}/complete` | — | — | Sinh `tasks` `PUTAWAY`; phiếu → `RECEIVED` nếu đủ hàng |
+| `POST /tasks/{id}/confirm` (PUTAWAY, MOVE, REPLENISH) | − vị trí nguồn, + vị trí đích | `PUTAWAY` / `MOVE` | `tasks.done_qty`, trạng thái |
+| `POST /inventory/moves` | − nguồn, + đích | `MOVE` | — |
+| `POST /inventory/status-changes` | Chuyển giữa các dòng trạng thái | `STATUS_CHANGE` | — |
+| `POST /outbound-orders/{id}/allocate` | + `qty_reserved` | — | Thêm `reservations`; `allocated_qty`; đơn → `ALLOCATED` |
+| `POST /outbound-orders/{id}/deallocate` | − `qty_reserved` | — | `reservations` → `RELEASED` |
+| `POST /tasks/{id}/confirm` (PICK) | − tại vị trí lưu trữ (cả `qty_on_hand` và `qty_reserved`), + tại khu đóng gói (`qty_on_hand` và `qty_reserved`) | `PICK` | `reservations` → `PICKED`, trỏ sang dòng tồn ở khu đóng gói; `picked_qty`; đơn → `PICKING` / `PICKED` |
+| `POST /tasks/{id}/short` | − `qty_reserved` phần thiếu; dòng tồn chuyển `HOLD` chờ kiểm | `STATUS_CHANGE` | Phân bổ lại; sinh `cycle_counts` loại `SPOT` cho vị trí |
+| `POST /shipments/{id}/ship` | − `qty_on_hand` và − `qty_reserved` tại khu đóng gói | `SHIP` | `shipped_qty`; đơn → `SHIPPED`; chuyến → `SHIPPED` |
+| `POST /stock-adjustments/{id}/approve` | ± `qty_on_hand` theo `qty_diff` | `ADJUST_IN` / `ADJUST_OUT` | Phiếu → `APPROVED` |
+| `POST /return-orders/{id}/close` | + tồn (nhập lại) hoặc không đổi (hủy) | `RETURN` | Phiếu → `CLOSED` |
+
+### 7.6. Mẫu request / response các API lõi
+
+#### Đăng nhập
+
+```http
+POST /api/v1/auth/login
+{ "username": "thukho01", "password": "••••••" }
+```
+
+```json
+200 OK
+Set-Cookie: refresh_token=...; HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth
+{
+  "accessToken": "eyJhbGciOi...",
+  "expiresIn": 900,
+  "user": {
+    "id": 5, "username": "thukho01", "fullName": "Nguyễn Văn A", "locale": "vi",
+    "roles": ["STOREKEEPER"],
+    "permissions": ["INBOUND_VIEW", "INBOUND_RECEIVE", "INVENTORY_VIEW"],
+    "warehouses": [{ "id": 1, "code": "HN01", "name": "Kho Hà Nội" }]
+  }
+}
+```
+
+#### Tạo phiếu nhập
+
+```http
+POST /api/v1/inbound-orders
+{
+  "warehouseId": 1,
+  "supplierId": 7,
+  "orderType": "PURCHASE",
+  "externalRef": "PO-2026-0456",
+  "expectedDate": "2026-12-12",
+  "note": "Giao buổi sáng",
+  "lines": [
+    { "productId": 12, "uomId": 3, "expectedQty": 50, "lotNo": "L2611", "expiryDate": "2027-11-30" },
+    { "productId": 15, "uomId": 1, "expectedQty": 200 }
+  ]
+}
+```
+
+```json
+201 Created
+Location: /api/v1/inbound-orders/31
+{
+  "id": 31, "orderNo": "PN-20261210-0003", "status": "DRAFT", "version": 0,
+  "warehouse": { "id": 1, "code": "HN01", "name": "Kho Hà Nội" },
+  "supplier": { "id": 7, "code": "NCC007", "name": "Công ty ABC" },
+  "expectedDate": "2026-12-12",
+  "lines": [
+    { "id": 88, "lineNo": 1, "product": { "id": 12, "code": "SP-012", "name": "Sữa hộp 180ml" },
+      "uom": { "id": 3, "code": "CTN", "name": "Thùng" }, "expectedQty": 50, "receivedQty": 0,
+      "baseQty": 2400, "lotNo": "L2611", "expiryDate": "2027-11-30" }
+  ],
+  "allowedActions": ["edit", "confirm", "delete"]
+}
+```
+
+#### Quét nhận hàng
+
+```http
+POST /api/v1/receipts/14/scan
+Idempotency-Key: 6f1d2c9e-8a4b-4c1e-9b7a-2f3d5e6a7b8c
+{
+  "barcode": "8934567000123",
+  "qty": 10,
+  "lotNo": "L2611",
+  "mfgDate": "2026-11-01",
+  "expiryDate": "2027-11-30",
+  "damagedQty": 0
+}
+```
+
+```json
+200 OK
+{
+  "receiptLine": {
+    "id": 301,
+    "product": { "id": 12, "code": "SP-012", "name": "Sữa hộp 180ml" },
+    "uom": { "code": "CTN", "conversionFactor": 48 },
+    "qty": 480, "lot": { "id": 77, "lotNo": "L2611", "expiryDate": "2027-11-30" },
+    "location": { "id": 2, "code": "RCV-01" }, "qcStatus": "PENDING"
+  },
+  "orderLine": { "id": 88, "expectedQty": 2400, "receivedQty": 480, "remainingQty": 1920 },
+  "warnings": []
+}
+```
+
+Server tự tìm dòng phiếu theo sản phẩm. Barcode thuộc sản phẩm không có trong phiếu → `422 WRONG_PRODUCT`. Nhận vượt ngưỡng → `422 OVER_RECEIPT`. Nhận vượt nhưng dưới ngưỡng → vẫn nhận, kèm cảnh báo trong `warnings`.
+
+#### Phân bổ tồn cho đơn xuất
+
+```http
+POST /api/v1/outbound-orders/58/allocate
+{ "version": 2, "strategy": "FEFO", "allowPartial": true }
+```
+
+```json
+200 OK
+{
+  "orderId": 58, "status": "ALLOCATED", "version": 3,
+  "fullyAllocated": false,
+  "lines": [
+    { "lineId": 140, "product": { "id": 12, "code": "SP-012" }, "orderedQty": 120, "allocatedQty": 80,
+      "shortQty": 40,
+      "reservations": [
+        { "id": 901, "location": { "code": "A-01-02-03" }, "lot": { "lotNo": "L2609", "expiryDate": "2027-09-30" }, "qty": 50 },
+        { "id": 902, "location": { "code": "A-01-03-01" }, "lot": { "lotNo": "L2611", "expiryDate": "2027-11-30" }, "qty": 30 }
+      ] }
+  ]
+}
+```
+
+Với `allowPartial=false`, thiếu hàng thì không giữ gì cả và trả `422 INSUFFICIENT_STOCK`.
+
+#### Xác nhận tác vụ soạn hàng trên PDA
+
+```http
+POST /api/v1/tasks/2045/confirm
+Idempotency-Key: 0b7e3a51-...
+{
+  "version": 1,
+  "scannedLocation": "A-01-02-03",
+  "scannedBarcode": "8934567000123",
+  "lotNo": "L2609",
+  "qty": 50,
+  "toLocation": "PACK-01"
+}
+```
+
+```json
+200 OK
+{
+  "task": { "id": 2045, "taskNo": "TS-20261210-0112", "status": "DONE", "qty": 50, "doneQty": 50 },
+  "next": { "id": 2046, "taskType": "PICK", "fromLocation": { "code": "A-01-03-01" },
+            "product": { "code": "SP-012", "name": "Sữa hộp 180ml" }, "lotNo": "L2611", "qty": 30 }
+}
+```
+
+Quét sai vị trí, sản phẩm hoặc lô → `422 WRONG_LOCATION` / `WRONG_PRODUCT` / `WRONG_LOT`. `qty` nhỏ hơn số còn lại thì tác vụ giữ `IN_PROGRESS`. Response trả luôn tác vụ tiếp theo để PDA chuyển màn hình ngay.
+
+#### Xác nhận giao hàng
+
+```http
+POST /api/v1/shipments/77/ship
+{ "version": 4, "trackingNo": "GHN123456789" }
+```
+
+```json
+200 OK
+{
+  "id": 77, "shipmentNo": "GH-20261210-0009", "status": "SHIPPED",
+  "shippedAt": "2026-12-10T16:05:00+07:00",
+  "orders": [{ "id": 58, "orderNo": "PX-20261210-0021", "status": "SHIPPED" }],
+  "packageCount": 3
+}
+```
+
+Có thùng chưa đóng, hoặc đơn trong chuyến chưa đóng gói đủ → `409 INVALID_STATE`.
+
+#### Duyệt phiếu điều chỉnh
+
+```http
+POST /api/v1/stock-adjustments/12/approve
+{ "version": 1, "note": "Khớp biên bản kiểm kê 10/12" }
+```
+
+```json
+200 OK
+{ "id": 12, "adjNo": "DC-20261210-0002", "status": "APPROVED", "approvedBy": { "id": 2, "name": "Trần Thị B" },
+  "transactions": [{ "txnNo": "GD-20261210-1033", "txnType": "ADJUST_OUT", "qty": 3 }] }
+```
+
+Người tạo phiếu tự duyệt → `422 APPROVAL_SELF`.
+
+### 7.7. Danh sách quyền (bảng `permissions`)
+
+| Module | Quyền |
+|---|---|
+| Hệ thống | `USER_MANAGE`, `ROLE_MANAGE`, `AUDIT_VIEW`, `SETTINGS_MANAGE`, `WAREHOUSE_MANAGE` |
+| Dữ liệu gốc | `MASTER_VIEW`, `MASTER_EDIT` |
+| Nhập kho | `INBOUND_VIEW`, `INBOUND_EDIT`, `INBOUND_RECEIVE`, `INBOUND_QC`, `RETURN_VIEW`, `RETURN_EDIT` |
+| Tồn kho | `INVENTORY_VIEW`, `INVENTORY_MOVE`, `INVENTORY_ADJUST`, `ADJUST_APPROVE`, `TRANSFER_CREATE`, `COUNT_VIEW`, `COUNT_MANAGE`, `COUNT_EXECUTE` |
+| Xuất kho | `OUTBOUND_VIEW`, `OUTBOUND_EDIT`, `OUTBOUND_ALLOCATE`, `OUTBOUND_PACK`, `WAVE_MANAGE`, `SHIPMENT_VIEW`, `SHIPMENT_MANAGE` |
+| Tác vụ | `TASK_VIEW`, `TASK_EXECUTE`, `TASK_ASSIGN` |
+| Báo cáo | `REPORT_VIEW` |
+
+**Gán quyền mặc định theo vai trò**
+
+| Quyền | ADMIN | WH_MANAGER | STOREKEEPER | PICKER | ACCOUNTANT |
+|---|:-:|:-:|:-:|:-:|:-:|
+| `USER_MANAGE`, `ROLE_MANAGE`, `SETTINGS_MANAGE` | ✔ | | | | |
+| `AUDIT_VIEW`, `WAREHOUSE_MANAGE` | ✔ | ✔ | | | |
+| `MASTER_VIEW` | ✔ | ✔ | ✔ | ✔ | ✔ |
+| `MASTER_EDIT` | ✔ | ✔ | ✔ | | |
+| `INBOUND_VIEW`, `INBOUND_EDIT`, `INBOUND_RECEIVE`, `INBOUND_QC` | ✔ | ✔ | ✔ | | |
+| `RETURN_VIEW`, `RETURN_EDIT` | ✔ | ✔ | ✔ | | |
+| `INVENTORY_VIEW` | ✔ | ✔ | ✔ | ✔ | ✔ |
+| `INVENTORY_MOVE` | ✔ | ✔ | ✔ | ✔ | |
+| `INVENTORY_ADJUST`, `TRANSFER_CREATE`, `COUNT_MANAGE` | ✔ | ✔ | ✔ | | |
+| `ADJUST_APPROVE`, `WAVE_MANAGE`, `TASK_ASSIGN` | ✔ | ✔ | | | |
+| `COUNT_VIEW`, `COUNT_EXECUTE` | ✔ | ✔ | ✔ | ✔ | |
+| `OUTBOUND_VIEW`, `OUTBOUND_EDIT`, `OUTBOUND_ALLOCATE`, `SHIPMENT_VIEW`, `SHIPMENT_MANAGE` | ✔ | ✔ | ✔ | | |
+| `OUTBOUND_PACK` | ✔ | ✔ | ✔ | ✔ | |
+| `TASK_VIEW`, `TASK_EXECUTE` | ✔ | ✔ | ✔ | ✔ | |
+| `REPORT_VIEW` | ✔ | ✔ | ✔ | | ✔ |
+

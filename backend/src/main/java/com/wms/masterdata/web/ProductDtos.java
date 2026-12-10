@@ -1,0 +1,43 @@
+package com.wms.masterdata.web;
+
+import com.wms.masterdata.domain.Product;
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.PositiveOrZero;
+import jakarta.validation.constraints.Size;
+import java.math.BigDecimal;
+
+/** Request and response bodies of /api/v1/products. */
+public final class ProductDtos {
+
+    private ProductDtos() {
+    }
+
+    public record ProductRequest(
+            @NotBlank @Size(max = 64) String sku,
+            @NotBlank @Size(max = 255) String name,
+            Long categoryId,
+            @NotNull Long baseUomId,
+            @Size(max = 64) String barcode,
+            boolean trackLot,
+            boolean trackExpiry,
+            boolean trackSerial,
+            boolean requiresQc,
+            @PositiveOrZero Integer shelfLifeDays,
+            @DecimalMin("0") BigDecimal minStock,
+            @DecimalMin("0") BigDecimal maxStock,
+            Boolean isActive) {
+    }
+
+    public record ProductResponse(Long id, String sku, String name, Long categoryId, Long baseUomId, String barcode,
+                                  boolean trackLot, boolean trackExpiry, boolean trackSerial, boolean requiresQc,
+                                  Integer shelfLifeDays, BigDecimal minStock, BigDecimal maxStock, boolean isActive) {
+
+        public static ProductResponse of(Product p) {
+            return new ProductResponse(p.getId(), p.getSku(), p.getName(), p.getCategoryId(), p.getBaseUomId(),
+                    p.getBarcode(), p.getTrackLot(), p.getTrackExpiry(), p.getTrackSerial(), p.getRequiresQc(),
+                    p.getShelfLifeDays(), p.getMinStock(), p.getMaxStock(), p.getIsActive());
+        }
+    }
+}

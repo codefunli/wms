@@ -1,0 +1,20 @@
+const fs=require('fs');
+const h=fs.readFileSync(process.argv[2],'utf8');
+const a=h.indexOf('const MODS='),b=h.indexOf('/* ---------- derived');
+const c=h.indexOf('/* ---------- DDL'),d=h.indexOf('const pre=');
+const code=h.slice(a,b)+`\nconst by=Object.fromEntries(T.map(x=>[x.n,x]));\n`+h.slice(c,d)+`\nmodule.exports={MODS,ORDER,T,fkOf,ddl};`;
+const m={exports:{}};new Function('module',code)(m);
+const {MODS,ORDER,T,fkOf,ddl}=m.exports;
+const p=s=>String(s).replace(/\|/g,'\|');
+const fmt=c=>c.f.split(' ').filter(Boolean).map(f=>f==='NN'?'NOT NULL':f==='UQ'?'UNIQUE':f.startsWith('FK:')?'FK → `'+f.slice(3)+'`':f).join(', ')+(c.e?(c.f?'; ':'')+'`'+c.e+'`':'');
+let out='';
+ORDER.forEach((mo,i)=>{const ts=T.filter(x=>x.m===mo);out+=`### 6.${i+4}. ${MODS[mo]} (${ts.length} bảng)\n\n`;
+ ts.forEach(x=>{out+=`#### \`${x.n}\`\n\n${x.d}\n\n| Cột | Kiểu | Ràng buộc | Ghi chú |\n|---|---|---|---|\n`;
+  x.c.forEach(c=>out+=`| \`${c.n}\` | ${c.ty} | ${p(fmt(c))} | ${p(c.x)} |\n`);
+  const ex=[];(x.o.u||[]).forEach(u=>ex.push('Duy nhất: `('+u.filter(v=>typeof v==='string').join(', ')+')`'+(u.includes(1)?' NULLS NOT DISTINCT':'')));(x.o.i||[]).forEach(i=>ex.push('Index: `('+i+')`'));
+  if(ex.length)out+=`\n${ex.join(' · ')}\n`;out+='\n';});});
+let mer='```mermaid\nerDiagram\n';const seen=new Set();
+for(const x of T)for(const c of x.c){const d=fkOf(c);if(!d||d===x.n)continue;const k=x.n+'>'+d+c.n;if(seen.has(k))continue;seen.add(k);mer+=`  ${d} ||--o{ ${x.n} : "${c.n}"\n`}
+mer+='```\n';
+fs.writeFileSync('gen/tables.md',out);fs.writeFileSync('gen/mermaid.md',mer);fs.writeFileSync('gen/ddl.sql',ddl+'\n');
+console.log(T.length,out.length,mer.split('\n').length,ddl.length);

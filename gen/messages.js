@@ -1,0 +1,90 @@
+// Generates backend/src/main/resources/messages_{vi,en}.properties (plus messages.properties = vi fallback).
+// Error and validation texts are listed here; enum labels cover every value of the generated domain enums.
+// Run from the project root after gen/entities.js: node gen/messages.js
+const fs = require('fs');
+const path = require('path');
+
+const errors = {
+  VALIDATION_FAILED: ['Dữ liệu không hợp lệ', 'Có {0} trường không hợp lệ.', 'Invalid data', '{0} field(s) are invalid.'],
+  MALFORMED_REQUEST: ['Yêu cầu sai định dạng', 'Nội dung gửi lên không đọc được.', 'Malformed request', 'The request body could not be read.'],
+  UNAUTHENTICATED: ['Chưa đăng nhập', 'Phiên đăng nhập không hợp lệ hoặc đã hết hạn.', 'Not signed in', 'Your session is invalid or has expired.'],
+  INVALID_CREDENTIALS: ['Đăng nhập thất bại', 'Tên đăng nhập hoặc mật khẩu không đúng.', 'Sign-in failed', 'Incorrect username or password.'],
+  ACCOUNT_LOCKED: ['Tài khoản bị khóa', 'Tài khoản đã bị khóa, liên hệ quản trị viên.', 'Account locked', 'This account is locked. Contact an administrator.'],
+  FORBIDDEN: ['Không có quyền', 'Bạn không có quyền thực hiện thao tác này.', 'Access denied', 'You do not have permission to perform this action.'],
+  NOT_FOUND: ['Không tìm thấy', 'Không tìm thấy {0} có id {1}.', 'Not found', '{0} with id {1} was not found.'],
+  DUPLICATE_CODE: ['Mã đã tồn tại', 'Mã {0} đã được dùng.', 'Duplicate code', 'Code {0} is already in use.'],
+  CONCURRENT_MODIFICATION: ['Dữ liệu đã thay đổi', 'Dữ liệu vừa được người khác cập nhật, hãy tải lại và thử lại.', 'Data changed', 'Someone else just updated this record. Reload and try again.'],
+  UNSUPPORTED_LOCALE: ['Ngôn ngữ không hỗ trợ', 'Ngôn ngữ {0} chưa được hỗ trợ (chỉ có vi, en).', 'Unsupported language', 'Language {0} is not supported (only vi, en).'],
+  INTERNAL_ERROR: ['Lỗi hệ thống', 'Đã có lỗi xảy ra, vui lòng thử lại sau.', 'System error', 'Something went wrong. Please try again later.'],
+};
+// Entity names used in NOT_FOUND details
+const entities = { product: ['sản phẩm', 'Product'], uom: ['đơn vị tính', 'Unit of measure'] };
+// Bean Validation messages; {1}, {2} are constraint attributes in alphabetical order
+const validation = {
+  NotBlank: ['Không được để trống', 'Must not be blank'],
+  NotNull: ['Bắt buộc nhập', 'Required'],
+  Size: ['Độ dài tối đa {1} ký tự', 'At most {1} characters'],
+  PositiveOrZero: ['Phải là số không âm', 'Must be zero or positive'],
+  DecimalMin: ['Phải lớn hơn hoặc bằng {2}', 'Must be at least {2}'],
+};
+const vi = {
+  ACTIVE: 'Đang hoạt động', ADJUST_IN: 'Điều chỉnh tăng', ADJUST_OUT: 'Điều chỉnh giảm', ALLOCATED: 'Đã phân bổ', APPROVED: 'Đã duyệt',
+  ASSIGNED: 'Đã giao việc', AVAILABLE: 'Khả dụng', BIN: 'Ô kệ', BLOCKED: 'Bị khóa', CANCELLED: 'Đã hủy', CARRIER: 'Đơn vị vận chuyển',
+  CLOSED: 'Đã đóng', COMPLETED: 'Hoàn tất', CONFIRMED: 'Đã xác nhận', COUNT: 'Kiểm kê', COUNTED: 'Đã đếm', CUSTOMER: 'Khách hàng',
+  CUSTOMER_RETURN: 'Khách trả hàng', CYCLE: 'Kiểm kê định kỳ', DAMAGE: 'Hư hỏng', DAMAGED: 'Hỏng', DELIVERED: 'Đã giao', DOCK: 'Cửa nhập/xuất',
+  DONE: 'Xong', DRAFT: 'Nháp', EXPIRED: 'Hết hạn', FAILED: 'Thất bại', FLOOR: 'Sàn', FULL: 'Toàn bộ', GOOD: 'Tốt', HOLD: 'Tạm giữ',
+  INSPECTED: 'Đã kiểm tra', IN_PROGRESS: 'Đang thực hiện', MOVE: 'Chuyển vị trí', PACKED: 'Đã đóng gói', PACKING: 'Đóng gói',
+  PALLET: 'Pallet', PASSED: 'Đạt', PENDING: 'Chờ xử lý', PENDING_APPROVAL: 'Chờ duyệt', PICK: 'Soạn hàng', PICKED: 'Đã soạn',
+  PICKING: 'Đang soạn', PLANNED: 'Đã lên kế hoạch', PURCHASE: 'Mua hàng', PUTAWAY: 'Cất hàng', QUARANTINE: 'Chờ QC', READY: 'Sẵn sàng',
+  RECEIPT: 'Nhận hàng', RECEIVED: 'Đã nhận', RECEIVING: 'Đang nhận', RECOUNT: 'Đếm lại', REJECTED: 'Từ chối', RELEASED: 'Đã phát hành',
+  REPLENISH: 'Bổ sung hàng', REQUESTED: 'Đã yêu cầu', RESTOCK: 'Nhập lại kho', RETURN: 'Trả hàng', RETURN_TO_VENDOR: 'Trả nhà cung cấp',
+  REVIEW: 'Chờ xem xét', SALES: 'Bán hàng', SCRAP: 'Hủy bỏ', SHIP: 'Xuất giao', SHIPPED: 'Đã xuất', SHIPPING: 'Đang giao', SPOT: 'Kiểm kê đột xuất',
+  STAGING: 'Khu tập kết', STATUS_CHANGE: 'Đổi trạng thái', STORAGE: 'Lưu trữ', SUPPLIER: 'Nhà cung cấp', TRANSFER: 'Chuyển kho',
+  LOCKED: 'Bị khóa',
+};
+const en = {
+  BIN: 'Bin', DOCK: 'Dock', FULL: 'Full count', CYCLE: 'Cycle count', SPOT: 'Spot count', QUARANTINE: 'QC pending',
+  ADJUST_IN: 'Adjustment in', ADJUST_OUT: 'Adjustment out', RETURN_TO_VENDOR: 'Return to vendor', IN_PROGRESS: 'In progress',
+  PENDING_APPROVAL: 'Pending approval', STATUS_CHANGE: 'Status change', CUSTOMER_RETURN: 'Customer return', RELEASED: 'Released',
+  STAGING: 'Staging', PICK: 'Pick', SHIP: 'Ship', MOVE: 'Move', COUNT: 'Count', RECEIPT: 'Receipt',
+};
+const human = v => en[v] || (v[0] + v.slice(1).toLowerCase().replace(/_/g, ' '));
+
+// Collect enum values from the generated Java enums plus the hand-written UserStatus
+const values = new Set();
+const walk = d => fs.readdirSync(d, { withFileTypes: true }).forEach(e => {
+  const p = path.join(d, e.name);
+  if (e.isDirectory()) return walk(p);
+  if (!p.includes(path.sep + 'domain' + path.sep)) return;
+  const src = fs.readFileSync(p, 'utf8');
+  const m = src.match(/public enum \w+ \{([^}]*)\}/);
+  if (m) m[1].split(',').map(s => s.trim()).filter(Boolean).forEach(v => values.add(v));
+});
+walk('backend/src/main/java/com/wms');
+
+const esc = s => s.replace(/'/g, "''"); // MessageFormat needs doubled single quotes
+const build = lang => {
+  const L = lang === 'vi' ? 0 : 1, out = [`# GENERATED by gen/messages.js. Edit the generator, not this file.`, ''];
+  out.push('# Errors (title / detail)');
+  for (const [k, v] of Object.entries(errors)) {
+    out.push(`error.${k}.title=${esc(v[L * 2])}`, `error.${k}.detail=${esc(v[L * 2 + 1])}`);
+  }
+  out.push('', '# Entity names');
+  for (const [k, v] of Object.entries(entities)) out.push(`entity.${k}=${v[L]}`);
+  out.push('', '# Bean Validation');
+  for (const [k, v] of Object.entries(validation)) out.push(`${k}=${esc(v[L])}`);
+  out.push('', '# Enum labels');
+  const missing = [];
+  for (const v of [...values].sort()) {
+    const label = L === 0 ? vi[v] : human(v);
+    if (!label) missing.push(v);
+    out.push(`enum.${v}=${label || v}`);
+  }
+  if (missing.length) throw new Error(`Missing ${lang} labels: ${missing.join(', ')}`);
+  return out.join('\n') + '\n';
+};
+const dir = 'backend/src/main/resources';
+fs.writeFileSync(`${dir}/messages_vi.properties`, build('vi'));
+fs.writeFileSync(`${dir}/messages_en.properties`, build('en'));
+fs.writeFileSync(`${dir}/messages.properties`, build('vi'));
+console.log(`messages: ${values.size} enum values, ${Object.keys(errors).length} errors`);

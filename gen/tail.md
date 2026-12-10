@@ -1,0 +1,27 @@
+## 12. Các hạng mục còn mở
+
+| # | Hạng mục | Ghi chú |
+|---|---|---|
+| 1 | Module dữ liệu gốc còn lại (kho, khu, vị trí, đối tác, đơn vị quy đổi), rồi InventoryService | Bước tiếp theo; khung dự án đã xong (mục 5.4) |
+| 2 | Lưu refresh token và API key tích hợp | Cần bảng `refresh_tokens`, `api_clients`, `webhooks` (chưa có trong ERD) |
+| 3 | Cấu hình vị trí soạn hàng cố định | Bảng `pick_faces` (vị trí, sản phẩm, min, max), giai đoạn 3 (mục 8.11) |
+| 4 | Quản lý serial từng sản phẩm | Cờ `track_serial` đã có; bảng `serial_numbers` để giai đoạn sau |
+| 5 | Quản lý pallet / LPN | Chưa có bảng riêng |
+| 6 | Phân loại ABC dùng cho gợi ý vị trí | Cần job tính ABC định kỳ và nơi lưu kết quả (mục 8.4) |
+| 7 | Chạy thử script DDL trên PostgreSQL 15+ | **Đã xong**: Flyway chạy V1 trên PostgreSQL 16.4, Hibernate kiểm tra khớp 38 bảng |
+| 8 | Wireframe các màn hình còn lại | Mục 9 có 4 màn hình web theo 3 mẫu trang và 3 màn hình PDA; các màn hình khác dựng theo mẫu khi code |
+| 9 | Mã PIN mở khóa PDA | Giai đoạn 3 (mục 9.6) |
+| 10 | Người duyệt bản dịch tiếng Anh | Cần chỉ định người chịu trách nhiệm thuật ngữ tiếng Anh (ví dụ "phiếu nhập" là *inbound order* hay *receipt*) |
+
+## 13. Lịch sử thay đổi
+
+| Phiên bản | Ngày | Nội dung |
+|---|---|---|
+| 0.1 | 10/12/2026 | Phạm vi chức năng, lộ trình, kiến trúc kỹ thuật |
+| 0.2 | 10/12/2026 | Thiết kế cơ sở dữ liệu: 36 bảng, ERD, DDL PostgreSQL |
+| 0.3 | 10/12/2026 | Thiết kế API: quy ước, mã lỗi, hơn 110 endpoint, ảnh hưởng dữ liệu của các API thay đổi tồn, mẫu request/response, ma trận quyền |
+| 0.4 | 10/12/2026 | Gộp toàn bộ tài liệu vào trang web cùng ERD tương tác; thêm sơ đồ kiến trúc, dòng hàng qua kho, luồng nhập, xuất, kiểm kê và vòng đời trạng thái phiếu nhập, đơn xuất, tác vụ |
+| 0.5 | 10/12/2026 | Quy tắc nghiệp vụ (mục 8): InventoryService, nhận hàng và QC, gợi ý vị trí cất hàng, phân bổ FEFO/FIFO, soạn hàng và báo thiếu, đóng gói, hủy đơn, kiểm kê, bổ sung hàng, job định kỳ và truy vấn đối soát, cấu hình, đánh số chứng từ, chống gửi trùng. ERD thêm bảng `settings`, `document_sequences`, cột `products.requires_qc`, trạng thái reservation `SHIPPED` (38 bảng). Thêm 3 mã lỗi. Comment trong mã nguồn chuyển sang tiếng Anh |
+| 0.6 | 10/12/2026 | Thiết kế giao diện (mục 9): nguyên tắc, sơ đồ màn hình và bảng route Next.js, 3 mẫu trang, quy ước thành phần và màu trạng thái, wireframe dashboard, danh sách đơn xuất, chi tiết phiếu nhập, tra cứu tồn, 3 màn hình PDA, luồng màn hình soạn hàng, cấu trúc dự án Next.js, xác thực và realtime phía frontend |
+| 0.7 | 10/12/2026 | Đa ngôn ngữ tiếng Việt – tiếng Anh từ MVP (SYS-07, mục 9.9): phạm vi dịch, cách chọn ngôn ngữ, định dạng, quy ước khóa dịch, kiểm soát chất lượng; thêm cột `users.locale`, endpoint `PUT /auth/me/preferences`, quy ước `Accept-Language`. Chữ trong mọi sơ đồ, ERD và wireframe chuyển sang tiếng Anh; phần mô tả giữ tiếng Việt |
+| 0.8 | 10/12/2026 | Dựng khung dự án (mục 5.4): backend Spring Boot với entity sinh từ ERD, Flyway V1–V2, đăng nhập JWT, lỗi RFC 7807 song ngữ, API sản phẩm, `/lookups/enums`; frontend Next.js với next-intl vi/en, đăng nhập, danh sách sản phẩm; Docker Compose. Script DDL đã chạy thật trên PostgreSQL 16 |

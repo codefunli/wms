@@ -1,0 +1,389 @@
+## 8. Quy tắc nghiệp vụ
+
+Mục này mô tả cách hệ thống ra quyết định ở những chỗ dễ sai nhất. Các giá trị trong ngoặc nhọn như `{inbound.overReceiptPercent}` là khóa cấu hình trong bảng `settings` (danh sách đầy đủ ở mục 8.13). Mã giả viết theo phong cách Java; comment trong mã viết bằng tiếng Anh.
+
+### 8.1. Nguyên tắc chung của InventoryService
+
+`InventoryService` là **nơi duy nhất** được thay đổi `inventory_balances`. Mọi module khác gọi qua các hàm của nó.
+
+| Nguyên tắc | Nội dung |
+|---|---|
+| Một transaction | Cập nhật tồn, ghi sổ giao dịch và cập nhật chứng từ nằm trong cùng một `@Transactional`. Lỗi ở bất kỳ bước nào thì hoàn tác toàn bộ |
+| Khóa theo thứ tự cố định | Khi một thao tác chạm nhiều dòng tồn (chuyển vị trí, soạn hàng), khóa các dòng theo thứ tự `id` tăng dần bằng `PESSIMISTIC_WRITE`, để hai thao tác ngược chiều không gây deadlock |
+| `@Version` là lớp bảo vệ thứ hai | Bắt `OptimisticLockException`, tự thử lại tối đa 3 lần rồi mới trả `409 VERSION_CONFLICT` |
+| Không bao giờ âm | `qty_on_hand ≥ 0`, `qty_reserved ≥ 0` và `qty_reserved ≤ qty_on_hand`. Vi phạm thì trả `422 INSUFFICIENT_STOCK` |
+| Tạo dòng tồn khi cần | Cộng tồn vào tổ hợp (vị trí, sản phẩm, lô, trạng thái) chưa có thì tạo dòng mới. Dòng về 0 vẫn giữ lại để truy vết; job dọn dẹp hằng tháng xóa dòng bằng 0 không còn tham chiếu |
+| Một giao dịch cho mỗi biến động | Mỗi lần thay đổi `qty_on_hand` hoặc trạng thái tồn sinh đúng một dòng `inventory_transactions`. Giữ hoặc nhả tồn (`qty_reserved`) không ghi sổ |
+
+```java
+public interface InventoryService {
+
+    /** Adds stock at a location (receiving, returns, positive adjustments). */
+    InventoryTransaction receive(StockKey key, BigDecimal qty, DocRef ref);
+
+    /** Moves stock between locations and/or statuses; reserved qty moves with it when requested. */
+    InventoryTransaction move(StockKey from, StockKey to, BigDecimal qty, boolean carryReservation, TxnType type, DocRef ref);
+
+    /** Removes stock from a location (shipping, negative adjustments, scrap). */
+    InventoryTransaction issue(StockKey key, BigDecimal qty, boolean consumeReservation, TxnType type, DocRef ref);
+
+    /** Reserves available stock on a specific balance row; no ledger entry. */
+    void reserve(long balanceId, BigDecimal qty);
+
+    /** Releases previously reserved stock; no ledger entry. */
+    void release(long balanceId, BigDecimal qty);
+}
+
+// StockKey = (warehouseId, locationId, productId, lotId nullable, status)
+// DocRef   = (refType, refId, refLineId, reasonCode)
+```
+
+### 8.2. Quy đổi đơn vị và làm tròn
+
+1. Số lượng cơ sở = số lượng nhập × `conversion_factor` của đơn vị đã chọn (đơn vị cơ sở có hệ số 1).
+2. Kết quả phải có **tối đa 3 chữ số thập phân**. Nếu nhiều hơn thì từ chối với `VALIDATION_ERROR`, **không tự làm tròn**.
+3. Đơn vị đếm được (`PCS`, `BOX`, `CTN`…) phải cho ra số nguyên. Chỉ đơn vị đo lường (`KG`, `L`, `M`) mới được có phần thập phân.
+4. Trên giao diện, số lượng luôn hiển thị theo cả hai đơn vị khi khác nhau, ví dụ "5 thùng (120 cái)".
+
+### 8.3. Nhận hàng và QC
+
+```mermaid
+flowchart TD
+  S["Scan barcode"] --> P{"Barcode matches<br/>a product?"}
+  P -- "no" --> E1["BARCODE_NOT_FOUND"]
+  P -- "yes" --> L{"Product on<br/>the order?"}
+  L -- "no" --> E2["WRONG_PRODUCT"]
+  L -- "yes" --> T{"track_lot / track_expiry<br/>data complete?"}
+  T -- "missing" --> E3["LOT_REQUIRED /<br/>EXPIRY_REQUIRED"]
+  T -- "complete" --> O{"Total received above<br/>expected?"}
+  O -- "beyond tolerance" --> E4["OVER_RECEIPT"]
+  O -- "within tolerance" --> SL{"Remaining shelf life ≥<br/>minShelfLifePercent?"}
+  SL -- "no" --> Q["Receive as QUARANTINE<br/>+ warning"]
+  SL -- "yes" --> QC{"requires_qc?"}
+  QC -- "yes" --> Q
+  QC -- "no" --> A["Receive as AVAILABLE"]
+  Q --> R["Post RECEIPT,<br/>add to received_qty"]
+  A --> R
+```
+
+| Quy tắc | Chi tiết |
+|---|---|
+| Ngưỡng nhận vượt | Cho phép tổng nhận tới `expected_qty × (1 + {inbound.overReceiptPercent}/100)`. Mặc định 0%: không được nhận vượt |
+| Tìm dòng phiếu | Theo sản phẩm. Nếu phiếu có nhiều dòng cùng sản phẩm, ưu tiên dòng khớp số lô, sau đó dòng còn thiếu nhiều nhất |
+| Lô | Tìm theo `(product_id, lot_no)`. Chưa có thì tạo mới. Đã có mà hạn dùng khác thì báo lỗi `LOT_EXPIRY_MISMATCH` (không ghi đè hạn dùng của lô cũ) |
+| Hạn dùng tối thiểu khi nhận | Hạn còn lại / tổng hạn (`shelf_life_days`) phải ≥ `{inbound.minShelfLifePercent}` (mặc định 70%). Không đạt thì vẫn nhận nhưng vào `QUARANTINE` để quản lý quyết định |
+| Hàng hỏng khi nhận | `damaged_qty` được nhận vào trạng thái `DAMAGED` tại khu hàng lỗi, không tính vào hàng khả dụng |
+| Trạng thái phiếu | Dòng đầu tiên được nhận: `CONFIRMED` → `RECEIVING`. Mọi dòng đủ số: → `RECEIVED`. `close` khi còn thiếu: → `COMPLETED`, ghi nhận phần thiếu |
+| QC | Đạt: `QUARANTINE` → `AVAILABLE`. Không đạt: → `DAMAGED`. Mỗi lần đổi ghi một giao dịch `STATUS_CHANGE` |
+
+### 8.4. Gợi ý vị trí cất hàng (putaway)
+
+Hệ thống chấm điểm các vị trí ứng viên và trả về 3 vị trí điểm cao nhất. Nhân viên được cất vào vị trí khác, nhưng vị trí đó vẫn phải qua bước kiểm tra sức chứa.
+
+```mermaid
+flowchart LR
+  A["Goods to put away<br/>(product, lot, qty, status)"] --> B{"Stock status?"}
+  B -- "QUARANTINE / DAMAGED" --> Z["Only QUARANTINE /<br/>DAMAGE zones"]
+  B -- "AVAILABLE" --> C["Candidates: STORAGE and<br/>PICKING zones, AVAILABLE bins"]
+  C --> D["Drop bins without enough<br/>capacity (weight, volume)"]
+  Z --> D
+  D --> E["Score"]
+  E --> F["Top 3 locations"]
+```
+
+**Bảng điểm** (cộng dồn, chọn điểm cao nhất):
+
+| Điều kiện | Điểm |
+|---|---|
+| Vị trí đang chứa **cùng sản phẩm, cùng lô** | +100 |
+| Vị trí đang chứa cùng sản phẩm, khác lô (chỉ khi `{putaway.allowMixedLots}` = true) | +60 |
+| Vị trí trống | +40 |
+| Vị trí đang chứa **sản phẩm khác** | loại, trừ khi `{putaway.allowMixedProducts}` = true (khi đó +10) |
+| Vị trí thuộc khu `PICKING` và tồn khả dụng ở khu soạn hàng của sản phẩm đang dưới `min_stock` | +30 |
+| Sau khi cất, vị trí được lấp đầy ≥ 80% (dùng chỗ hiệu quả) | +10 |
+| Thứ tự đi (`pick_sequence`) càng nhỏ | +0…10 (sản phẩm nhóm A theo phân loại ABC ưu tiên gần, nhóm C ưu tiên xa) |
+
+**Kiểm tra sức chứa:**
+
+```text
+// Pseudo-code: capacity check for one candidate location
+incomingWeight = qtyBase * product.weightKg
+incomingVolume = qtyBase * product.lengthCm * product.widthCm * product.heightCm / 1_000_000
+currentWeight  = sum(balance.qtyOnHand * p.weightKg)  over balances at location
+currentVolume  = sum(balance.qtyOnHand * p.volumeM3)  over balances at location
+// Missing dimensions or missing location limits mean "no limit"
+fits = (location.maxWeightKg == null || currentWeight + incomingWeight <= location.maxWeightKg)
+    && (location.maxVolumeM3 == null || currentVolume + incomingVolume <= location.maxVolumeM3)
+```
+
+Cất vào vị trí không đủ sức chứa → `422 LOCATION_FULL`. Quản lý kho được phép bỏ qua cảnh báo này (cờ `force=true`, ghi vào audit log).
+
+### 8.5. Phân bổ tồn cho đơn xuất (allocation)
+
+```mermaid
+flowchart TD
+  A["Order line needs N"] --> B["Candidates:<br/>AVAILABLE stock, AVAILABLE bin,<br/>PICKING / STORAGE zone,<br/>ACTIVE lot, enough shelf life"]
+  B --> C["Sort by strategy<br/>FEFO / FIFO / LIFO"]
+  C --> D["Lock one by one<br/>FOR UPDATE SKIP LOCKED"]
+  D --> E["Reserve min(needed, available)<br/>on each balance row"]
+  E --> F{"N reached?"}
+  F -- "yes" --> G["Order → ALLOCATED"]
+  F -- "short, 1st pass" --> H["Retry waiting for locks<br/>(lock_timeout 3s)"]
+  H --> F2{"N reached?"}
+  F2 -- "yes" --> G
+  F2 -- "short" --> I{"allowPartial?"}
+  I -- "yes" --> J["Keep what was reserved,<br/>report shortQty"]
+  I -- "no" --> K["Roll back, return<br/>INSUFFICIENT_STOCK"]
+```
+
+**Chọn chiến lược:**
+
+| Điều kiện | Chiến lược |
+|---|---|
+| Request có `strategy` | Dùng giá trị trong request |
+| Sản phẩm có `track_expiry` | `FEFO` |
+| Ngược lại | `{outbound.defaultStrategy}` (mặc định `FIFO`) |
+
+**Thứ tự ưu tiên khi sắp ứng viên:**
+
+1. **FEFO:** `lots.expiry_date` tăng dần (lô không có hạn xếp cuối). **FIFO:** thời điểm nhận của lô (giao dịch `RECEIPT` đầu tiên) tăng dần. **LIFO:** giảm dần.
+2. Khu `PICKING` trước khu `STORAGE`.
+3. Dòng tồn **đủ cả số cần** trước, để giảm số lần đi lấy hàng.
+4. `pick_sequence` tăng dần.
+
+**Điều kiện loại ứng viên:**
+- Lô `HOLD` hoặc `EXPIRED`; hoặc hạn dùng còn lại < `{outbound.minRemainingShelfLifeDays}` (mặc định 30 ngày).
+- Vị trí `BLOCKED`, hoặc đang nằm trong một phiếu kiểm kê `IN_PROGRESS` khi `{count.freezeLocations}` = true.
+
+**Phân bổ nhiều đơn cùng lúc** (`POST /outbound-orders/allocate`): xử lý theo `priority` tăng dần, `required_date` tăng dần, rồi `created_at`. Mỗi đơn chạy trong transaction riêng, để một đơn lỗi không làm hỏng cả lô.
+
+```java
+// Allocation core loop (one order line)
+BigDecimal remaining = line.getOrderedQtyBase().subtract(line.getAllocatedQty());
+List<InventoryBalance> candidates = balanceRepo.findAllocatable(
+        line.getProductId(), order.getWarehouseId(), minExpiryDate, strategy); // ordered, FOR UPDATE SKIP LOCKED
+
+for (InventoryBalance b : candidates) {
+    if (remaining.signum() == 0) break;
+    BigDecimal take = remaining.min(b.getQtyOnHand().subtract(b.getQtyReserved()));
+    if (take.signum() <= 0) continue;
+    inventoryService.reserve(b.getId(), take);          // increases qty_reserved
+    reservationRepo.save(Reservation.active(line, b, take));
+    remaining = remaining.subtract(take);
+}
+line.setAllocatedQty(line.getOrderedQtyBase().subtract(remaining));
+```
+
+### 8.6. Đợt soạn hàng và lộ trình đi
+
+| Quy tắc | Chi tiết |
+|---|---|
+| Gom đơn | Chỉ đơn `ALLOCATED`, cùng kho. Tiêu chí gợi ý: cùng đơn vị vận chuyển, cùng ngày cần giao. Tối đa `{wave.maxOrders}` đơn (mặc định 30) |
+| Sinh tác vụ | Mỗi reservation sinh một tác vụ `PICK`. Các reservation cùng vị trí, cùng sản phẩm, cùng lô được gộp thành một tác vụ khi soạn theo đợt |
+| Thứ tự tác vụ | Sắp theo khu → dãy → `pick_sequence`. Dãy lẻ đi theo chiều tăng, dãy chẵn đi theo chiều giảm (đi hình rắn, không quay đầu) |
+| Giao việc | `POST /tasks/next` trả tác vụ `PENDING` có ưu tiên cao nhất trong khu mà nhân viên đang đứng (khu của tác vụ vừa xong), rồi mới tới khu khác |
+| Đích đến | Tác vụ `PICK` chuyển hàng tới vị trí đóng gói mặc định của kho (`{outbound.packingLocationCode}`) |
+
+### 8.7. Xác nhận soạn hàng và xử lý thiếu hàng
+
+**Kiểm tra khi xác nhận tác vụ `PICK`:**
+
+| Kiểm tra | Lỗi |
+|---|---|
+| Mã vị trí quét = `from_location` của tác vụ | `WRONG_LOCATION` |
+| Barcode thuộc đúng sản phẩm (barcode đơn vị cơ sở hoặc barcode trong `product_uoms`) | `WRONG_PRODUCT` |
+| Lô quét = lô đã giữ | `WRONG_LOT`, trừ trường hợp đổi lô bên dưới |
+| `qty` ≤ số còn lại của tác vụ | `VALIDATION_ERROR` |
+
+**Đổi lô khi soạn** (chỉ khi `{outbound.allowLotSubstitution}` = true): nhân viên lấy lô khác **cùng vị trí**, có hạn dùng **không muộn hơn** lô đã giữ, và còn đủ khả dụng. Hệ thống nhả giữ trên lô cũ, giữ trên lô mới, ghi audit log.
+
+**Báo thiếu hàng (`POST /tasks/{id}/short`):**
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor NV as Worker (PDA)
+  participant API as task API
+  participant INV as InventoryService
+  participant AL as Allocation
+  actor QL as Warehouse manager
+  NV->>API: short (picked X of N)
+  API->>INV: pick X (if X > 0)
+  API->>INV: release(N − X) on the original balance
+  API->>INV: move (N − X) AVAILABLE → HOLD at that bin
+  Note over INV: Only what is still on the books,<br/>at most on_hand − reserved
+  API->>API: create SPOT cycle count for the bin
+  API->>AL: reallocate (N − X) from other bins
+  alt stock found elsewhere
+    AL-->>API: new reservation + new PICK task
+  else not enough stock
+    AL-->>API: shortQty
+    API-->>QL: notify order short
+  end
+  API-->>NV: task DONE + next task
+```
+
+Sau khi kiểm kê đột xuất, nếu hàng thật sự mất thì chênh lệch đi qua phiếu điều chỉnh như mục 8.10; nếu tìm thấy thì chuyển `HOLD` → `AVAILABLE`.
+
+### 8.8. Đóng gói và giao hàng
+
+| Quy tắc | Chi tiết |
+|---|---|
+| Quét vào thùng | Tổng đã đóng gói của một dòng đơn ≤ `picked_qty`. Barcode thùng hoặc hộp tự quy đổi ra số lượng cơ sở |
+| Đóng thùng | Thùng rỗng không được đóng. Cân nặng bắt buộc khi `{outbound.requirePackageWeight}` = true |
+| Đơn → `PACKED` | Khi mọi dòng có tổng đóng gói = `picked_qty` và mọi thùng của đơn đã đóng |
+| Giao một phần | Đơn còn dòng thiếu (`picked_qty` < `ordered_qty`) chỉ được giao nếu `{outbound.allowPartialShipment}` = true; phần thiếu được nhả giữ, dòng ghi nhận số thiếu |
+| Xác nhận giao (`ship`) | Với mỗi `package_item`: lấy reservation `PICKED` tương ứng, gọi `issue(khu đóng gói, qty, consumeReservation=true, SHIP)`, chuyển reservation → `SHIPPED`, cộng `shipped_qty`. Mọi đơn trong chuyến → `SHIPPED` |
+
+### 8.9. Hủy đơn xuất
+
+| Trạng thái khi hủy | Hệ thống làm gì |
+|---|---|
+| `DRAFT`, `CONFIRMED` | Chỉ đổi trạng thái |
+| `ALLOCATED` | Nhả toàn bộ reservation `ACTIVE`, hủy tác vụ `PICK` chưa làm |
+| `PICKING`, `PICKED`, `PACKED` | Như trên; hàng đã soạn nằm ở khu đóng gói được sinh tác vụ `MOVE` (kèm gợi ý cất hàng) để đưa về kệ; thùng đã đóng được mở ra |
+| `SHIPPED` | Không được hủy. Phải tạo phiếu trả hàng |
+
+### 8.10. Kiểm kê và điều chỉnh tồn
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor QL as Warehouse manager
+  participant API as count API
+  participant DB as PostgreSQL
+  actor NV as Worker (PDA)
+  QL->>API: start
+  API->>DB: snapshot system_qty per line, store start time
+  API->>DB: create COUNT tasks
+  NV->>API: count (bin, product, lot, counted qty)
+  API->>DB: save counted_qty
+  QL->>API: submit
+  API->>DB: diff = counted − (system_qty + movements since snapshot)
+  alt abs(diff) above recount threshold
+    QL->>API: recount differing lines
+  end
+  QL->>API: complete
+  API->>DB: create stock_adjustments for lines with diff ≠ 0
+  alt abs(diff) ≤ autoApproveQty
+    API->>DB: auto-approve and post ADJUST_IN / ADJUST_OUT
+  else
+    API-->>QL: awaiting approval
+  end
+```
+
+| Quy tắc | Chi tiết |
+|---|---|
+| Kiểm mù | `{count.blindDefault}` = true: người đếm không thấy `system_qty` |
+| Khóa vị trí khi kiểm | `{count.freezeLocations}` = true: không phân bổ và không cất hàng vào vị trí đang kiểm. Mặc định false để kho không phải dừng hoạt động |
+| Chênh lệch khi kho vẫn chạy | `diff = counted_qty − (system_qty + Σ biến động của vị trí đó từ lúc chụp đến lúc đếm)`, tính từ `inventory_transactions`. Nhờ vậy không cần dừng kho |
+| Ngưỡng đếm lại | Đếm lại khi `abs(diff) > max({count.recountQty}, system_qty × {count.recountPercent}/100)` |
+| Tự duyệt | Dòng có `abs(diff) ≤ {count.autoApproveQty}` (mặc định 0, tức luôn cần duyệt) |
+| Duyệt điều chỉnh | Người duyệt khác người tạo (`APPROVAL_SELF`). Khi duyệt `ADJUST_OUT`, số trừ phải ≤ `qty_on_hand − qty_reserved` của dòng tồn; nếu không thì phải nhả giữ tồn trước (`INSUFFICIENT_STOCK`) |
+| Lý do bắt buộc | Mỗi phiếu điều chỉnh có `reason_code`; phiếu từ kiểm kê tự gán `COUNT_DIFF` |
+
+### 8.11. Bổ sung hàng cho khu soạn hàng
+
+1. Job chạy mỗi `{replenish.intervalMinutes}` phút (mặc định 30) và sau mỗi lần phát hành đợt soạn hàng.
+2. Với mỗi sản phẩm có tồn ở khu `PICKING`: nếu tồn khả dụng ở khu `PICKING` < `min_stock`, sinh tác vụ `REPLENISH` lấy từ khu `STORAGE` theo FEFO/FIFO, đưa về vị trí `PICKING` đang chứa sản phẩm đó, số lượng = `max_stock` − tồn hiện tại (làm tròn lên theo thùng nếu có đơn vị thùng).
+3. Không sinh trùng: bỏ qua nếu đã có tác vụ `REPLENISH` chưa xong cho cùng sản phẩm và vị trí.
+4. Giai đoạn 3 sẽ thêm bảng `pick_faces` (vị trí, sản phẩm, min, max) để cấu hình riêng cho từng vị trí soạn hàng.
+
+### 8.12. Job định kỳ
+
+| Job | Lịch | Việc làm |
+|---|---|---|
+| Đối soát tồn | 01:00 hằng ngày | So sánh sổ giao dịch với bảng tồn và reservation với `qty_reserved` (truy vấn bên dưới). **Chỉ báo cáo cho ADMIN, không tự sửa** |
+| Hết hạn lô | 00:15 hằng ngày | Lô có `expiry_date < hôm nay` → `EXPIRED`; tồn của lô chuyển `AVAILABLE` → `HOLD` (giao dịch `STATUS_CHANGE`) |
+| Cảnh báo | 07:00 hằng ngày | Sắp hết hạn trong `{alert.expiringDays}` ngày; tồn dưới `min_stock`; không xuất trong `{alert.slowMovingDays}` ngày. Đẩy qua WebSocket và dashboard |
+| Bổ sung hàng | Mỗi 30 phút | Mục 8.11 |
+| Dọn Idempotency-Key | Redis tự hết hạn sau 24 giờ | — |
+| Dọn dòng tồn bằng 0 | Hằng tháng | Xóa dòng `qty_on_hand = 0`, `qty_reserved = 0`, không reservation nào trỏ tới |
+
+**Truy vấn đối soát:**
+
+```sql
+-- Ledger vs. balances: every row returned is a discrepancy to investigate
+WITH movements AS (
+    SELECT to_location_id AS location_id, product_id, lot_id, to_status AS status, qty
+    FROM inventory_transactions WHERE to_location_id IS NOT NULL
+    UNION ALL
+    SELECT from_location_id, product_id, lot_id, from_status, -qty
+    FROM inventory_transactions WHERE from_location_id IS NOT NULL
+),
+ledger AS (
+    SELECT location_id, product_id, lot_id, status, SUM(qty) AS ledger_qty
+    FROM movements
+    GROUP BY location_id, product_id, lot_id, status
+)
+SELECT COALESCE(b.location_id, l.location_id) AS location_id,
+       COALESCE(b.product_id,  l.product_id)  AS product_id,
+       COALESCE(b.lot_id,      l.lot_id)      AS lot_id,
+       COALESCE(b.status,      l.status)      AS status,
+       b.qty_on_hand, l.ledger_qty
+FROM inventory_balances b
+FULL JOIN ledger l
+       ON  l.location_id = b.location_id
+       AND l.product_id  = b.product_id
+       AND l.lot_id IS NOT DISTINCT FROM b.lot_id
+       AND l.status      = b.status
+WHERE COALESCE(b.qty_on_hand, 0) <> COALESCE(l.ledger_qty, 0);
+
+-- Reservations vs. qty_reserved
+SELECT b.id, b.qty_reserved, COALESCE(SUM(r.qty), 0) AS reserved_by_rows
+FROM inventory_balances b
+LEFT JOIN reservations r ON r.inventory_balance_id = b.id AND r.status IN ('ACTIVE', 'PICKED')
+GROUP BY b.id, b.qty_reserved
+HAVING b.qty_reserved <> COALESCE(SUM(r.qty), 0);
+```
+
+Để truy vấn đối soát đúng, mọi giao dịch phải ghi đủ `from_status` / `to_status`: `RECEIPT` có `to_status`; `SHIP` và `ADJUST_OUT` có `from_status`; `MOVE`, `PUTAWAY`, `PICK`, `STATUS_CHANGE` có cả hai.
+
+### 8.13. Cấu hình hệ thống (bảng `settings`)
+
+Giá trị chung có `warehouse_id = NULL`; dòng có `warehouse_id` ghi đè cho kho đó.
+
+| Khóa | Kiểu | Mặc định | Ý nghĩa |
+|---|---|---|---|
+| `inbound.overReceiptPercent` | number | 0 | % được nhận vượt số dự kiến |
+| `inbound.minShelfLifePercent` | number | 70 | % hạn dùng còn lại tối thiểu khi nhận; thấp hơn thì vào cách ly |
+| `putaway.allowMixedLots` | boolean | true | Cho cất nhiều lô cùng sản phẩm vào một vị trí |
+| `putaway.allowMixedProducts` | boolean | false | Cho cất nhiều sản phẩm vào một vị trí |
+| `outbound.defaultStrategy` | string | `FIFO` | Chiến lược với sản phẩm không theo dõi hạn dùng |
+| `outbound.minRemainingShelfLifeDays` | number | 30 | Không xuất lô còn hạn ít hơn số ngày này |
+| `outbound.allowLotSubstitution` | boolean | true | Cho đổi lô khi soạn (mục 8.7) |
+| `outbound.allowPartialShipment` | boolean | false | Cho giao đơn khi còn thiếu hàng |
+| `outbound.requirePackageWeight` | boolean | false | Bắt buộc nhập cân nặng khi đóng thùng |
+| `outbound.packingLocationCode` | string | `PACK-01` | Vị trí đóng gói mặc định |
+| `wave.maxOrders` | number | 30 | Số đơn tối đa trong một đợt |
+| `count.blindDefault` | boolean | true | Kiểm mù mặc định |
+| `count.freezeLocations` | boolean | false | Khóa vị trí đang kiểm |
+| `count.recountQty` | number | 0 | Ngưỡng lệch tuyệt đối để đếm lại |
+| `count.recountPercent` | number | 5 | Ngưỡng lệch % để đếm lại |
+| `count.autoApproveQty` | number | 0 | Lệch không quá số này thì tự duyệt |
+| `replenish.intervalMinutes` | number | 30 | Chu kỳ job bổ sung hàng |
+| `alert.expiringDays` | number | 60 | Cảnh báo hàng sắp hết hạn |
+| `alert.slowMovingDays` | number | 90 | Cảnh báo hàng chậm luân chuyển |
+
+### 8.14. Đánh số chứng từ
+
+Dùng bảng `document_sequences` thay vì Redis, để không mất số khi Redis khởi động lại và để số chứng từ nằm trong cùng transaction với chứng từ.
+
+```sql
+-- Returns the next number for a prefix on a given day; row lock serializes concurrent callers
+INSERT INTO document_sequences (prefix, seq_date, last_value)
+VALUES (:prefix, :today, 1)
+ON CONFLICT (prefix, seq_date)
+DO UPDATE SET last_value = document_sequences.last_value + 1
+RETURNING last_value;
+```
+
+Định dạng: `{prefix}-{yyyyMMdd}-{số 4 chữ số}`, ví dụ `PN-20261210-0003`. Transaction bị hoàn tác thì số đó cũng không bị dùng, nên không có khoảng trống số.
+
+### 8.15. Chống gửi trùng (Idempotency-Key)
+
+1. Request có header `Idempotency-Key`: server tạo khóa Redis `idem:{userId}:{key}` bằng `SET NX` với giá trị `IN_PROGRESS`, hết hạn sau 60 giây.
+2. Tạo khóa thất bại vì đang `IN_PROGRESS` → trả `409 REQUEST_IN_PROGRESS`. Đã có kết quả → trả lại đúng response cũ (cùng HTTP status).
+3. Xử lý xong: lưu response vào khóa, hết hạn sau 24 giờ. Xử lý lỗi `4xx`: vẫn lưu. Lỗi `5xx`: xóa khóa để client thử lại được.
+4. Cùng key nhưng body khác (so sánh hash) → `422 IDEMPOTENCY_KEY_REUSED`.
+

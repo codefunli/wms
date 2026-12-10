@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tài liệu thiết kế WMS</title>
+<meta name="claude:search" content="Tài liệu thiết kế hệ thống quản lý kho WMS (Spring Boot, Next.js, PostgreSQL): đặc tả chức năng, lộ trình, kiến trúc, sơ đồ luồng nghiệp vụ và vòng đời trạng thái, ERD tương tác 38 bảng với đặc tả cột, thiết kế API REST, quy tắc nghiệp vụ (phân bổ FEFO, gợi ý vị trí cất hàng, kiểm kê) và script DDL. Người đọc bấm vào bảng trong sơ đồ ERD để xem quan hệ và đọc tài liệu theo mục lục, giống một software design document hay database schema.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: an engineer's design document, clear and precise
+   IDEA: a printed technical spec with a database schema drawing and a table index
+   PICTURE: interactive ERD in 5 module columns; click a table to trace its relations
+   COLOUR and TYPE: white ground, ink #101418, yellow #ffd84a only for the selected table; Manrope
+   LAYOUT: title, sticky contents, doc sections with Mermaid diagrams, ERD, table specs, API, DDL */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#101418);--ink:light-dark(#101418,#e8ecf0);--mute:light-dark(#5b6672,#9aa6b2);--line:light-dark(#d3d9df,#2b333c);--card:light-dark(#ffffff,#161c23);--soft:light-dark(#f4f6f8,#141a20);--acc:#ffd84a}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Manrope,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(28px,4vw,64px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(30px,4.4vw,46px);line-height:1.05;margin:0 0 12px;text-wrap:balance;font-weight:700}
+h2{font-size:28px;line-height:1.15;margin:0 0 8px}
+h3{font-size:19px;margin:0 0 4px;font-family:ui-monospace,Consolas,monospace;font-weight:600}
+p{max-width:70ch}
+.lead{color:var(--mute);margin:0 0 20px}
+.stats{display:flex;flex-wrap:wrap;gap:8px 28px;margin:0 0 18px;color:var(--mute)}
+.stats b{color:var(--ink);font-size:22px;margin-right:6px}
+pre,.scroll{overflow-x:auto}.scroll a{flex:none}code{overflow-wrap:anywhere;font-family:ui-monospace,Consolas,monospace;font-size:.92em}
+html{scroll-padding-top:72px}
+.tools{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px}
+input,button{font:inherit;font-size:16px;min-height:44px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:0 14px}
+input{width:min(320px,100%)}
+button{cursor:pointer;font-weight:600}
+button:hover{border-color:var(--ink)}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.dia{border:1px solid var(--line);border-radius:12px;background:var(--soft)}
+.dia svg{display:block;width:1190px;max-width:none;height:auto}
+.hint{font-size:14px;color:var(--mute);margin:8px 0 0}
+.bx{cursor:pointer}
+.bx rect{fill:var(--card);stroke:var(--line);stroke-width:1}
+.bx text{fill:var(--ink);font:600 12.5px ui-monospace,Consolas,monospace}
+.bx:hover rect{stroke:var(--ink)}
+.bx.cur rect{fill:var(--acc);stroke:#101418}.bx.cur text{fill:#101418}
+.bx.rel rect{stroke:var(--ink);stroke-width:2}
+svg.sel .bx:not(.cur):not(.rel){opacity:.35}
+.hd{fill:var(--mute);font:700 13px Manrope,sans-serif}
+.e{fill:none;stroke:var(--mute);stroke-width:1;opacity:.45;marker-end:url(#ar)}
+.e.hub:not(.on){display:none}
+svg.sel .e{opacity:.07}
+svg.sel .e.on{opacity:1;stroke:var(--ink);stroke-width:1.8;marker-end:url(#ar2)}
+.mk1{fill:var(--mute)}.mk2{fill:var(--ink)}
+#info{margin-top:14px;border:1px solid var(--line);border-radius:12px;padding:16px 18px;min-height:96px}
+#info .chip{display:inline-block;min-height:32px;padding:2px 10px;margin:4px 6px 0 0;border-radius:6px;font:600 13px ui-monospace,Consolas,monospace}
+#info .k{color:var(--mute);font-size:14px;margin:8px 0 0}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:12px 40px}
+.grid2 h3{font-family:Manrope,sans-serif;font-size:17px;font-weight:700}
+.grid2 p{margin:0 0 14px;color:var(--ink)}
+.toc{display:flex;gap:8px;padding:10px 0;border-block:1px solid var(--line);margin-bottom:28px}
+.toc a{color:var(--ink);text-decoration:none;font-weight:600;padding:8px 12px;border-radius:6px;white-space:nowrap}
+.toc a:hover{background:var(--soft)}
+@media(min-width:900px){.toc{position:sticky;top:0;background:var(--bg);z-index:2}}
+section.mod{border-top:1px solid var(--line)}
+article{margin:0 0 34px}
+article>p{margin:0 0 10px;color:var(--mute)}
+article h4{font:600 18px/1.3 ui-monospace,Consolas,monospace;margin:0 0 4px}
+table{width:100%;border-collapse:collapse;font-size:14.5px}
+th{text-align:left;font-weight:700;color:var(--mute);border-bottom:2px solid var(--ink);padding:6px 10px 6px 0;vertical-align:bottom}
+td{border-bottom:1px solid var(--line);padding:6px 10px 6px 0;vertical-align:top}
+.spec td:first-child{font-family:ui-monospace,Consolas,monospace;font-weight:600;white-space:nowrap}
+.spec td:nth-child(2){font-family:ui-monospace,Consolas,monospace;color:var(--mute);white-space:nowrap}
+.doc>h2{font-size:clamp(28px,3.4vw,38px);line-height:1.1;margin:56px 0 14px;padding-top:28px;border-top:2px solid var(--ink)}
+.doc>h2:first-of-type{margin-top:8px}
+.doc h3{font:700 21px/1.3 Manrope,sans-serif;margin:34px 0 10px}
+.doc h4{font:700 17px/1.3 Manrope,sans-serif;margin:26px 0 8px}
+.doc p,.doc li{max-width:78ch}
+.doc ul,.doc ol{padding-left:1.3em}
+.doc li{margin:3px 0}
+.doc hr{display:none}
+.doc a{color:inherit}
+.tw{overflow-x:auto;margin:10px 0 18px}
+.doc td code,.doc th code{white-space:nowrap}
+.doc pre:not(.mermaid){background:var(--soft);border:1px solid var(--line);border-radius:10px;padding:14px 16px;font-size:13px;line-height:1.5}
+pre.mermaid{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px;margin:12px 0 22px;text-align:center;font-size:12px;color:var(--mute);white-space:pre}
+pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
+.wf{margin:14px 0 8px;overflow-x:auto;border:1px solid var(--line);border-radius:12px;background:#fff}.wf svg{display:block;max-width:none}.wf+ol,.wf+ul{margin-top:6px}
+.doc p>strong:only-child{display:block;margin-top:22px;font-size:17px}
+.pk{background:var(--acc);color:#101418;padding:0 5px;border-radius:4px;font-weight:700}
+.extra{font-size:14px;color:var(--mute);margin:8px 0 0}
+#ddl{background:var(--soft);border:1px solid var(--line);border-radius:12px;padding:16px;font-size:13px;line-height:1.5;max-height:560px}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start;white-space:normal}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;font-family:Manrope,sans-serif;font-weight:400;color:var(--mute)}.stack td:empty{display:none}}
+</style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head>
+<body>
+<header class="band" style="padding-bottom:20px"><div class="wrap">
+<h1>Tài liệu thiết kế hệ thống quản lý kho (WMS)</h1>
+<p class="lead">Spring Boot 3 · Next.js 15 · PostgreSQL 15+. Chức năng, kiến trúc, luồng nghiệp vụ, ERD tương tác, API và DDL trong một trang. Mọi thay đổi tồn kho đều đi qua một sổ giao dịch.</p>
+<div class="stats" id="stats"></div>
+</div></header>
+<div class="band" style="padding-block:0"><div class="wrap"><nav class="toc scroll" aria-label="Mục lục">{{TOC}}</nav></div></div>
+<main class="band" style="padding-top:8px"><div class="wrap doc">
+{{DOC_A}}
+<h3 id="6-3-so-do-erd">6.3. Sơ đồ ERD</h3>
+<p>Bấm vào một bảng để xem bảng đó tham chiếu tới đâu và được bảng nào tham chiếu. Các bảng chia thành 5 cột theo module.</p>
+<div class="tools">
+<label for="q" style="position:absolute;left:-9999px">Tìm bảng</label>
+<input id="q" type="search" placeholder="Tìm bảng, ví dụ: lots" autocomplete="off">
+<button id="clr" type="button">Bỏ chọn</button>
+</div>
+<div class="dia scroll"><svg id="erd" role="img" aria-label="WMS entity relationship diagram in 5 modules: inbound, master data, inventory, outbound, tasks and system"></svg></div>
+<p class="hint">Mũi tên đi từ bảng con (chứa khóa ngoại) về bảng cha. Quan hệ tới <code>users</code> và <code>warehouses</code> chỉ hiện khi bạn chọn bảng, để sơ đồ dễ đọc.</p>
+<div id="info" aria-live="polite"></div>
+<div id="spec" class="spec"></div>
+{{DOC_B}}
+{{DOC_R}}
+{{DOC_U}}
+<h2 id="10-phu-luc-a-so-do-erd-mermaid">10. Phụ lục A: Sơ đồ ERD (Mermaid)</h2>
+<p>Trong trang này, sơ đồ ERD là bản tương tác ở <a href="#6-3-so-do-erd">mục 6.3</a>. File Markdown đi kèm có thêm bản Mermaid <code>erDiagram</code> để xem trên GitHub hoặc VS Code.</p>
+<h2 id="11-phu-luc-b-script-ddl-postgresql">11. Phụ lục B: Script DDL PostgreSQL</h2>
+<p>Sinh tự động từ đặc tả ở mục 6, đã sắp theo thứ tự phụ thuộc khóa ngoại. Dùng làm <code>V1__init_schema.sql</code> cho Flyway.</p>
+<div class="tools"><button id="cp" type="button">Sao chép SQL</button><span id="cpm" class="hint" style="margin:0"></span></div>
+<pre id="ddl"></pre>
+{{DOC_C}}
+</div></main>
+
+<script>
+{
+const MODS={in:'Nhập kho & trả hàng',md:'Dữ liệu gốc',inv:'Tồn kho & kiểm kê',out:'Xuất kho',sys:'Tác vụ & hệ thống'};
+const ORDER=['in','md','inv','out','sys'];
+/* Diagram labels are English; section headings below the diagram stay Vietnamese */
+const MODS_EN={in:'Inbound & returns',md:'Master data',inv:'Inventory & counts',out:'Outbound',sys:'Tasks & system'};
+const HUB=new Set(['users','warehouses']);
+const T=[];
+function t(n,m,d,s,o={}){
+  const cols=s.trim().split('\n').map(l=>{const a=l.split('|').map(v=>v.trim());return {n:a[0],ty:a[1],f:a[2]||'',x:a[3]||'',e:a[4]||''}});
+  if(!o.noId)cols.unshift({n:'id',ty:'bigint',f:'PK',x:'',e:''});
+  T.push({n,m,d,o,c:cols});
+}
+const fkOf=c=>(c.f.split(' ').find(x=>x.startsWith('FK:'))||'').slice(3);
+
+/* ---------- Master data ---------- */
+t('categories','md','Danh mục sản phẩm, hỗ trợ cây nhiều cấp.',`
+code|varchar(50)|NN UQ|
+name|varchar(150)|NN|
+parent_id|bigint|FK:categories|Danh mục cha, NULL nếu là gốc`);
+t('uoms','md','Đơn vị tính.',`
+code|varchar(20)|NN UQ|PCS, BOX, CTN, KG…
+name|varchar(100)|NN|`);
+t('products','md','Sản phẩm (SKU) và cờ quản lý lô, hạn dùng, serial.',`
+sku|varchar(64)|NN UQ|Mã nội bộ
+name|varchar(255)|NN|
+category_id|bigint|FK:categories|
+base_uom_id|bigint|NN FK:uoms|Đơn vị cơ sở dùng để lưu tồn
+barcode|varchar(64)|UQ|Mã vạch của đơn vị cơ sở
+track_lot|boolean|NN||default false
+track_expiry|boolean|NN|Bật thì xuất theo FEFO|default false
+track_serial|boolean|NN||default false
+requires_qc|boolean|NN|Bật thì hàng nhận về vào trạng thái QUARANTINE chờ QC|default false
+shelf_life_days|integer||Hạn dùng mặc định
+length_cm|numeric(10,2)||
+width_cm|numeric(10,2)||
+height_cm|numeric(10,2)||
+weight_kg|numeric(10,3)||
+min_stock|numeric(18,3)||Ngưỡng cảnh báo sắp hết hàng
+max_stock|numeric(18,3)||
+image_url|varchar(500)||
+is_active|boolean|NN||default true`,{i:['category_id']});
+t('product_uoms','md','Quy đổi đơn vị: 1 thùng = 24 cái.',`
+product_id|bigint|NN FK:products|
+uom_id|bigint|NN FK:uoms|
+conversion_factor|numeric(18,6)|NN|Số đơn vị cơ sở trong 1 đơn vị này|check (conversion_factor > 0)
+barcode|varchar(64)|UQ|Mã vạch thùng hoặc hộp`,{u:[['product_id','uom_id']]});
+t('partners','md','Nhà cung cấp, khách hàng và đơn vị vận chuyển gộp chung một bảng.',`
+code|varchar(50)|NN UQ|
+name|varchar(255)|NN|
+type|varchar(20)|NN|SUPPLIER, CUSTOMER, CARRIER
+tax_code|varchar(20)||
+phone|varchar(20)||
+email|varchar(150)||
+address|text||
+is_active|boolean|NN||default true`,{i:['type']});
+t('warehouses','md','Kho vật lý.',`
+code|varchar(20)|NN UQ|
+name|varchar(150)|NN|
+address|text||
+is_active|boolean|NN||default true`);
+t('zones','md','Khu trong kho.',`
+warehouse_id|bigint|NN FK:warehouses|
+code|varchar(20)|NN|
+name|varchar(100)||
+zone_type|varchar(20)|NN|RECEIVING, STORAGE, PICKING, STAGING, SHIPPING, QUARANTINE, DAMAGE`,{u:[['warehouse_id','code']]});
+t('locations','md','Vị trí lưu hàng (bin): Dãy, Kệ, Tầng, Ô.',`
+warehouse_id|bigint|NN FK:warehouses|Lưu thừa để truy vấn nhanh
+zone_id|bigint|NN FK:zones|
+code|varchar(50)|NN|Ví dụ A-01-02-03
+aisle|varchar(10)||Dãy
+rack|varchar(10)||Kệ
+level|varchar(10)||Tầng
+bin|varchar(10)||Ô
+location_type|varchar(20)|NN|BIN, PALLET, FLOOR, DOCK|default 'BIN'
+max_weight_kg|numeric(10,2)||
+max_volume_m3|numeric(10,4)||
+pick_sequence|integer||Thứ tự đi để soạn hàng
+status|varchar(20)|NN|AVAILABLE, BLOCKED|default 'AVAILABLE'`,{u:[['warehouse_id','code']],i:['zone_id']});
+t('lots','md','Lô hàng với ngày sản xuất và hạn dùng.',`
+product_id|bigint|NN FK:products|
+lot_no|varchar(64)|NN|
+mfg_date|date||
+expiry_date|date||Dùng cho FEFO và cảnh báo sắp hết hạn
+supplier_id|bigint|FK:partners|
+status|varchar(20)|NN|ACTIVE, HOLD, EXPIRED|default 'ACTIVE'`,{u:[['product_id','lot_no']],i:['expiry_date']});
+
+/* ---------- Inventory ---------- */
+t('inventory_balances','inv','Số tồn hiện tại theo vị trí + sản phẩm + lô + trạng thái. Đây là bảng nóng nhất hệ thống.',`
+warehouse_id|bigint|NN FK:warehouses|
+location_id|bigint|NN FK:locations|
+product_id|bigint|NN FK:products|
+lot_id|bigint|FK:lots|NULL nếu không quản lý lô
+status|varchar(20)|NN|AVAILABLE, QUARANTINE, DAMAGED, HOLD|default 'AVAILABLE'
+qty_on_hand|numeric(18,3)|NN|Tồn thực tế|default 0 check (qty_on_hand >= 0)
+qty_reserved|numeric(18,3)|NN|Đã giữ cho đơn xuất|default 0 check (qty_reserved >= 0)
+qty_available|numeric(18,3)||Cột tính sẵn: on_hand − reserved|generated always as (qty_on_hand - qty_reserved) stored
+version|bigint|NN|@Version (optimistic lock)|default 0`,{u:[['location_id','product_id','lot_id','status',1]],i:['product_id, warehouse_id','lot_id']});
+t('inventory_transactions','inv','Sổ ghi chép mọi biến động tồn kho; chỉ INSERT.',`
+txn_no|varchar(30)|NN UQ|
+txn_type|varchar(30)|NN|RECEIPT, PUTAWAY, MOVE, PICK, SHIP, ADJUST_IN, ADJUST_OUT, RETURN, STATUS_CHANGE
+warehouse_id|bigint|NN FK:warehouses|
+product_id|bigint|NN FK:products|
+lot_id|bigint|FK:lots|
+from_location_id|bigint|FK:locations|NULL khi là nhập mới
+to_location_id|bigint|FK:locations|NULL khi là xuất ra ngoài
+from_status|varchar(20)||
+to_status|varchar(20)||
+qty|numeric(18,3)|NN|Luôn dương, theo đơn vị cơ sở|check (qty > 0)
+ref_type|varchar(30)||RECEIPT, OUTBOUND, TASK, ADJUSTMENT, RETURN
+ref_id|bigint||Id chứng từ gốc
+ref_line_id|bigint||
+reason_code|varchar(50)||
+performed_by|bigint|NN FK:users|
+performed_at|timestamptz|NN||default now()`,{i:['product_id, performed_at','ref_type, ref_id','from_location_id','to_location_id']});
+t('cycle_counts','inv','Phiếu kiểm kê: toàn bộ, xoay vòng hoặc đột xuất.',`
+count_no|varchar(30)|NN UQ|
+warehouse_id|bigint|NN FK:warehouses|
+count_type|varchar(20)|NN|FULL, CYCLE, SPOT
+blind|boolean|NN|Kiểm mù: không hiện số trên hệ thống|default true
+status|varchar(20)|NN|DRAFT, IN_PROGRESS, REVIEW, COMPLETED, CANCELLED|default 'DRAFT'
+scheduled_date|date||
+completed_at|timestamptz||`);
+t('cycle_count_lines','inv','Dòng kiểm kê theo vị trí, sản phẩm và lô.',`
+cycle_count_id|bigint|NN FK:cycle_counts|
+location_id|bigint|NN FK:locations|
+product_id|bigint|NN FK:products|
+lot_id|bigint|FK:lots|
+system_qty|numeric(18,3)|NN|Chụp lại số tồn lúc bắt đầu kiểm
+counted_qty|numeric(18,3)||
+diff_qty|numeric(18,3)||counted − system
+status|varchar(20)|NN|PENDING, COUNTED, RECOUNT|default 'PENDING'
+counted_by|bigint|FK:users|
+counted_at|timestamptz||`,{i:['cycle_count_id']});
+t('stock_adjustments','inv','Phiếu điều chỉnh tồn; cần duyệt trước khi ghi sổ.',`
+adj_no|varchar(30)|NN UQ|
+warehouse_id|bigint|NN FK:warehouses|
+reason_code|varchar(30)|NN|DAMAGE, LOSS, FOUND, COUNT_DIFF, EXPIRED
+cycle_count_id|bigint|FK:cycle_counts|Nếu phát sinh từ kiểm kê
+status|varchar(20)|NN|DRAFT, PENDING_APPROVAL, APPROVED, REJECTED|default 'DRAFT'
+approved_by|bigint|FK:users|
+approved_at|timestamptz||
+note|text||`);
+t('stock_adjustment_lines','inv','Dòng điều chỉnh.',`
+adjustment_id|bigint|NN FK:stock_adjustments|
+location_id|bigint|NN FK:locations|
+product_id|bigint|NN FK:products|
+lot_id|bigint|FK:lots|
+status|varchar(20)|NN|Trạng thái tồn bị điều chỉnh|default 'AVAILABLE'
+qty_before|numeric(18,3)|NN|
+qty_after|numeric(18,3)|NN|
+qty_diff|numeric(18,3)|NN|Dương: ADJUST_IN, âm: ADJUST_OUT`,{i:['adjustment_id']});
+
+/* ---------- Inbound ---------- */
+t('inbound_orders','in','Phiếu dự kiến nhập (ASN / PO).',`
+order_no|varchar(30)|NN UQ|
+warehouse_id|bigint|NN FK:warehouses|
+supplier_id|bigint|FK:partners|
+order_type|varchar(20)|NN|PURCHASE, TRANSFER, CUSTOMER_RETURN|default 'PURCHASE'
+external_ref|varchar(64)||Số PO bên ERP
+expected_date|date||
+status|varchar(20)|NN|DRAFT, CONFIRMED, RECEIVING, RECEIVED, COMPLETED, CANCELLED|default 'DRAFT'
+note|text||`,{i:['status, expected_date']});
+t('inbound_order_lines','in','Dòng hàng dự kiến nhập.',`
+inbound_order_id|bigint|NN FK:inbound_orders|
+line_no|integer|NN|
+product_id|bigint|NN FK:products|
+uom_id|bigint|NN FK:uoms|Đơn vị trên chứng từ
+expected_qty|numeric(18,3)|NN|
+received_qty|numeric(18,3)|NN|Cộng dồn từ receipt_lines|default 0
+lot_no|varchar(64)||Lô dự kiến, nếu NCC báo trước
+expiry_date|date||`,{u:[['inbound_order_id','line_no']]});
+t('receipts','in','Một lần nhận hàng thực tế; một phiếu nhập có thể nhận nhiều lần.',`
+receipt_no|varchar(30)|NN UQ|
+inbound_order_id|bigint|NN FK:inbound_orders|
+warehouse_id|bigint|NN FK:warehouses|
+dock_location_id|bigint|FK:locations|Cửa hoặc khu nhận hàng
+status|varchar(20)|NN|IN_PROGRESS, COMPLETED|default 'IN_PROGRESS'
+received_by|bigint|FK:users|
+received_at|timestamptz||`,{i:['inbound_order_id']});
+t('receipt_lines','in','Hàng đã quét nhận, kèm kết quả QC.',`
+receipt_id|bigint|NN FK:receipts|
+inbound_order_line_id|bigint|NN FK:inbound_order_lines|
+product_id|bigint|NN FK:products|
+lot_id|bigint|FK:lots|Tạo hoặc tìm lô khi nhận
+location_id|bigint|NN FK:locations|Vị trí đặt hàng tạm
+qty|numeric(18,3)|NN|Theo đơn vị cơ sở|check (qty > 0)
+damaged_qty|numeric(18,3)|NN||default 0
+qc_status|varchar(20)|NN|PENDING, PASSED, FAILED, QUARANTINE|default 'PENDING'`,{i:['receipt_id']});
+t('return_orders','in','Khách trả hàng (RMA).',`
+return_no|varchar(30)|NN UQ|
+warehouse_id|bigint|NN FK:warehouses|
+outbound_order_id|bigint|FK:outbound_orders|Đơn xuất gốc
+customer_id|bigint|FK:partners|
+reason|varchar(255)||
+status|varchar(20)|NN|REQUESTED, RECEIVED, INSPECTED, CLOSED|default 'REQUESTED'`);
+t('return_order_lines','in','Dòng hàng trả và cách xử lý.',`
+return_order_id|bigint|NN FK:return_orders|
+product_id|bigint|NN FK:products|
+lot_id|bigint|FK:lots|
+qty|numeric(18,3)|NN||check (qty > 0)
+condition|varchar(20)||GOOD, DAMAGED
+disposition|varchar(20)||RESTOCK, SCRAP, RETURN_TO_VENDOR`);
+
+/* ---------- Outbound ---------- */
+t('waves','out','Đợt soạn hàng gom nhiều đơn.',`
+wave_no|varchar(30)|NN UQ|
+warehouse_id|bigint|NN FK:warehouses|
+status|varchar(20)|NN|PLANNED, RELEASED, COMPLETED, CANCELLED|default 'PLANNED'
+released_at|timestamptz||`);
+t('outbound_orders','out','Đơn xuất kho (SO).',`
+order_no|varchar(30)|NN UQ|
+warehouse_id|bigint|NN FK:warehouses|
+customer_id|bigint|FK:partners|
+carrier_id|bigint|FK:partners|
+wave_id|bigint|FK:waves|
+order_type|varchar(20)|NN|SALES, TRANSFER, RETURN_TO_VENDOR|default 'SALES'
+external_ref|varchar(64)||Mã đơn trên sàn hoặc ERP
+priority|smallint|NN|1 là gấp nhất|default 5
+required_date|date||
+ship_to_name|varchar(150)||
+ship_to_phone|varchar(20)||
+ship_to_address|text||
+status|varchar(20)|NN|DRAFT, CONFIRMED, ALLOCATED, PICKING, PICKED, PACKED, SHIPPED, CANCELLED|default 'DRAFT'`,{i:['status, required_date','wave_id']});
+t('outbound_order_lines','out','Dòng hàng của đơn xuất, theo dõi số lượng qua từng bước.',`
+outbound_order_id|bigint|NN FK:outbound_orders|
+line_no|integer|NN|
+product_id|bigint|NN FK:products|
+uom_id|bigint|NN FK:uoms|
+ordered_qty|numeric(18,3)|NN|
+allocated_qty|numeric(18,3)|NN||default 0
+picked_qty|numeric(18,3)|NN||default 0
+shipped_qty|numeric(18,3)|NN||default 0`,{u:[['outbound_order_id','line_no']]});
+t('reservations','out','Giữ tồn: dòng đơn xuất nào đang giữ bao nhiêu ở dòng tồn nào.',`
+outbound_order_line_id|bigint|NN FK:outbound_order_lines|
+inventory_balance_id|bigint|NN FK:inventory_balances|
+product_id|bigint|NN FK:products|
+location_id|bigint|NN FK:locations|
+lot_id|bigint|FK:lots|
+qty|numeric(18,3)|NN||check (qty > 0)
+status|varchar(20)|NN|ACTIVE, PICKED, SHIPPED, RELEASED|default 'ACTIVE'`,{i:['outbound_order_line_id','inventory_balance_id']});
+t('shipments','out','Chuyến giao cho đơn vị vận chuyển.',`
+shipment_no|varchar(30)|NN UQ|
+warehouse_id|bigint|NN FK:warehouses|
+carrier_id|bigint|FK:partners|
+tracking_no|varchar(100)||Mã vận đơn
+status|varchar(20)|NN|PACKING, READY, SHIPPED, DELIVERED|default 'PACKING'
+shipped_by|bigint|FK:users|
+shipped_at|timestamptz||`);
+t('packages','out','Thùng đã đóng gói.',`
+package_no|varchar(40)|NN UQ|Mã thùng / SSCC
+shipment_id|bigint|FK:shipments|Gán khi xếp lên chuyến
+outbound_order_id|bigint|NN FK:outbound_orders|
+weight_kg|numeric(10,3)||
+packed_by|bigint|FK:users|
+packed_at|timestamptz||`,{i:['outbound_order_id','shipment_id']});
+t('package_items','out','Hàng nằm trong từng thùng.',`
+package_id|bigint|NN FK:packages|
+outbound_order_line_id|bigint|NN FK:outbound_order_lines|
+product_id|bigint|NN FK:products|
+lot_id|bigint|FK:lots|
+qty|numeric(18,3)|NN||check (qty > 0)`,{i:['package_id']});
+
+/* ---------- Tasks & system ---------- */
+t('tasks','sys','Hàng đợi công việc cho nhân viên kho, dùng trên màn hình PDA.',`
+task_no|varchar(30)|NN UQ|
+warehouse_id|bigint|NN FK:warehouses|
+task_type|varchar(20)|NN|PUTAWAY, PICK, MOVE, REPLENISH, COUNT
+status|varchar(20)|NN|PENDING, ASSIGNED, IN_PROGRESS, DONE, CANCELLED|default 'PENDING'
+priority|smallint|NN||default 5
+product_id|bigint|FK:products|
+lot_id|bigint|FK:lots|
+from_location_id|bigint|FK:locations|
+to_location_id|bigint|FK:locations|Vị trí gợi ý (putaway) hoặc khu đóng gói
+qty|numeric(18,3)|NN|
+done_qty|numeric(18,3)|NN||default 0
+reservation_id|bigint|FK:reservations|Với task PICK
+ref_type|varchar(30)||RECEIPT, OUTBOUND, WAVE, COUNT
+ref_id|bigint||
+assigned_to|bigint|FK:users|
+started_at|timestamptz||
+completed_at|timestamptz||`,{i:['warehouse_id, status, task_type','assigned_to, status','ref_type, ref_id']});
+t('users','sys','Tài khoản người dùng.',`
+username|varchar(50)|NN UQ|
+password_hash|varchar(255)|NN|BCrypt
+full_name|varchar(150)|NN|
+email|varchar(150)|UQ|
+phone|varchar(20)||
+status|varchar(20)|NN|ACTIVE, LOCKED|default 'ACTIVE'
+locale|varchar(5)|NN|Ngôn ngữ giao diện: vi, en|default 'vi'
+last_login_at|timestamptz||`);
+t('roles','sys','Vai trò.',`
+code|varchar(50)|NN UQ|ADMIN, WH_MANAGER, STOREKEEPER, PICKER, ACCOUNTANT
+name|varchar(100)|NN|`);
+t('permissions','sys','Quyền chi tiết, kiểm tra bằng @PreAuthorize.',`
+code|varchar(100)|NN UQ|Ví dụ INBOUND_RECEIVE, STOCK_ADJUST_APPROVE
+name|varchar(150)|NN|
+module|varchar(50)|NN|`);
+t('role_permissions','sys','Vai trò có những quyền nào.',`
+role_id|bigint|PK FK:roles|
+permission_id|bigint|PK FK:permissions|`,{noId:1});
+t('user_roles','sys','Người dùng có những vai trò nào.',`
+user_id|bigint|PK FK:users|
+role_id|bigint|PK FK:roles|`,{noId:1});
+t('user_warehouses','sys','Người dùng được thao tác ở kho nào.',`
+user_id|bigint|PK FK:users|
+warehouse_id|bigint|PK FK:warehouses|`,{noId:1});
+t('settings','sys','Cấu hình hệ thống; dòng có warehouse_id ghi đè giá trị chung cho một kho.',`
+setting_key|varchar(100)|NN|Ví dụ inbound.overReceiptPercent (danh sách ở mục 8.13)
+warehouse_id|bigint|FK:warehouses|NULL là giá trị chung
+value|jsonb|NN|
+description|varchar(255)||`,{u:[['setting_key','warehouse_id',1]]});
+t('document_sequences','sys','Bộ đếm sinh số chứng từ theo tiền tố và ngày.',`
+prefix|varchar(10)|PK|PN, PX, NH, KK, DC, TS, DS, GH, TH, GD
+seq_date|date|PK|
+last_value|integer|NN||default 0`,{noId:1});
+t('audit_logs','sys','Nhật ký thao tác: ai làm gì, lúc nào.',`
+user_id|bigint|FK:users|
+action|varchar(50)|NN|CREATE, UPDATE, DELETE, APPROVE, LOGIN…
+entity_type|varchar(50)|NN|
+entity_id|bigint||
+old_value|jsonb||
+new_value|jsonb||
+ip_address|varchar(45)||`,{i:['entity_type, entity_id','user_id']});
+
+/* English table comments, used in the generated DDL */
+const EN={"categories":"Product categories (tree)","uoms":"Units of measure","products":"Products (SKU) and tracking flags","product_uoms":"Unit conversions per product","partners":"Suppliers, customers and carriers","warehouses":"Physical warehouses","zones":"Zones inside a warehouse","locations":"Storage locations (bins)","lots":"Lots with manufacturing and expiry dates","inventory_balances":"Current stock per location, product, lot and status (hot table)","inventory_transactions":"Append-only stock ledger","cycle_counts":"Stock count headers","cycle_count_lines":"Stock count lines","stock_adjustments":"Stock adjustment headers (require approval)","stock_adjustment_lines":"Stock adjustment lines","inbound_orders":"Expected receipts (ASN / PO)","inbound_order_lines":"Expected receipt lines","receipts":"Physical receiving sessions","receipt_lines":"Scanned received goods with QC result","return_orders":"Customer returns (RMA)","return_order_lines":"Customer return lines","waves":"Pick waves","outbound_orders":"Outbound orders (SO)","outbound_order_lines":"Outbound order lines","reservations":"Stock reserved for outbound order lines","shipments":"Shipments handed to carriers","packages":"Packed cartons","package_items":"Items inside each carton","tasks":"Warehouse task queue (putaway, pick, move, replenish, count)","users":"User accounts","roles":"Roles","permissions":"Fine-grained permissions","role_permissions":"Role to permission mapping","user_roles":"User to role mapping","user_warehouses":"Warehouses a user may operate in","settings":"System settings with optional per-warehouse override","document_sequences":"Document number counters per prefix and day","audit_logs":"User action audit log"};
+
+/* ---------- derived ---------- */
+const by=Object.fromEntries(T.map(x=>[x.n,x]));
+const E=[];const seen=new Set();
+for(const x of T)for(const c of x.c){const d=fkOf(c);if(!d||d===x.n)continue;const k=x.n+'>'+d;if(seen.has(k)){E.find(e=>e.k===k).cols.push(c.n);continue}seen.add(k);E.push({k,s:x.n,d,cols:[c.n]})}
+const nFk=T.reduce((a,x)=>a+x.c.filter(c=>fkOf(c)).length,0);
+const esc=s=>String(s).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+const aid=n=>'t-'+n.replace(/_/g,'-');
+document.getElementById('stats').innerHTML=`<span>Phiên bản <b>{{VERSION}}</b></span><span><b>{{FEATURES}}</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>{{ENDPOINTS}}</b>dòng endpoint</span>`;
+
+/* ---------- diagram ---------- */
+const CW=240,BW=190,BH=30,GAP=12,X0=20,Y0=58;const pos={};
+ORDER.forEach((m,ci)=>{T.filter(x=>x.m===m).forEach((x,ri)=>{pos[x.n]={x:X0+ci*CW,y:Y0+ri*(BH+GAP),ci}})});
+const H=Math.max(...Object.values(pos).map(p=>p.y))+BH+24,W=X0*2+(ORDER.length-1)*CW+BW;
+const svg=document.getElementById('erd');
+svg.setAttribute('viewBox',`0 0 ${W} ${H}`);svg.setAttribute('width',W);
+function path(e){const a=pos[e.s],b=pos[e.d];const ay=a.y+BH/2,by_=b.y+BH/2;
+  if(a.ci===b.ci){const x=a.x,dx=Math.min(42,10+Math.abs(ay-by_)*.12);return `M${x} ${ay}C${x-dx} ${ay},${x-dx} ${by_},${x-5} ${by_}`}
+  if(b.ci>a.ci){const x1=a.x+BW,x2=b.x-5,dx=(x2-x1)*.45;return `M${x1} ${ay}C${x1+dx} ${ay},${x2-dx} ${by_},${x2} ${by_}`}
+  const x1=a.x,x2=b.x+BW+5,dx=(x1-x2)*.45;return `M${x1} ${ay}C${x1-dx} ${ay},${x2+dx} ${by_},${x2} ${by_}`}
+svg.innerHTML=`<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="mk1" d="M0 0L10 5L0 10z"/></marker><marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="mk2" d="M0 0L10 5L0 10z"/></marker></defs>`
+ +ORDER.map((m,ci)=>`<text class="hd" x="${X0+ci*CW}" y="34">${esc(MODS_EN[m])}</text>`).join('')
+ +E.map((e,i)=>`<path class="e${HUB.has(e.d)?' hub':''}" data-i="${i}" d="${path(e)}"/>`).join('')
+ +T.map(x=>{const p=pos[x.n];return `<g class="bx" data-n="${x.n}" tabindex="0" role="button" aria-label="Bảng ${x.n}"><rect x="${p.x}" y="${p.y}" width="${BW}" height="${BH}" rx="5"/><text x="${p.x+10}" y="${p.y+19.5}">${esc(x.n)}</text></g>`}).join('');
+
+const info=document.getElementById('info');
+const idle=()=>{info.innerHTML='<b>Chọn một bảng</b> trong sơ đồ (hoặc gõ tên vào ô tìm kiếm) để xem bảng đó tham chiếu tới đâu và được bảng nào tham chiếu.'};
+let cur=null;
+function sel(n){
+  cur=n&&by[n]?n:null;svg.classList.toggle('sel',!!cur);
+  const rel=new Set();
+  svg.querySelectorAll('.e').forEach(p=>{const e=E[p.dataset.i];const on=cur&&(e.s===cur||e.d===cur);p.classList.toggle('on',!!on);if(on)rel.add(e.s===cur?e.d:e.s)});
+  svg.querySelectorAll('.bx').forEach(g=>{g.classList.toggle('cur',g.dataset.n===cur);g.classList.toggle('rel',rel.has(g.dataset.n))});
+  if(!cur)return idle();
+  const x=by[cur],out=E.filter(e=>e.s===cur),inn=E.filter(e=>e.d===cur);
+  const chip=(n,why)=>`<button type="button" class="chip" data-go="${n}" title="${esc(why)}">${esc(n)}</button>`;
+  info.innerHTML=`<h3>${esc(cur)}</h3><p style="margin:2px 0 0">${esc(x.d)} <a href="#${aid(cur)}">Xem các cột →</a></p>
+   <p class="k">Tham chiếu tới (${out.length}):</p>${out.map(e=>chip(e.d,e.cols.join(', '))).join('')||'<span class="k">không có</span>'}
+   <p class="k">Được tham chiếu bởi (${inn.length}):</p>${inn.map(e=>chip(e.s,e.cols.join(', '))).join('')||'<span class="k">không có</span>'}`;
+}
+svg.addEventListener('click',ev=>{const g=ev.target.closest('.bx');sel(g?(g.dataset.n===cur?null:g.dataset.n):null)});
+svg.addEventListener('keydown',ev=>{const g=ev.target.closest('.bx');if(g&&(ev.key==='Enter'||ev.key===' ')){ev.preventDefault();sel(g.dataset.n)}});
+info.addEventListener('click',ev=>{const b=ev.target.closest('[data-go]');if(b)sel(b.dataset.go)});
+const q=document.getElementById('q');
+q.addEventListener('input',()=>{const v=q.value.trim().toLowerCase();if(!v)return sel(null);const hit=T.find(x=>x.n===v)||T.find(x=>x.n.startsWith(v))||T.find(x=>x.n.includes(v));sel(hit?hit.n:null);if(!hit)info.innerHTML='Không có bảng nào khớp với “'+esc(v)+'”.'});
+document.getElementById('clr').addEventListener('click',()=>{q.value='';sel(null)});
+idle();
+
+/* ---------- spec ---------- */
+const fmtF=c=>c.f.split(' ').filter(Boolean).map(f=>f==='PK'?'<span class="pk">PK</span>':f==='NN'?'NOT NULL':f==='UQ'?'UNIQUE':f.startsWith('FK:')?`FK → <a href="#${aid(f.slice(3))}">${esc(f.slice(3))}</a>`:esc(f)).join(' · ');
+document.getElementById('spec').innerHTML=ORDER.map((m,mi)=>`<h3 id="m-${m}">6.${mi+4}. ${esc(MODS[m])} (${T.filter(x=>x.m===m).length} bảng)</h3>`+
+ T.filter(x=>x.m===m).map(x=>`<article id="${aid(x.n)}"><h4>${esc(x.n)}</h4><p>${esc(x.d)}</p>
+ <div class="tw"><table class="stack"><thead><tr><th>Cột</th><th>Kiểu</th><th>Ràng buộc</th><th>Ghi chú</th></tr></thead><tbody>
+ ${x.c.map(c=>`<tr><td>${esc(c.n)}</td><td>${esc(c.ty)}</td><td>${fmtF(c)}${c.e?`<br><span style="color:var(--mute);font-size:13px">${esc(c.e)}</span>`:''}</td><td>${esc(c.x)}</td></tr>`).join('')}
+ </tbody></table></div>${(x.o.u||x.o.i)?`<p class="extra">${(x.o.u||[]).map(u=>`Duy nhất: <code>(${esc(u.filter(v=>typeof v==='string').join(', '))})</code>${u.includes(1)?' NULLS NOT DISTINCT':''}`).join(' · ')}${x.o.u&&x.o.i?' · ':''}${(x.o.i||[]).map(i=>`Index: <code>(${esc(i)})</code>`).join(' · ')}</p>`:''}</article>`).join('')).join('');
+
+/* ---------- DDL ---------- */
+const done=new Set(),seq=[];
+const visit=n=>{if(done.has(n))return;done.add(n);for(const c of by[n].c){const d=fkOf(c);if(d&&d!==n)visit(d)}seq.push(n)};
+T.forEach(x=>visit(x.n));
+const ddl=seq.map(n=>{const x=by[n],pks=x.c.filter(c=>c.f.includes('PK'));const L=[];
+  for(const c of x.c){if(c.n==='id'&&!x.o.noId){L.push('  id bigint generated always as identity primary key');continue}
+    const fl=c.f.split(' '),d=fkOf(c);let s=`  ${c.n} ${c.ty}`;
+    if(c.e.startsWith('generated')){L.push(s+' '+c.e);continue}
+    if(fl.includes('NN')||fl.includes('PK'))s+=' not null';if(c.e)s+=' '+c.e;if(fl.includes('UQ'))s+=' unique';if(d)s+=` references ${d}(id)`;L.push(s)}
+  if(!x.o.noId)L.push('  created_at timestamptz not null default now()','  created_by bigint','  updated_at timestamptz','  updated_by bigint');
+  if(x.o.noId)L.push(`  primary key (${pks.map(c=>c.n).join(', ')})`);
+  (x.o.u||[]).forEach(u=>{const cs=u.filter(v=>typeof v==='string');L.push(`  constraint uq_${n}_${cs.map(c=>c.replace(/_id$/,'')).join('_')} unique${u.includes(1)?' nulls not distinct':''} (${cs.join(', ')})`)});
+  let s=`-- ${EN[n]||n}\ncreate table ${n} (\n${L.join(',\n')}\n);`;
+  (x.o.i||[]).forEach(i=>{s+=`\ncreate index ix_${n}_${i.replace(/[ ,]+/g,'_')} on ${n} (${i});`});return s}).join('\n\n');
+const pre=document.getElementById('ddl');pre.textContent=ddl;
+document.getElementById('cp').addEventListener('click',async()=>{const m=document.getElementById('cpm');try{await navigator.clipboard.writeText(ddl);m.textContent='Đã sao chép.'}catch(err){m.textContent='Trình duyệt chặn sao chép; hãy bôi đen đoạn SQL bên dưới.'}});
+}
+</script>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js"></script>
+<script>
+{
+  const root=document.documentElement;
+  const dark=root.dataset.theme==='dark'||(!root.dataset.theme&&matchMedia('(prefers-color-scheme: dark)').matches);
+  if(window.mermaid){
+    mermaid.initialize({startOnLoad:false,theme:dark?'dark':'neutral',fontFamily:'Manrope, system-ui, sans-serif',securityLevel:'strict',flowchart:{htmlLabels:true,useMaxWidth:false},sequence:{mirrorActors:false,useMaxWidth:false},state:{useMaxWidth:false}});
+    // Wait for web fonts so Mermaid measures label widths with the final font
+    (document.fonts?document.fonts.ready:Promise.resolve()).then(()=>mermaid.run({querySelector:'pre.mermaid'})).catch(err=>console.warn('mermaid',err));
+  }
+}
+</script>
+</body>
+</html>

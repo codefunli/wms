@@ -1,0 +1,27 @@
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.iml
+
+# Environment
+.env
+.env.local
+
+# Backend
+backend/target/
+
+# Frontend
+web/node_modules/
+web/.next/
+web/out/
+web/next-env.d.ts
+web/src/lib/api/schema.d.ts
+
+# Doc build
+gen/node_modules/
+gen/tables.md
+gen/mermaid.md
+gen/ddl.sql
+.*.log

@@ -1,0 +1,112 @@
+"use client";
+
+import { useTranslations } from "next-intl";
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import { LanguageSwitcher } from "./language-switcher";
+import { clearSession, getUser, type Me } from "@/lib/session";
+
+type Item = { key: string; href: string; perm?: string; ready?: boolean };
+type Group = { key: string; items: Item[] };
+
+// Menu follows the route table in design doc 9.2; items without a page yet are shown as "soon"
+const MENU: Group[] = [
+  { key: "overview", items: [{ key: "dashboard", href: "/dashboard", ready: true }] },
+  { key: "inbound", items: [
+    { key: "inboundOrders", href: "/inbound/orders", perm: "INBOUND_VIEW" },
+    { key: "receipts", href: "/inbound/receipts", perm: "INBOUND_VIEW" },
+    { key: "returns", href: "/inbound/returns", perm: "RETURN_VIEW" },
+  ] },
+  { key: "outbound", items: [
+    { key: "outboundOrders", href: "/outbound/orders", perm: "OUTBOUND_VIEW" },
+    { key: "waves", href: "/outbound/waves", perm: "OUTBOUND_VIEW" },
+    { key: "packing", href: "/outbound/packing", perm: "OUTBOUND_PACK" },
+    { key: "shipments", href: "/outbound/shipments", perm: "SHIPMENT_VIEW" },
+  ] },
+  { key: "inventory", items: [
+    { key: "stock", href: "/inventory/stock", perm: "INVENTORY_VIEW" },
+    { key: "ledger", href: "/inventory/transactions", perm: "INVENTORY_VIEW" },
+    { key: "counts", href: "/inventory/counts", perm: "COUNT_VIEW" },
+    { key: "adjustments", href: "/inventory/adjustments", perm: "INVENTORY_VIEW" },
+  ] },
+  { key: "tasks", items: [{ key: "taskBoard", href: "/tasks", perm: "TASK_VIEW" }] },
+  { key: "master", items: [
+    { key: "products", href: "/master/products", perm: "MASTER_VIEW", ready: true },
+    { key: "locations", href: "/master/locations", perm: "MASTER_VIEW" },
+    { key: "partners", href: "/master/partners", perm: "MASTER_VIEW" },
+  ] },
+  { key: "system", items: [
+    { key: "users", href: "/system/users", perm: "USER_MANAGE" },
+    { key: "settings", href: "/system/settings", perm: "SETTINGS_MANAGE" },
+  ] },
+];
+
+export function AppShell({ children }: { children: React.ReactNode }) {
+  const t = useTranslations();
+  const pathname = usePathname();
+  const router = useRouter();
+  const [user, setUser] = useState<Me | null>(null);
+
+  useEffect(() => {
+    const u = getUser();
+    if (!u) router.replace("/login");
+    else setUser(u);
+  }, [router]);
+
+  if (!user) return null;
+  const can = (perm?: string) => !perm || user.permissions.includes(perm);
+
+  return (
+    <div className="flex min-h-screen">
+      <aside className="w-56 shrink-0 border-r border-slate-200 bg-white px-3 py-4">
+        {MENU.map((g) => {
+          const items = g.items.filter((i) => can(i.perm));
+          if (!items.length) return null;
+          return (
+            <div key={g.key} className="mb-4">
+              <div className="px-2 text-xs font-semibold uppercase tracking-wide text-slate-400">{t(`nav.${g.key}`)}</div>
+              {items.map((i) =>
+                i.ready ? (
+                  <Link
+                    key={i.key}
+                    href={i.href}
+                    className={`mt-1 block rounded px-2 py-1.5 text-sm ${pathname.startsWith(i.href) ? "bg-slate-900 text-white" : "text-slate-700 hover:bg-slate-100"}`}
+                  >
+                    {t(`nav.${i.key}`)}
+                  </Link>
+                ) : (
+                  <span key={i.key} className="mt-1 flex items-center justify-between px-2 py-1.5 text-sm text-slate-400">
+                    {t(`nav.${i.key}`)}
+                    <span className="text-[10px] uppercase">{t("common.soon")}</span>
+                  </span>
+                ),
+              )}
+            </div>
+          );
+        })}
+      </aside>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="flex h-14 items-center justify-between bg-slate-900 px-5 text-white">
+          <span className="font-semibold">
+            {t("app.name")} <span className="font-normal text-slate-400">· {user.warehouses[0]?.name ?? t("app.title")}</span>
+          </span>
+          <div className="flex items-center gap-4">
+            <LanguageSwitcher dark />
+            <span className="text-sm">{user.fullName}</span>
+            <button
+              className="text-sm text-slate-300 hover:text-white"
+              onClick={() => {
+                clearSession();
+                router.replace("/login");
+              }}
+            >
+              {t("nav.logout")}
+            </button>
+          </div>
+        </header>
+        <main className="flex-1 p-6">{children}</main>
+      </div>
+    </div>
+  );
+}

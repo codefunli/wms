@@ -1,0 +1,16 @@
+{
+  "name": "gen",
+  "version": "1.0.0",
+  "description": "",
+  "main": "erd2md.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "marked": "^12.0.2"
+  }
+}

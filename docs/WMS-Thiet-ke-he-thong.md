@@ -1,0 +1,3002 @@
+# Tài liệu thiết kế hệ thống quản lý kho (WMS)
+
+| | |
+|---|---|
+| **Phiên bản** | 0.8 |
+| **Cập nhật** | 10/12/2026 |
+| **Công nghệ** | Backend Spring Boot 3 (Java 21) · Frontend Next.js 15 · PostgreSQL 15+ |
+| **Trạng thái** | Đang thiết kế. Đã xong: phạm vi chức năng, kiến trúc, ERD, API, quy tắc nghiệp vụ, giao diện, đa ngôn ngữ, khung dự án (đăng nhập, sản phẩm). Đang làm: các module nghiệp vụ |
+
+## Mục lục
+
+1. [Tổng quan](#1-tổng-quan)
+2. [Vai trò người dùng](#2-vai-trò-người-dùng)
+3. [Đặc tả chức năng](#3-đặc-tả-chức-năng)
+4. [Lộ trình triển khai](#4-lộ-trình-triển-khai)
+5. [Kiến trúc kỹ thuật](#5-kiến-trúc-kỹ-thuật)
+6. [Thiết kế cơ sở dữ liệu](#6-thiết-kế-cơ-sở-dữ-liệu)
+7. [Thiết kế API](#7-thiết-kế-api)
+8. [Quy tắc nghiệp vụ](#8-quy-tắc-nghiệp-vụ)
+9. [Thiết kế giao diện](#9-thiết-kế-giao-diện)
+10. [Phụ lục A: Sơ đồ ERD (Mermaid)](#10-phụ-lục-a-sơ-đồ-erd-mermaid)
+11. [Phụ lục B: Script DDL PostgreSQL](#11-phụ-lục-b-script-ddl-postgresql)
+12. [Các hạng mục còn mở](#12-các-hạng-mục-còn-mở)
+13. [Lịch sử thay đổi](#13-lịch-sử-thay-đổi)
+
+---
+
+## 1. Tổng quan
+
+### 1.1. Mục tiêu
+
+Hệ thống quản lý toàn bộ vòng đời hàng hóa trong kho: nhận hàng, cất hàng, lưu trữ, soạn hàng, đóng gói và giao hàng, cùng với kiểm kê và điều chỉnh tồn. Hệ thống cần đạt các mục tiêu sau:
+
+- Số tồn **chính xác theo từng vị trí, lô và hạn dùng**, truy vết được mọi biến động.
+- Giảm sai sót bằng cách **quét barcode ở mọi bước nghiệp vụ**.
+- Hỗ trợ nhiều kho, phân quyền theo vai trò và theo kho.
+- Mở rộng được để tích hợp ERP, sàn TMĐT và đơn vị vận chuyển.
+
+### 1.2. Phạm vi
+
+| Trong phạm vi | Ngoài phạm vi (giai đoạn đầu) |
+|---|---|
+| Dữ liệu gốc, nhập kho, tồn kho, xuất kho, trả hàng, kiểm kê, tác vụ kho, báo cáo, phân quyền | Kế toán và giá vốn, mua hàng và bán hàng (do ERP đảm nhận), quản lý vận tải (TMS), tự động hóa băng chuyền hoặc robot |
+
+### 1.3. Thuật ngữ
+
+| Thuật ngữ | Ý nghĩa |
+|---|---|
+| SKU | Mã định danh một sản phẩm |
+| ASN / PO | Phiếu báo hàng sắp về / đơn mua hàng: chứng từ dự kiến nhập |
+| SO | Đơn xuất kho (đơn bán hoặc đơn chuyển kho) |
+| Putaway | Cất hàng từ khu nhận vào vị trí lưu trữ |
+| Picking | Lấy hàng từ vị trí lưu trữ để xuất |
+| Wave | Đợt soạn hàng gom nhiều đơn cùng lúc |
+| FIFO / FEFO / LIFO | Nhập trước xuất trước / Hết hạn trước xuất trước / Nhập sau xuất trước |
+| Cycle count | Kiểm kê xoay vòng từng phần kho, không cần dừng kho |
+| LPN / SSCC | Mã định danh pallet hoặc thùng hàng |
+| RMA | Quy trình khách trả hàng |
+| QC | Kiểm tra chất lượng khi nhận hàng |
+
+---
+
+## 2. Vai trò người dùng
+
+| Vai trò | Mã | Quyền hạn chính |
+|---|---|---|
+| Quản trị hệ thống | `ADMIN` | Quản lý người dùng, vai trò, cấu hình; xem toàn bộ |
+| Quản lý kho | `WH_MANAGER` | Duyệt điều chỉnh tồn, lập kế hoạch kiểm kê, phát hành đợt soạn hàng, xem báo cáo |
+| Thủ kho | `STOREKEEPER` | Tạo phiếu nhập và xuất, nhận hàng, QC, giao hàng |
+| Nhân viên kho | `PICKER` | Thực hiện tác vụ trên PDA: cất hàng, soạn hàng, đóng gói, kiểm đếm |
+| Kế toán | `ACCOUNTANT` | Xem tồn kho và báo cáo nhập – xuất – tồn (chỉ đọc) |
+
+Ngoài vai trò, người dùng còn bị giới hạn **theo kho** (bảng `user_warehouses`): chỉ thấy và thao tác dữ liệu của những kho được gán.
+
+---
+
+## 3. Đặc tả chức năng
+
+### 3.1. Dữ liệu gốc (Master Data)
+
+| Mã | Chức năng | Mô tả |
+|---|---|---|
+| MD-01 | Quản lý sản phẩm | Mã SKU, tên, barcode, danh mục, kích thước, trọng lượng, ảnh, tồn tối thiểu và tối đa |
+| MD-02 | Đơn vị tính và quy đổi | Đơn vị cơ sở và các đơn vị quy đổi (1 thùng = 24 cái), mỗi đơn vị có barcode riêng |
+| MD-03 | Cấu hình theo dõi | Bật hoặc tắt quản lý lô, hạn dùng, serial cho từng SKU |
+| MD-04 | Danh mục sản phẩm | Cây danh mục nhiều cấp |
+| MD-05 | Kho và vị trí | Kho → Khu → Dãy → Kệ → Tầng → Ô; sức chứa; loại khu (nhận hàng, lưu trữ, soạn hàng, xuất hàng, cách ly, hàng lỗi); thứ tự đi soạn hàng |
+| MD-06 | Đối tác | Nhà cung cấp, khách hàng, đơn vị vận chuyển |
+| MD-07 | Nhập dữ liệu hàng loạt | Import sản phẩm và vị trí từ Excel |
+
+### 3.2. Nhập kho (Inbound)
+
+| Mã | Chức năng | Mô tả |
+|---|---|---|
+| IN-01 | Tạo phiếu dự kiến nhập | Nhập tay hoặc nhận từ ERP; gồm NCC, ngày dự kiến, danh sách hàng |
+| IN-02 | Nhận hàng | Quét barcode, đối chiếu số lượng với phiếu, ghi nhận thiếu, thừa, hỏng; nhận được nhiều lần cho một phiếu |
+| IN-03 | Ghi lô và hạn dùng | Nhập số lô, ngày sản xuất, hạn dùng khi nhận (với SKU có theo dõi) |
+| IN-04 | Kiểm tra chất lượng | Đạt → khả dụng; Không đạt → hàng lỗi; Chờ → cách ly |
+| IN-05 | Gợi ý vị trí cất hàng | Theo quy tắc: cùng SKU, gần khu soạn hàng, còn sức chứa |
+| IN-06 | Thực hiện cất hàng | Nhân viên quét vị trí đích để xác nhận; được phép đổi sang vị trí khác |
+| IN-07 | In nhãn | Nhãn sản phẩm, nhãn pallet |
+| IN-08 | Trả hàng (RMA) | Nhận hàng khách trả, kiểm tra, quyết định nhập lại kho, hủy hoặc trả NCC |
+
+### 3.3. Tồn kho (Inventory)
+
+| Mã | Chức năng | Mô tả |
+|---|---|---|
+| INV-01 | Tra cứu tồn | Theo SKU, vị trí, lô, hạn dùng, trạng thái; hiển thị tồn thực tế, đã giữ và khả dụng |
+| INV-02 | Sổ giao dịch | Lịch sử mọi biến động; lọc theo SKU, vị trí, chứng từ, người thực hiện |
+| INV-03 | Chuyển vị trí | Chuyển hàng giữa các vị trí trong kho |
+| INV-04 | Chuyển kho | Tạo cặp phiếu xuất (kho đi) và nhập (kho đến) |
+| INV-05 | Đổi trạng thái tồn | Khả dụng ↔ cách ly / giữ / hỏng |
+| INV-06 | Kiểm kê | Toàn bộ, xoay vòng hoặc đột xuất; hỗ trợ kiểm mù; đếm lại khi lệch |
+| INV-07 | Điều chỉnh tồn | Tạo phiếu điều chỉnh theo lý do, cần duyệt trước khi ghi sổ |
+| INV-08 | Cảnh báo | Dưới mức tối thiểu, sắp hết hạn, hàng tồn lâu không xuất |
+
+### 3.4. Xuất kho (Outbound)
+
+| Mã | Chức năng | Mô tả |
+|---|---|---|
+| OUT-01 | Tạo đơn xuất | Nhập tay hoặc nhận từ ERP / sàn TMĐT; có độ ưu tiên và ngày cần giao |
+| OUT-02 | Phân bổ và giữ tồn | Tự động chọn tồn theo FIFO / FEFO / LIFO; giữ tồn để đơn khác không lấy |
+| OUT-03 | Lập đợt soạn hàng | Gom đơn theo ngày, đơn vị vận chuyển, độ ưu tiên |
+| OUT-04 | Soạn hàng | Theo đơn, theo đợt hoặc gộp đơn; danh sách sắp theo lộ trình đi; quét vị trí và sản phẩm để xác nhận |
+| OUT-05 | Xử lý thiếu hàng | Báo thiếu khi soạn, phân bổ lại sang vị trí khác |
+| OUT-06 | Đóng gói | Quét kiểm tra, chia thùng, cân, in phiếu đóng gói |
+| OUT-07 | Giao hàng | Gán đơn vị vận chuyển, mã vận đơn, xác nhận đã xuất (trừ tồn) |
+| OUT-08 | Hủy đơn | Giải phóng tồn đã giữ; trả hàng đã soạn về vị trí |
+
+### 3.5. Tác vụ kho (Task Management)
+
+| Mã | Chức năng | Mô tả |
+|---|---|---|
+| TSK-01 | Hàng đợi tác vụ | Tác vụ cất hàng, soạn hàng, chuyển, bổ sung hàng, kiểm đếm, sinh tự động từ chứng từ |
+| TSK-02 | Giao việc | Tự động theo khu hoặc ca, hoặc quản lý giao tay; nhân viên tự nhận việc |
+| TSK-03 | Màn hình PDA | Giao diện mobile, nút lớn, quét bằng camera hoặc máy quét |
+| TSK-04 | Bổ sung hàng | Tự sinh tác vụ chuyển hàng từ khu lưu trữ sang khu soạn hàng khi xuống dưới ngưỡng |
+| TSK-05 | Năng suất | Số tác vụ và thời gian xử lý theo nhân viên |
+
+### 3.6. Báo cáo và Dashboard
+
+| Mã | Chức năng | Mô tả |
+|---|---|---|
+| RPT-01 | Dashboard | Tồn hiện tại, đơn chờ xử lý, phiếu nhập trong ngày, tỷ lệ lấp đầy kho |
+| RPT-02 | Nhập – xuất – tồn | Theo kỳ, theo kho, theo SKU |
+| RPT-03 | Phân tích tồn | Phân loại ABC, hàng chậm luân chuyển, hàng sắp hết hạn |
+| RPT-04 | Hiệu suất | Tỷ lệ giao đúng hạn, độ chính xác tồn kho sau kiểm kê, năng suất nhân viên |
+| RPT-05 | Xuất file | Excel, PDF |
+
+### 3.7. Hệ thống
+
+| Mã | Chức năng | Mô tả |
+|---|---|---|
+| SYS-01 | Đăng nhập | JWT (access token + refresh token), khóa tài khoản |
+| SYS-02 | Phân quyền | Vai trò → quyền chi tiết; giới hạn theo kho |
+| SYS-03 | Nhật ký thao tác | Ai làm gì, lúc nào, giá trị trước và sau |
+| SYS-04 | Cấu hình | Chiến lược xuất mặc định, quy tắc cất hàng, mẫu nhãn in, đánh số chứng từ |
+| SYS-05 | Thông báo realtime | WebSocket: tác vụ mới, cảnh báo tồn |
+| SYS-06 | Tích hợp | REST API, webhook cho ERP, sàn TMĐT, đơn vị vận chuyển |
+| SYS-07 | Đa ngôn ngữ | Giao diện, nhãn trạng thái, thông báo lỗi, phiếu in và file Excel bằng tiếng Việt và tiếng Anh; mỗi người dùng tự chọn ngôn ngữ |
+
+### 3.8. Vòng đời trạng thái chứng từ
+
+| Chứng từ | Các trạng thái |
+|---|---|
+| Phiếu nhập | `DRAFT` → `CONFIRMED` → `RECEIVING` → `RECEIVED` → `COMPLETED` (hoặc `CANCELLED`) |
+| Đơn xuất | `DRAFT` → `CONFIRMED` → `ALLOCATED` → `PICKING` → `PICKED` → `PACKED` → `SHIPPED` (hoặc `CANCELLED`) |
+| Tác vụ | `PENDING` → `ASSIGNED` → `IN_PROGRESS` → `DONE` (hoặc `CANCELLED`) |
+| Kiểm kê | `DRAFT` → `IN_PROGRESS` → `REVIEW` → `COMPLETED` (hoặc `CANCELLED`) |
+| Điều chỉnh tồn | `DRAFT` → `PENDING_APPROVAL` → `APPROVED` / `REJECTED` |
+| Trả hàng | `REQUESTED` → `RECEIVED` → `INSPECTED` → `CLOSED` |
+
+**Phiếu nhập**
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> DRAFT
+  DRAFT --> CONFIRMED: confirm
+  DRAFT --> CANCELLED: cancel
+  CONFIRMED --> RECEIVING: first line scanned
+  CONFIRMED --> CANCELLED: cancel
+  RECEIVING --> RECEIVED: all lines received
+  RECEIVING --> COMPLETED: close (accept shortage)
+  RECEIVED --> COMPLETED: putaway done
+  COMPLETED --> [*]
+  CANCELLED --> [*]
+```
+
+**Đơn xuất**
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> DRAFT
+  DRAFT --> CONFIRMED: confirm
+  CONFIRMED --> ALLOCATED: allocate
+  ALLOCATED --> CONFIRMED: deallocate
+  ALLOCATED --> PICKING: wave released
+  PICKING --> PICKED: all picked
+  PICKED --> PACKED: all packed
+  PACKED --> SHIPPED: ship
+  DRAFT --> CANCELLED: cancel
+  CONFIRMED --> CANCELLED: cancel
+  ALLOCATED --> CANCELLED: cancel
+  PICKING --> CANCELLED: cancel (return-to-shelf tasks)
+  SHIPPED --> [*]
+  CANCELLED --> [*]
+```
+
+**Tác vụ kho**
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> PENDING
+  PENDING --> ASSIGNED: assign / claim / next
+  ASSIGNED --> PENDING: release
+  ASSIGNED --> IN_PROGRESS: start
+  IN_PROGRESS --> IN_PROGRESS: partial confirm
+  IN_PROGRESS --> DONE: confirm full qty
+  IN_PROGRESS --> DONE: short pick
+  PENDING --> CANCELLED: cancel
+  ASSIGNED --> CANCELLED: cancel
+  DONE --> [*]
+  CANCELLED --> [*]
+```
+
+---
+
+## 4. Lộ trình triển khai
+
+| Giai đoạn | Phạm vi | Kết quả |
+|---|---|---|
+| **1. MVP** (6–8 tuần) | SYS-01, SYS-02, SYS-07, MD-01…MD-06, IN-01, IN-02, IN-06, INV-01…INV-03, OUT-01, OUT-02, OUT-04, OUT-07, RPT-01 | Nhập, xuất và xem tồn chính xác |
+| **2. Vận hành** | IN-03…IN-05, IN-07, OUT-03, OUT-05, OUT-06, TSK-01…TSK-03 | Dùng được ngoài sàn kho với PDA |
+| **3. Kiểm soát** | INV-04…INV-08, IN-08, OUT-08, TSK-04, TSK-05, RPT-02…RPT-05, SYS-03, SYS-04 | Quản lý chặt chẽ, nhiều kho |
+| **4. Mở rộng** | SYS-05, SYS-06, MD-07, tối ưu lộ trình soạn hàng, phân tích dữ liệu | Kết nối hệ sinh thái |
+
+---
+
+## 5. Kiến trúc kỹ thuật
+
+### 5.1. Tổng thể
+
+```mermaid
+flowchart TB
+  subgraph FE["Frontend – Next.js 15"]
+    WEB["Admin web<br/>(desktop)"]
+    PDA["PDA app<br/>(mobile, scanning)"]
+  end
+  EXT["ERP / marketplaces /<br/>carriers"]
+  subgraph BE["Backend – Spring Boot 3 (modular monolith)"]
+    SEC["Spring Security + JWT"]
+    subgraph MODS["Business modules"]
+      AUTH[auth]
+      MD[masterdata]
+      IN[inbound]
+      OUT[outbound]
+      TSK[task]
+      RPT[report]
+    end
+    INV["inventory<br/>InventoryService<br/>(only writer of stock)"]
+  end
+  PG[("PostgreSQL 15+")]
+  RD[("Redis<br/>cache, locks,<br/>Idempotency-Key")]
+  MQ[["RabbitMQ / Kafka<br/>(phase 4)"]]
+
+  WEB -- "REST /api/v1" --> SEC
+  PDA -- "REST /api/v1" --> SEC
+  WEB <-. "WebSocket (STOMP)" .-> BE
+  PDA <-. "WebSocket (STOMP)" .-> BE
+  EXT -- "API key, webhook" --> SEC
+  SEC --> MODS
+  IN -- "receive, putaway" --> INV
+  OUT -- "reserve, pick, ship" --> INV
+  TSK -- "confirm task" --> INV
+  MODS --> PG
+  INV -- "balances + transactions<br/>in one transaction" --> PG
+  BE --> RD
+  BE -.-> MQ
+```
+
+### 5.2. Backend (Spring Boot 3, Java 21)
+
+- **Modular monolith:** mỗi module là một package riêng (`auth`, `masterdata`, `inbound`, `inventory`, `outbound`, `task`, `report`). Các module gọi nhau qua service interface, không truy cập thẳng repository của module khác. Chỉ tách microservice khi có nhu cầu thật.
+- Spring Data JPA + PostgreSQL; **Flyway** quản lý migration.
+- Spring Security + JWT; `@PreAuthorize` kiểm tra quyền chi tiết.
+- **Toàn bộ thay đổi tồn kho đi qua một service duy nhất** (`InventoryService`): cập nhật `inventory_balances` và ghi `inventory_transactions` trong cùng một transaction.
+- Optimistic lock (`@Version`) cho bảng tồn; `SELECT … FOR UPDATE SKIP LOCKED` khi phân bổ tồn.
+- Redis: cache dữ liệu gốc, khóa phân tán, `Idempotency-Key`. Số chứng từ sinh bằng bảng `document_sequences` (mục 8.14).
+- OpenAPI / Swagger để sinh client TypeScript cho frontend.
+- Đa ngôn ngữ: Spring `MessageSource` với `messages_vi.properties` và `messages_en.properties`; ngôn ngữ của mỗi request lấy từ header `Accept-Language` (mục 9.9).
+- MapStruct cho DTO, Bean Validation cho dữ liệu vào, xử lý lỗi tập trung theo chuẩn RFC 7807 (Problem Details).
+
+### 5.3. Frontend (Next.js 15, App Router, TypeScript)
+
+- Giao diện: shadcn/ui + Tailwind CSS; bảng dữ liệu: TanStack Table; gọi API: TanStack Query.
+- Form: React Hook Form + Zod.
+- Đa ngôn ngữ: `next-intl`, file `messages/vi.json` và `messages/en.json`, không đưa mã ngôn ngữ vào URL (mục 9.9).
+- Hai nhóm giao diện: **web quản trị** (desktop) và **màn hình tác nghiệp PDA** (mobile, nút lớn, tập trung quét mã).
+- Quét barcode: `html5-qrcode` hoặc ZXing (camera); máy quét cầm tay hoạt động như bàn phím.
+
+---
+
+### 5.4. Cấu trúc mã nguồn
+
+Mã nguồn nằm trong một repository, thư mục `C:workspacewms`:
+
+```text
+wms/
+├─ backend/                  # Spring Boot 3.5, Java 21, Maven
+│  └─ src/main/java/com/wms/
+│     ├─ common/             # BaseEntity, error handling (RFC 7807), locale, paging
+│     ├─ auth/               # users, roles, JWT, /auth endpoints
+│     ├─ masterdata/ inbound/ inventory/ outbound/ task/ system/
+│     │  ├─ domain/          # JPA entities + enums (generated from the ERD)
+│     │  ├─ repository/      # Spring Data repositories (generated)
+│     │  ├─ service/         # business logic (hand-written)
+│     │  └─ web/             # controllers + DTOs (hand-written)
+│     └─ resources/
+│        ├─ db/migration/    # Flyway: V1 schema, V2 roles + permissions
+│        └─ messages_vi/en.properties
+├─ web/                      # Next.js 15, next-intl, TanStack Query, Tailwind
+│  ├─ messages/vi.json, en.json
+│  └─ src/app, src/components, src/i18n, src/lib
+├─ gen/                      # generators: design doc, entities, messages
+├─ docs/                     # generated design doc, DDL, wireframes
+└─ docker-compose.yml        # PostgreSQL 16 + Redis 7
+```
+
+**Sinh mã từ ERD.** Entity, enum và repository không viết tay mà sinh từ lược đồ bảng trong `gen/page.html` (cùng nguồn với ERD và script DDL):
+
+```mermaid
+flowchart LR
+  S["Table schema<br/>gen/page.html"] --> D["node gen/build.js"]
+  S --> E["node gen/entities.js"]
+  D --> DDL["docs/V1__init_schema.sql<br/>→ Flyway V1"]
+  D --> DOC["Design doc<br/>HTML + Markdown"]
+  E --> J["JPA entities, enums,<br/>repositories"]
+  J --> M["node gen/messages.js"]
+  M --> P["messages_vi / en<br/>.properties"]
+  DDL --> V{"Hibernate<br/>ddl-auto=validate"}
+  J --> V
+```
+
+Khi khởi động, Hibernate kiểm tra từng entity khớp với bảng do Flyway tạo; lệch là ứng dụng không chạy, nên ERD, DDL và code luôn đồng bộ. Khóa ngoại được ánh xạ thành cột id (`Long`), không dùng `@ManyToOne` giữa các module, để ranh giới module rõ ràng.
+
+**Chạy ở máy dev**
+
+| Bước | Lệnh |
+|---|---|
+| Hạ tầng | `docker compose up -d` (cổng lấy từ `.env`, mẫu ở `.env.example`) |
+| Backend | `cd backend && mvn spring-boot:run`; lần đầu tạo tài khoản `admin` từ `WMS_ADMIN_PASSWORD` |
+| Frontend | `cd web && npm run dev`; `/api` được chuyển tiếp sang backend theo `API_URL` |
+| Test backend | `mvn test`: chạy trên PostgreSQL 16 nhúng (không cần Docker), gồm Flyway + kiểm tra entity |
+| Kiểm tra bản dịch | `npm run i18n:check`: `vi.json` và `en.json` phải có cùng bộ khóa |
+
+## 6. Thiết kế cơ sở dữ liệu
+
+Bản ERD tương tác (bấm vào bảng để xem quan hệ): https://claude.ai/artifact/Y1ptkHB5RvaAZ67AMqY6nK
+
+Tổng cộng **38 bảng** chia thành 5 module.
+
+### 6.1. Quy ước thiết kế
+
+| Quy ước | Nội dung |
+|---|---|
+| Cột chung (BaseEntity) | Mọi bảng có `id bigint identity`, `created_at`, `created_by`, `updated_at`, `updated_by`, điền tự động bằng JPA Auditing. Các cột này không lặp lại trong đặc tả bên dưới. Bảng nối nhiều–nhiều dùng khóa chính kép. |
+| Đơn vị số lượng | Tồn kho, giao dịch và giữ hàng lưu theo đơn vị cơ sở (`products.base_uom_id`), kiểu `numeric(18,3)`. Dòng chứng từ giữ thêm `uom_id` mà người dùng nhập; quy đổi qua `product_uoms.conversion_factor`. |
+| Thao tác đồng thời | `inventory_balances.version` dùng cho `@Version`. Khi phân bổ tồn dùng `SELECT … FOR UPDATE SKIP LOCKED`. |
+| Sổ giao dịch chỉ thêm | Không UPDATE / DELETE `inventory_transactions`. Sửa sai bằng giao dịch ngược. Job đối soát hằng đêm: tổng giao dịch phải bằng `qty_on_hand`. |
+| Trạng thái | `varchar(20)` + `@Enumerated(EnumType.STRING)`. |
+| Tham chiếu đa hình | `ref_type` + `ref_id` trong `tasks` và `inventory_transactions` trỏ về chứng từ gốc. |
+| Lô có thể rỗng | `lot_id = NULL` với SKU không quản lý lô; ràng buộc duy nhất dùng `NULLS NOT DISTINCT` (PostgreSQL 15+). |
+| Xóa mềm | Dữ liệu gốc dùng `is_active` / `status` thay vì xóa. |
+| Đặt tên | Bảng số nhiều, `snake_case`; khóa ngoại `<bảng>_id`; ràng buộc `uq_…`, index `ix_…`. |
+
+### 6.2. Luồng dữ liệu chính
+
+**Dòng hàng qua kho và các giao dịch ghi sổ**
+
+```mermaid
+flowchart LR
+  NCC(["Supplier"]) -- "RECEIPT" --> RCV["Receiving area<br/>(RECEIVING)"]
+  RCV -- "QC failed" --> QA["Quarantine / damage area"]
+  RCV -- "PUTAWAY" --> STO["Storage location<br/>(STORAGE)"]
+  STO -- "REPLENISH" --> PCK["Pick face<br/>(PICKING)"]
+  STO -- "PICK" --> PACK["Packing area<br/>(STAGING)"]
+  PCK -- "PICK" --> PACK
+  PACK -- "SHIP" --> KH(["Customer"])
+  KH -- "RETURN" --> QA
+  QA -- "restock" --> STO
+```
+
+**Nhập kho**
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor TK as Storekeeper (PDA)
+  actor NV as Warehouse worker (PDA)
+  participant API as inbound API
+  participant INV as InventoryService
+  participant DB as PostgreSQL
+  TK->>API: POST /receipts/{id}/scan (barcode, qty, lot, expiry)
+  API->>DB: find product by barcode, order line, find/create lot
+  API->>INV: receive(location=RCV, qty, lot)
+  INV->>DB: + inventory_balances.qty_on_hand
+  INV->>DB: INSERT inventory_transactions (RECEIPT)
+  API->>DB: INSERT receipt_lines, + received_qty
+  API-->>TK: received line + remaining qty
+  TK->>API: POST /receipts/{id}/complete
+  API->>DB: create PUTAWAY tasks (suggested locations)
+  NV->>API: POST /tasks/{id}/confirm (scan target location)
+  API->>INV: move(RCV → shelf)
+  INV->>DB: − source, + target, INSERT transaction (PUTAWAY)
+```
+
+1. Tạo `inbound_orders` + `inbound_order_lines`.
+2. Nhận hàng: tạo `receipts` + `receipt_lines`, tạo hoặc tìm `lots`, cộng tồn tại vị trí nhận hàng, ghi giao dịch `RECEIPT`, cập nhật `received_qty`.
+3. Sinh `tasks` loại `PUTAWAY` với vị trí gợi ý.
+4. Cất hàng xong: chuyển tồn sang vị trí lưu trữ, ghi giao dịch `PUTAWAY`.
+
+**Xuất kho**
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor TK as Storekeeper
+  participant API as outbound API
+  participant INV as InventoryService
+  participant DB as PostgreSQL
+  actor NV as Warehouse worker (PDA)
+  TK->>API: POST /outbound-orders/{id}/allocate (FEFO)
+  API->>DB: SELECT balances ... FOR UPDATE SKIP LOCKED
+  API->>INV: reserve()
+  INV->>DB: + qty_reserved, INSERT reservations
+  TK->>API: POST /waves/{id}/release
+  API->>DB: create PICK tasks ordered by pick_sequence
+  NV->>API: POST /tasks/{id}/confirm (scan location, product, lot)
+  API->>INV: pick(shelf → packing area)
+  INV->>DB: move on_hand + reserved, INSERT transaction (PICK)
+  NV->>API: POST /packages/{id}/scan, /close
+  TK->>API: POST /shipments/{id}/ship
+  API->>INV: ship()
+  INV->>DB: − on_hand, − reserved, INSERT transaction (SHIP)
+  API-->>TK: order SHIPPED
+```
+
+1. Tạo `outbound_orders` + `outbound_order_lines`.
+2. Phân bổ: chọn dòng `inventory_balances` theo FEFO/FIFO, tạo `reservations`, tăng `qty_reserved`.
+3. Gom vào `waves`, sinh `tasks` loại `PICK` (mỗi task gắn một reservation).
+4. Soạn hàng: chuyển tồn sang khu đóng gói, ghi giao dịch `PICK`.
+5. Đóng gói: tạo `packages` + `package_items`.
+6. Giao hàng: gán `packages` vào `shipments`, trừ `qty_on_hand` và `qty_reserved`, ghi giao dịch `SHIP`.
+
+**Kiểm soát**
+
+```mermaid
+flowchart LR
+  A["Create stock count<br/>cycle_counts DRAFT"] --> B["start: snapshot system_qty<br/>create COUNT tasks"]
+  B --> C["Worker scans and counts<br/>counted_qty"]
+  C --> D{"Difference?"}
+  D -- "large" --> E["recount"] --> C
+  D -- "none" --> G["complete"]
+  D -- "accepted" --> F["Create stock_adjustments<br/>PENDING_APPROVAL"]
+  F --> H{"Manager approves?"}
+  H -- "approve" --> I["Post ADJUST_IN / ADJUST_OUT"]
+  H -- "reject" --> J["Close, stock unchanged"]
+```
+
+1. Tạo `cycle_counts`, chụp số tồn hiện tại vào `cycle_count_lines.system_qty`.
+2. Nhân viên đếm, ghi `counted_qty`; dòng lệch có thể yêu cầu đếm lại.
+3. Chênh lệch sinh `stock_adjustments`, quản lý duyệt, ghi giao dịch `ADJUST_IN` hoặc `ADJUST_OUT`.
+
+### 6.3. Danh sách bảng
+
+| Module | Bảng |
+|---|---|
+| Dữ liệu gốc | `categories`, `uoms`, `products`, `product_uoms`, `partners`, `warehouses`, `zones`, `locations`, `lots` |
+| Tồn kho & kiểm kê | `inventory_balances`, `inventory_transactions`, `cycle_counts`, `cycle_count_lines`, `stock_adjustments`, `stock_adjustment_lines` |
+| Nhập kho & trả hàng | `inbound_orders`, `inbound_order_lines`, `receipts`, `receipt_lines`, `return_orders`, `return_order_lines` |
+| Xuất kho | `waves`, `outbound_orders`, `outbound_order_lines`, `reservations`, `shipments`, `packages`, `package_items` |
+| Tác vụ & hệ thống | `tasks`, `users`, `roles`, `permissions`, `role_permissions`, `user_roles`, `user_warehouses`, `settings`, `document_sequences`, `audit_logs` |
+
+### 6.4. Nhập kho & trả hàng (6 bảng)
+
+#### `inbound_orders`
+
+Phiếu dự kiến nhập (ASN / PO).
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `order_no` | varchar(30) | NOT NULL, UNIQUE |  |
+| `warehouse_id` | bigint | NOT NULL, FK → `warehouses` |  |
+| `supplier_id` | bigint | FK → `partners` |  |
+| `order_type` | varchar(20) | NOT NULL; `default 'PURCHASE'` | PURCHASE, TRANSFER, CUSTOMER_RETURN |
+| `external_ref` | varchar(64) |  | Số PO bên ERP |
+| `expected_date` | date |  |  |
+| `status` | varchar(20) | NOT NULL; `default 'DRAFT'` | DRAFT, CONFIRMED, RECEIVING, RECEIVED, COMPLETED, CANCELLED |
+| `note` | text |  |  |
+
+Index: `(status, expected_date)`
+
+#### `inbound_order_lines`
+
+Dòng hàng dự kiến nhập.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `inbound_order_id` | bigint | NOT NULL, FK → `inbound_orders` |  |
+| `line_no` | integer | NOT NULL |  |
+| `product_id` | bigint | NOT NULL, FK → `products` |  |
+| `uom_id` | bigint | NOT NULL, FK → `uoms` | Đơn vị trên chứng từ |
+| `expected_qty` | numeric(18,3) | NOT NULL |  |
+| `received_qty` | numeric(18,3) | NOT NULL; `default 0` | Cộng dồn từ receipt_lines |
+| `lot_no` | varchar(64) |  | Lô dự kiến, nếu NCC báo trước |
+| `expiry_date` | date |  |  |
+
+Duy nhất: `(inbound_order_id, line_no)`
+
+#### `receipts`
+
+Một lần nhận hàng thực tế; một phiếu nhập có thể nhận nhiều lần.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `receipt_no` | varchar(30) | NOT NULL, UNIQUE |  |
+| `inbound_order_id` | bigint | NOT NULL, FK → `inbound_orders` |  |
+| `warehouse_id` | bigint | NOT NULL, FK → `warehouses` |  |
+| `dock_location_id` | bigint | FK → `locations` | Cửa hoặc khu nhận hàng |
+| `status` | varchar(20) | NOT NULL; `default 'IN_PROGRESS'` | IN_PROGRESS, COMPLETED |
+| `received_by` | bigint | FK → `users` |  |
+| `received_at` | timestamptz |  |  |
+
+Index: `(inbound_order_id)`
+
+#### `receipt_lines`
+
+Hàng đã quét nhận, kèm kết quả QC.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `receipt_id` | bigint | NOT NULL, FK → `receipts` |  |
+| `inbound_order_line_id` | bigint | NOT NULL, FK → `inbound_order_lines` |  |
+| `product_id` | bigint | NOT NULL, FK → `products` |  |
+| `lot_id` | bigint | FK → `lots` | Tạo hoặc tìm lô khi nhận |
+| `location_id` | bigint | NOT NULL, FK → `locations` | Vị trí đặt hàng tạm |
+| `qty` | numeric(18,3) | NOT NULL; `check (qty > 0)` | Theo đơn vị cơ sở |
+| `damaged_qty` | numeric(18,3) | NOT NULL; `default 0` |  |
+| `qc_status` | varchar(20) | NOT NULL; `default 'PENDING'` | PENDING, PASSED, FAILED, QUARANTINE |
+
+Index: `(receipt_id)`
+
+#### `return_orders`
+
+Khách trả hàng (RMA).
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `return_no` | varchar(30) | NOT NULL, UNIQUE |  |
+| `warehouse_id` | bigint | NOT NULL, FK → `warehouses` |  |
+| `outbound_order_id` | bigint | FK → `outbound_orders` | Đơn xuất gốc |
+| `customer_id` | bigint | FK → `partners` |  |
+| `reason` | varchar(255) |  |  |
+| `status` | varchar(20) | NOT NULL; `default 'REQUESTED'` | REQUESTED, RECEIVED, INSPECTED, CLOSED |
+
+#### `return_order_lines`
+
+Dòng hàng trả và cách xử lý.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `return_order_id` | bigint | NOT NULL, FK → `return_orders` |  |
+| `product_id` | bigint | NOT NULL, FK → `products` |  |
+| `lot_id` | bigint | FK → `lots` |  |
+| `qty` | numeric(18,3) | NOT NULL; `check (qty > 0)` |  |
+| `condition` | varchar(20) |  | GOOD, DAMAGED |
+| `disposition` | varchar(20) |  | RESTOCK, SCRAP, RETURN_TO_VENDOR |
+
+### 6.5. Dữ liệu gốc (9 bảng)
+
+#### `categories`
+
+Danh mục sản phẩm, hỗ trợ cây nhiều cấp.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `code` | varchar(50) | NOT NULL, UNIQUE |  |
+| `name` | varchar(150) | NOT NULL |  |
+| `parent_id` | bigint | FK → `categories` | Danh mục cha, NULL nếu là gốc |
+
+#### `uoms`
+
+Đơn vị tính.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `code` | varchar(20) | NOT NULL, UNIQUE | PCS, BOX, CTN, KG… |
+| `name` | varchar(100) | NOT NULL |  |
+
+#### `products`
+
+Sản phẩm (SKU) và cờ quản lý lô, hạn dùng, serial.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `sku` | varchar(64) | NOT NULL, UNIQUE | Mã nội bộ |
+| `name` | varchar(255) | NOT NULL |  |
+| `category_id` | bigint | FK → `categories` |  |
+| `base_uom_id` | bigint | NOT NULL, FK → `uoms` | Đơn vị cơ sở dùng để lưu tồn |
+| `barcode` | varchar(64) | UNIQUE | Mã vạch của đơn vị cơ sở |
+| `track_lot` | boolean | NOT NULL; `default false` |  |
+| `track_expiry` | boolean | NOT NULL; `default false` | Bật thì xuất theo FEFO |
+| `track_serial` | boolean | NOT NULL; `default false` |  |
+| `requires_qc` | boolean | NOT NULL; `default false` | Bật thì hàng nhận về vào trạng thái QUARANTINE chờ QC |
+| `shelf_life_days` | integer |  | Hạn dùng mặc định |
+| `length_cm` | numeric(10,2) |  |  |
+| `width_cm` | numeric(10,2) |  |  |
+| `height_cm` | numeric(10,2) |  |  |
+| `weight_kg` | numeric(10,3) |  |  |
+| `min_stock` | numeric(18,3) |  | Ngưỡng cảnh báo sắp hết hàng |
+| `max_stock` | numeric(18,3) |  |  |
+| `image_url` | varchar(500) |  |  |
+| `is_active` | boolean | NOT NULL; `default true` |  |
+
+Index: `(category_id)`
+
+#### `product_uoms`
+
+Quy đổi đơn vị: 1 thùng = 24 cái.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `product_id` | bigint | NOT NULL, FK → `products` |  |
+| `uom_id` | bigint | NOT NULL, FK → `uoms` |  |
+| `conversion_factor` | numeric(18,6) | NOT NULL; `check (conversion_factor > 0)` | Số đơn vị cơ sở trong 1 đơn vị này |
+| `barcode` | varchar(64) | UNIQUE | Mã vạch thùng hoặc hộp |
+
+Duy nhất: `(product_id, uom_id)`
+
+#### `partners`
+
+Nhà cung cấp, khách hàng và đơn vị vận chuyển gộp chung một bảng.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `code` | varchar(50) | NOT NULL, UNIQUE |  |
+| `name` | varchar(255) | NOT NULL |  |
+| `type` | varchar(20) | NOT NULL | SUPPLIER, CUSTOMER, CARRIER |
+| `tax_code` | varchar(20) |  |  |
+| `phone` | varchar(20) |  |  |
+| `email` | varchar(150) |  |  |
+| `address` | text |  |  |
+| `is_active` | boolean | NOT NULL; `default true` |  |
+
+Index: `(type)`
+
+#### `warehouses`
+
+Kho vật lý.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `code` | varchar(20) | NOT NULL, UNIQUE |  |
+| `name` | varchar(150) | NOT NULL |  |
+| `address` | text |  |  |
+| `is_active` | boolean | NOT NULL; `default true` |  |
+
+#### `zones`
+
+Khu trong kho.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `warehouse_id` | bigint | NOT NULL, FK → `warehouses` |  |
+| `code` | varchar(20) | NOT NULL |  |
+| `name` | varchar(100) |  |  |
+| `zone_type` | varchar(20) | NOT NULL | RECEIVING, STORAGE, PICKING, STAGING, SHIPPING, QUARANTINE, DAMAGE |
+
+Duy nhất: `(warehouse_id, code)`
+
+#### `locations`
+
+Vị trí lưu hàng (bin): Dãy, Kệ, Tầng, Ô.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `warehouse_id` | bigint | NOT NULL, FK → `warehouses` | Lưu thừa để truy vấn nhanh |
+| `zone_id` | bigint | NOT NULL, FK → `zones` |  |
+| `code` | varchar(50) | NOT NULL | Ví dụ A-01-02-03 |
+| `aisle` | varchar(10) |  | Dãy |
+| `rack` | varchar(10) |  | Kệ |
+| `level` | varchar(10) |  | Tầng |
+| `bin` | varchar(10) |  | Ô |
+| `location_type` | varchar(20) | NOT NULL; `default 'BIN'` | BIN, PALLET, FLOOR, DOCK |
+| `max_weight_kg` | numeric(10,2) |  |  |
+| `max_volume_m3` | numeric(10,4) |  |  |
+| `pick_sequence` | integer |  | Thứ tự đi để soạn hàng |
+| `status` | varchar(20) | NOT NULL; `default 'AVAILABLE'` | AVAILABLE, BLOCKED |
+
+Duy nhất: `(warehouse_id, code)` · Index: `(zone_id)`
+
+#### `lots`
+
+Lô hàng với ngày sản xuất và hạn dùng.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `product_id` | bigint | NOT NULL, FK → `products` |  |
+| `lot_no` | varchar(64) | NOT NULL |  |
+| `mfg_date` | date |  |  |
+| `expiry_date` | date |  | Dùng cho FEFO và cảnh báo sắp hết hạn |
+| `supplier_id` | bigint | FK → `partners` |  |
+| `status` | varchar(20) | NOT NULL; `default 'ACTIVE'` | ACTIVE, HOLD, EXPIRED |
+
+Duy nhất: `(product_id, lot_no)` · Index: `(expiry_date)`
+
+### 6.6. Tồn kho & kiểm kê (6 bảng)
+
+#### `inventory_balances`
+
+Số tồn hiện tại theo vị trí + sản phẩm + lô + trạng thái. Đây là bảng nóng nhất hệ thống.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `warehouse_id` | bigint | NOT NULL, FK → `warehouses` |  |
+| `location_id` | bigint | NOT NULL, FK → `locations` |  |
+| `product_id` | bigint | NOT NULL, FK → `products` |  |
+| `lot_id` | bigint | FK → `lots` | NULL nếu không quản lý lô |
+| `status` | varchar(20) | NOT NULL; `default 'AVAILABLE'` | AVAILABLE, QUARANTINE, DAMAGED, HOLD |
+| `qty_on_hand` | numeric(18,3) | NOT NULL; `default 0 check (qty_on_hand >= 0)` | Tồn thực tế |
+| `qty_reserved` | numeric(18,3) | NOT NULL; `default 0 check (qty_reserved >= 0)` | Đã giữ cho đơn xuất |
+| `qty_available` | numeric(18,3) | `generated always as (qty_on_hand - qty_reserved) stored` | Cột tính sẵn: on_hand − reserved |
+| `version` | bigint | NOT NULL; `default 0` | @Version (optimistic lock) |
+
+Duy nhất: `(location_id, product_id, lot_id, status)` NULLS NOT DISTINCT · Index: `(product_id, warehouse_id)` · Index: `(lot_id)`
+
+#### `inventory_transactions`
+
+Sổ ghi chép mọi biến động tồn kho; chỉ INSERT.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `txn_no` | varchar(30) | NOT NULL, UNIQUE |  |
+| `txn_type` | varchar(30) | NOT NULL | RECEIPT, PUTAWAY, MOVE, PICK, SHIP, ADJUST_IN, ADJUST_OUT, RETURN, STATUS_CHANGE |
+| `warehouse_id` | bigint | NOT NULL, FK → `warehouses` |  |
+| `product_id` | bigint | NOT NULL, FK → `products` |  |
+| `lot_id` | bigint | FK → `lots` |  |
+| `from_location_id` | bigint | FK → `locations` | NULL khi là nhập mới |
+| `to_location_id` | bigint | FK → `locations` | NULL khi là xuất ra ngoài |
+| `from_status` | varchar(20) |  |  |
+| `to_status` | varchar(20) |  |  |
+| `qty` | numeric(18,3) | NOT NULL; `check (qty > 0)` | Luôn dương, theo đơn vị cơ sở |
+| `ref_type` | varchar(30) |  | RECEIPT, OUTBOUND, TASK, ADJUSTMENT, RETURN |
+| `ref_id` | bigint |  | Id chứng từ gốc |
+| `ref_line_id` | bigint |  |  |
+| `reason_code` | varchar(50) |  |  |
+| `performed_by` | bigint | NOT NULL, FK → `users` |  |
+| `performed_at` | timestamptz | NOT NULL; `default now()` |  |
+
+Index: `(product_id, performed_at)` · Index: `(ref_type, ref_id)` · Index: `(from_location_id)` · Index: `(to_location_id)`
+
+#### `cycle_counts`
+
+Phiếu kiểm kê: toàn bộ, xoay vòng hoặc đột xuất.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `count_no` | varchar(30) | NOT NULL, UNIQUE |  |
+| `warehouse_id` | bigint | NOT NULL, FK → `warehouses` |  |
+| `count_type` | varchar(20) | NOT NULL | FULL, CYCLE, SPOT |
+| `blind` | boolean | NOT NULL; `default true` | Kiểm mù: không hiện số trên hệ thống |
+| `status` | varchar(20) | NOT NULL; `default 'DRAFT'` | DRAFT, IN_PROGRESS, REVIEW, COMPLETED, CANCELLED |
+| `scheduled_date` | date |  |  |
+| `completed_at` | timestamptz |  |  |
+
+#### `cycle_count_lines`
+
+Dòng kiểm kê theo vị trí, sản phẩm và lô.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `cycle_count_id` | bigint | NOT NULL, FK → `cycle_counts` |  |
+| `location_id` | bigint | NOT NULL, FK → `locations` |  |
+| `product_id` | bigint | NOT NULL, FK → `products` |  |
+| `lot_id` | bigint | FK → `lots` |  |
+| `system_qty` | numeric(18,3) | NOT NULL | Chụp lại số tồn lúc bắt đầu kiểm |
+| `counted_qty` | numeric(18,3) |  |  |
+| `diff_qty` | numeric(18,3) |  | counted − system |
+| `status` | varchar(20) | NOT NULL; `default 'PENDING'` | PENDING, COUNTED, RECOUNT |
+| `counted_by` | bigint | FK → `users` |  |
+| `counted_at` | timestamptz |  |  |
+
+Index: `(cycle_count_id)`
+
+#### `stock_adjustments`
+
+Phiếu điều chỉnh tồn; cần duyệt trước khi ghi sổ.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `adj_no` | varchar(30) | NOT NULL, UNIQUE |  |
+| `warehouse_id` | bigint | NOT NULL, FK → `warehouses` |  |
+| `reason_code` | varchar(30) | NOT NULL | DAMAGE, LOSS, FOUND, COUNT_DIFF, EXPIRED |
+| `cycle_count_id` | bigint | FK → `cycle_counts` | Nếu phát sinh từ kiểm kê |
+| `status` | varchar(20) | NOT NULL; `default 'DRAFT'` | DRAFT, PENDING_APPROVAL, APPROVED, REJECTED |
+| `approved_by` | bigint | FK → `users` |  |
+| `approved_at` | timestamptz |  |  |
+| `note` | text |  |  |
+
+#### `stock_adjustment_lines`
+
+Dòng điều chỉnh.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `adjustment_id` | bigint | NOT NULL, FK → `stock_adjustments` |  |
+| `location_id` | bigint | NOT NULL, FK → `locations` |  |
+| `product_id` | bigint | NOT NULL, FK → `products` |  |
+| `lot_id` | bigint | FK → `lots` |  |
+| `status` | varchar(20) | NOT NULL; `default 'AVAILABLE'` | Trạng thái tồn bị điều chỉnh |
+| `qty_before` | numeric(18,3) | NOT NULL |  |
+| `qty_after` | numeric(18,3) | NOT NULL |  |
+| `qty_diff` | numeric(18,3) | NOT NULL | Dương: ADJUST_IN, âm: ADJUST_OUT |
+
+Index: `(adjustment_id)`
+
+### 6.7. Xuất kho (7 bảng)
+
+#### `waves`
+
+Đợt soạn hàng gom nhiều đơn.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `wave_no` | varchar(30) | NOT NULL, UNIQUE |  |
+| `warehouse_id` | bigint | NOT NULL, FK → `warehouses` |  |
+| `status` | varchar(20) | NOT NULL; `default 'PLANNED'` | PLANNED, RELEASED, COMPLETED, CANCELLED |
+| `released_at` | timestamptz |  |  |
+
+#### `outbound_orders`
+
+Đơn xuất kho (SO).
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `order_no` | varchar(30) | NOT NULL, UNIQUE |  |
+| `warehouse_id` | bigint | NOT NULL, FK → `warehouses` |  |
+| `customer_id` | bigint | FK → `partners` |  |
+| `carrier_id` | bigint | FK → `partners` |  |
+| `wave_id` | bigint | FK → `waves` |  |
+| `order_type` | varchar(20) | NOT NULL; `default 'SALES'` | SALES, TRANSFER, RETURN_TO_VENDOR |
+| `external_ref` | varchar(64) |  | Mã đơn trên sàn hoặc ERP |
+| `priority` | smallint | NOT NULL; `default 5` | 1 là gấp nhất |
+| `required_date` | date |  |  |
+| `ship_to_name` | varchar(150) |  |  |
+| `ship_to_phone` | varchar(20) |  |  |
+| `ship_to_address` | text |  |  |
+| `status` | varchar(20) | NOT NULL; `default 'DRAFT'` | DRAFT, CONFIRMED, ALLOCATED, PICKING, PICKED, PACKED, SHIPPED, CANCELLED |
+
+Index: `(status, required_date)` · Index: `(wave_id)`
+
+#### `outbound_order_lines`
+
+Dòng hàng của đơn xuất, theo dõi số lượng qua từng bước.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `outbound_order_id` | bigint | NOT NULL, FK → `outbound_orders` |  |
+| `line_no` | integer | NOT NULL |  |
+| `product_id` | bigint | NOT NULL, FK → `products` |  |
+| `uom_id` | bigint | NOT NULL, FK → `uoms` |  |
+| `ordered_qty` | numeric(18,3) | NOT NULL |  |
+| `allocated_qty` | numeric(18,3) | NOT NULL; `default 0` |  |
+| `picked_qty` | numeric(18,3) | NOT NULL; `default 0` |  |
+| `shipped_qty` | numeric(18,3) | NOT NULL; `default 0` |  |
+
+Duy nhất: `(outbound_order_id, line_no)`
+
+#### `reservations`
+
+Giữ tồn: dòng đơn xuất nào đang giữ bao nhiêu ở dòng tồn nào.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `outbound_order_line_id` | bigint | NOT NULL, FK → `outbound_order_lines` |  |
+| `inventory_balance_id` | bigint | NOT NULL, FK → `inventory_balances` |  |
+| `product_id` | bigint | NOT NULL, FK → `products` |  |
+| `location_id` | bigint | NOT NULL, FK → `locations` |  |
+| `lot_id` | bigint | FK → `lots` |  |
+| `qty` | numeric(18,3) | NOT NULL; `check (qty > 0)` |  |
+| `status` | varchar(20) | NOT NULL; `default 'ACTIVE'` | ACTIVE, PICKED, SHIPPED, RELEASED |
+
+Index: `(outbound_order_line_id)` · Index: `(inventory_balance_id)`
+
+#### `shipments`
+
+Chuyến giao cho đơn vị vận chuyển.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `shipment_no` | varchar(30) | NOT NULL, UNIQUE |  |
+| `warehouse_id` | bigint | NOT NULL, FK → `warehouses` |  |
+| `carrier_id` | bigint | FK → `partners` |  |
+| `tracking_no` | varchar(100) |  | Mã vận đơn |
+| `status` | varchar(20) | NOT NULL; `default 'PACKING'` | PACKING, READY, SHIPPED, DELIVERED |
+| `shipped_by` | bigint | FK → `users` |  |
+| `shipped_at` | timestamptz |  |  |
+
+#### `packages`
+
+Thùng đã đóng gói.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `package_no` | varchar(40) | NOT NULL, UNIQUE | Mã thùng / SSCC |
+| `shipment_id` | bigint | FK → `shipments` | Gán khi xếp lên chuyến |
+| `outbound_order_id` | bigint | NOT NULL, FK → `outbound_orders` |  |
+| `weight_kg` | numeric(10,3) |  |  |
+| `packed_by` | bigint | FK → `users` |  |
+| `packed_at` | timestamptz |  |  |
+
+Index: `(outbound_order_id)` · Index: `(shipment_id)`
+
+#### `package_items`
+
+Hàng nằm trong từng thùng.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `package_id` | bigint | NOT NULL, FK → `packages` |  |
+| `outbound_order_line_id` | bigint | NOT NULL, FK → `outbound_order_lines` |  |
+| `product_id` | bigint | NOT NULL, FK → `products` |  |
+| `lot_id` | bigint | FK → `lots` |  |
+| `qty` | numeric(18,3) | NOT NULL; `check (qty > 0)` |  |
+
+Index: `(package_id)`
+
+### 6.8. Tác vụ & hệ thống (10 bảng)
+
+#### `tasks`
+
+Hàng đợi công việc cho nhân viên kho, dùng trên màn hình PDA.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `task_no` | varchar(30) | NOT NULL, UNIQUE |  |
+| `warehouse_id` | bigint | NOT NULL, FK → `warehouses` |  |
+| `task_type` | varchar(20) | NOT NULL | PUTAWAY, PICK, MOVE, REPLENISH, COUNT |
+| `status` | varchar(20) | NOT NULL; `default 'PENDING'` | PENDING, ASSIGNED, IN_PROGRESS, DONE, CANCELLED |
+| `priority` | smallint | NOT NULL; `default 5` |  |
+| `product_id` | bigint | FK → `products` |  |
+| `lot_id` | bigint | FK → `lots` |  |
+| `from_location_id` | bigint | FK → `locations` |  |
+| `to_location_id` | bigint | FK → `locations` | Vị trí gợi ý (putaway) hoặc khu đóng gói |
+| `qty` | numeric(18,3) | NOT NULL |  |
+| `done_qty` | numeric(18,3) | NOT NULL; `default 0` |  |
+| `reservation_id` | bigint | FK → `reservations` | Với task PICK |
+| `ref_type` | varchar(30) |  | RECEIPT, OUTBOUND, WAVE, COUNT |
+| `ref_id` | bigint |  |  |
+| `assigned_to` | bigint | FK → `users` |  |
+| `started_at` | timestamptz |  |  |
+| `completed_at` | timestamptz |  |  |
+
+Index: `(warehouse_id, status, task_type)` · Index: `(assigned_to, status)` · Index: `(ref_type, ref_id)`
+
+#### `users`
+
+Tài khoản người dùng.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `username` | varchar(50) | NOT NULL, UNIQUE |  |
+| `password_hash` | varchar(255) | NOT NULL | BCrypt |
+| `full_name` | varchar(150) | NOT NULL |  |
+| `email` | varchar(150) | UNIQUE |  |
+| `phone` | varchar(20) |  |  |
+| `status` | varchar(20) | NOT NULL; `default 'ACTIVE'` | ACTIVE, LOCKED |
+| `locale` | varchar(5) | NOT NULL; `default 'vi'` | Ngôn ngữ giao diện: vi, en |
+| `last_login_at` | timestamptz |  |  |
+
+#### `roles`
+
+Vai trò.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `code` | varchar(50) | NOT NULL, UNIQUE | ADMIN, WH_MANAGER, STOREKEEPER, PICKER, ACCOUNTANT |
+| `name` | varchar(100) | NOT NULL |  |
+
+#### `permissions`
+
+Quyền chi tiết, kiểm tra bằng @PreAuthorize.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `code` | varchar(100) | NOT NULL, UNIQUE | Ví dụ INBOUND_RECEIVE, STOCK_ADJUST_APPROVE |
+| `name` | varchar(150) | NOT NULL |  |
+| `module` | varchar(50) | NOT NULL |  |
+
+#### `role_permissions`
+
+Vai trò có những quyền nào.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `role_id` | bigint | PK, FK → `roles` |  |
+| `permission_id` | bigint | PK, FK → `permissions` |  |
+
+#### `user_roles`
+
+Người dùng có những vai trò nào.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `user_id` | bigint | PK, FK → `users` |  |
+| `role_id` | bigint | PK, FK → `roles` |  |
+
+#### `user_warehouses`
+
+Người dùng được thao tác ở kho nào.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `user_id` | bigint | PK, FK → `users` |  |
+| `warehouse_id` | bigint | PK, FK → `warehouses` |  |
+
+#### `settings`
+
+Cấu hình hệ thống; dòng có warehouse_id ghi đè giá trị chung cho một kho.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `setting_key` | varchar(100) | NOT NULL | Ví dụ inbound.overReceiptPercent (danh sách ở mục 8.13) |
+| `warehouse_id` | bigint | FK → `warehouses` | NULL là giá trị chung |
+| `value` | jsonb | NOT NULL |  |
+| `description` | varchar(255) |  |  |
+
+Duy nhất: `(setting_key, warehouse_id)` NULLS NOT DISTINCT
+
+#### `document_sequences`
+
+Bộ đếm sinh số chứng từ theo tiền tố và ngày.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `prefix` | varchar(10) | PK | PN, PX, NH, KK, DC, TS, DS, GH, TH, GD |
+| `seq_date` | date | PK |  |
+| `last_value` | integer | NOT NULL; `default 0` |  |
+
+#### `audit_logs`
+
+Nhật ký thao tác: ai làm gì, lúc nào.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `user_id` | bigint | FK → `users` |  |
+| `action` | varchar(50) | NOT NULL | CREATE, UPDATE, DELETE, APPROVE, LOGIN… |
+| `entity_type` | varchar(50) | NOT NULL |  |
+| `entity_id` | bigint |  |  |
+| `old_value` | jsonb |  |  |
+| `new_value` | jsonb |  |  |
+| `ip_address` | varchar(45) |  |  |
+
+Index: `(entity_type, entity_id)` · Index: `(user_id)`
+
+---
+
+## 7. Thiết kế API
+
+API REST, tài liệu hóa bằng OpenAPI 3 (springdoc-openapi). Swagger UI tại `/swagger-ui.html`; frontend sinh client TypeScript từ `/v3/api-docs`.
+
+### 7.1. Quy ước chung
+
+| Chủ đề | Quy ước |
+|---|---|
+| Đường dẫn gốc | `/api/v1`. Tài nguyên dạng danh từ số nhiều, `kebab-case`: `/inbound-orders`, `/cycle-counts` |
+| Định dạng | JSON, tên trường `camelCase`. Ngày `yyyy-MM-dd`, thời điểm ISO-8601 có múi giờ (`2026-12-10T08:30:00+07:00`) |
+| Số lượng | Kiểu `BigDecimal`, tối đa 3 chữ số thập phân. Trong JSON gửi dạng số, không gửi dạng chuỗi |
+| Xác thực | `Authorization: Bearer <accessToken>`. Access token sống 15 phút, refresh token sống 7 ngày (lưu trong cookie `HttpOnly`) |
+| Phân quyền | Mỗi endpoint gắn một quyền (`@PreAuthorize("hasAuthority('INBOUND_RECEIVE')")`). Cột "Quyền" ở các bảng dưới là mã trong bảng `permissions` |
+| Phạm vi kho | Dữ liệu theo kho bắt buộc có `warehouseId` (trong query khi đọc, trong body khi tạo). Server kiểm tra `user_warehouses`; sai kho trả `403 WAREHOUSE_FORBIDDEN` |
+| CRUD chuẩn | `GET /x` (danh sách), `GET /x/{id}`, `POST /x`, `PUT /x/{id}`, `DELETE /x/{id}`. Dữ liệu gốc: `DELETE` là xóa mềm (đặt `isActive=false`) |
+| Hành động nghiệp vụ | `POST /x/{id}/<động-từ>`, ví dụ `POST /inbound-orders/{id}/confirm`. Không đổi trạng thái qua `PUT` |
+| Chứng từ có dòng | Tạo cả phiếu và dòng trong một request. Chỉ sửa được khi ở `DRAFT`; `PUT` thay toàn bộ danh sách dòng |
+| Phân trang | Query `page` (từ 0), `size` (mặc định 20, tối đa 200), `sort=field,asc\|desc`. Response dạng `PageResponse` (mục 7.3) |
+| Lọc | Query param theo tên trường: `status=DRAFT,CONFIRMED` (nhiều giá trị cách bằng dấu phẩy), `fromDate`, `toDate`, `q` (tìm theo mã hoặc tên) |
+| Khóa lạc quan | Bản ghi trả về có `version`. `PUT` và các hành động trên chứng từ gửi lại `version`; lệch thì trả `409 VERSION_CONFLICT` |
+| Chống gửi trùng | Hành động quét mã và xác nhận trên PDA gửi header `Idempotency-Key: <uuid>`. Server lưu kết quả 24 giờ (Redis); gửi lại cùng key thì trả lại kết quả cũ, không ghi tồn hai lần |
+| Ngôn ngữ | Client gửi `Accept-Language: vi` hoặc `en` (mặc định `vi`). Server dịch `title`, `detail`, `errors[].message`, nhãn trong `/lookups/enums`, phiếu in PDF và tiêu đề cột file Excel. `code`, giá trị enum và dữ liệu gốc (tên sản phẩm, đối tác) **không** đổi theo ngôn ngữ |
+| Lỗi | Chuẩn RFC 7807 `application/problem+json`, có thêm trường `code` (mục 7.2) |
+| Xuất file | Endpoint báo cáo nhận `format=xlsx\|pdf`, trả file với `Content-Disposition: attachment` |
+| Đánh số chứng từ | Server tự sinh: `PN-20261210-0001` (nhập), `PX-…` (xuất), `NH-…` (nhận hàng), `KK-…` (kiểm kê), `DC-…` (điều chỉnh), `TS-…` (tác vụ), `DS-…` (đợt soạn), `GH-…` (chuyến giao), `TH-…` (trả hàng), `GD-…` (giao dịch tồn kho) |
+
+### 7.2. Mã lỗi
+
+| HTTP | `code` | Khi nào |
+|---|---|---|
+| 400 | `VALIDATION_ERROR` | Dữ liệu vào sai; `errors[]` liệt kê theo trường |
+| 401 | `UNAUTHORIZED` / `TOKEN_EXPIRED` | Chưa đăng nhập / token hết hạn (frontend gọi refresh) |
+| 403 | `FORBIDDEN` / `WAREHOUSE_FORBIDDEN` | Thiếu quyền / không được thao tác ở kho này |
+| 404 | `NOT_FOUND` | Không có bản ghi |
+| 404 | `BARCODE_NOT_FOUND` | Mã quét không khớp sản phẩm hoặc vị trí nào |
+| 409 | `VERSION_CONFLICT` | Bản ghi đã bị người khác sửa |
+| 409 | `DUPLICATE_CODE` | Trùng mã (SKU, mã vị trí, số chứng từ…) |
+| 409 | `INVALID_STATE` | Hành động không hợp lệ với trạng thái hiện tại (ví dụ giao đơn chưa đóng gói) |
+| 422 | `INSUFFICIENT_STOCK` | Không đủ tồn khả dụng để phân bổ hoặc chuyển |
+| 422 | `OVER_RECEIPT` | Nhận vượt số dự kiến quá ngưỡng cho phép |
+| 422 | `WRONG_LOCATION` / `WRONG_PRODUCT` / `WRONG_LOT` | Quét sai vị trí, sản phẩm hoặc lô so với tác vụ |
+| 422 | `LOCATION_BLOCKED` / `LOCATION_FULL` | Vị trí bị khóa / vượt sức chứa |
+| 422 | `LOT_REQUIRED` / `EXPIRY_REQUIRED` | SKU có theo dõi lô hoặc hạn dùng nhưng không nhập |
+| 422 | `LOT_EXPIRED` | Lô đã hết hạn, không được phân bổ |
+| 422 | `LOT_EXPIRY_MISMATCH` | Lô đã tồn tại với hạn dùng khác hạn vừa nhập |
+| 409 | `REQUEST_IN_PROGRESS` | Request cùng `Idempotency-Key` đang được xử lý |
+| 422 | `IDEMPOTENCY_KEY_REUSED` | Dùng lại `Idempotency-Key` cho một request có nội dung khác |
+| 422 | `APPROVAL_SELF` | Người tạo phiếu điều chỉnh tự duyệt phiếu của mình |
+
+Ví dụ:
+
+```json
+{
+  "type": "https://wms.local/errors/insufficient-stock",
+  "title": "Không đủ tồn khả dụng",
+  "status": 422,
+  "code": "INSUFFICIENT_STOCK",
+  "detail": "SKU SP-001 cần 120, khả dụng 80",
+  "instance": "/api/v1/outbound-orders/58/allocate",
+  "traceId": "9f2c1e7a4b",
+  "errors": [{ "field": "lines[0].orderedQty", "message": "Thiếu 40" }]
+}
+```
+
+### 7.3. Mẫu dữ liệu dùng chung
+
+```json
+// PageResponse<T>
+{ "content": [ ... ], "page": 0, "size": 20, "totalElements": 135, "totalPages": 7 }
+
+// Tham chiếu rút gọn, dùng trong mọi response có khóa ngoại
+{ "id": 12, "code": "SP-001", "name": "Nước suối 500ml" }
+```
+
+Response của chứng từ luôn trả kèm `id`, `xxxNo`, `status`, `version`, `createdAt`, `createdBy` (tham chiếu rút gọn) và `allowedActions` (danh sách hành động người dùng hiện tại được làm, ví dụ `["confirm","cancel"]`) để frontend bật/tắt nút mà không phải lặp lại logic trạng thái.
+
+### 7.4. Danh sách endpoint
+
+Ký hiệu cột **Mã CN** là mã chức năng ở mục 3. Đường dẫn đều nằm dưới `/api/v1`.
+
+#### 7.4.1. Xác thực và người dùng
+
+| Method | Path | Mô tả | Quyền | Mã CN |
+|---|---|---|---|---|
+| POST | `/auth/login` | Đăng nhập, trả access token, đặt cookie refresh token | công khai | SYS-01 |
+| POST | `/auth/refresh` | Cấp access token mới từ refresh token | công khai | SYS-01 |
+| POST | `/auth/logout` | Thu hồi refresh token | đã đăng nhập | SYS-01 |
+| GET | `/auth/me` | Thông tin người dùng, quyền, danh sách kho được gán | đã đăng nhập | SYS-02 |
+| PUT | `/auth/me/password` | Đổi mật khẩu | đã đăng nhập | SYS-01 |
+| PUT | `/auth/me/preferences` | Lưu ngôn ngữ (`locale`: `vi` / `en`) và kho mặc định | đã đăng nhập | SYS-07 |
+| GET / POST | `/users` | Danh sách / tạo người dùng | `USER_MANAGE` | SYS-02 |
+| GET / PUT | `/users/{id}` | Xem / sửa | `USER_MANAGE` | SYS-02 |
+| PUT | `/users/{id}/roles` | Gán vai trò (`roleIds[]`) | `USER_MANAGE` | SYS-02 |
+| PUT | `/users/{id}/warehouses` | Gán kho (`warehouseIds[]`) | `USER_MANAGE` | SYS-02 |
+| POST | `/users/{id}/lock`, `/unlock`, `/reset-password` | Khóa, mở khóa, đặt lại mật khẩu | `USER_MANAGE` | SYS-01 |
+| GET / POST / PUT | `/roles`, `/roles/{id}` | Quản lý vai trò | `ROLE_MANAGE` | SYS-02 |
+| PUT | `/roles/{id}/permissions` | Gán quyền (`permissionIds[]`) | `ROLE_MANAGE` | SYS-02 |
+| GET | `/permissions` | Danh sách quyền, nhóm theo module | `ROLE_MANAGE` | SYS-02 |
+
+#### 7.4.2. Dữ liệu gốc
+
+| Method | Path | Mô tả | Quyền | Mã CN |
+|---|---|---|---|---|
+| CRUD | `/categories` | Danh mục | `MASTER_VIEW` / `MASTER_EDIT` | MD-04 |
+| GET | `/categories/tree` | Cây danh mục | `MASTER_VIEW` | MD-04 |
+| CRUD | `/uoms` | Đơn vị tính | `MASTER_VIEW` / `MASTER_EDIT` | MD-02 |
+| CRUD | `/products` | Sản phẩm; lọc `q`, `categoryId`, `isActive`, `trackLot` | `MASTER_VIEW` / `MASTER_EDIT` | MD-01, MD-03 |
+| GET / PUT | `/products/{id}/uoms` | Xem / thay danh sách đơn vị quy đổi | `MASTER_VIEW` / `MASTER_EDIT` | MD-02 |
+| GET | `/products/lookup?barcode=` | **Quét mã:** trả sản phẩm + đơn vị + hệ số quy đổi ứng với barcode | `MASTER_VIEW` | MD-01 |
+| POST | `/products/import` | Import Excel (multipart); trả số dòng thành công và lỗi từng dòng | `MASTER_EDIT` | MD-07 |
+| GET | `/products/import/template` | Tải file Excel mẫu | `MASTER_VIEW` | MD-07 |
+| CRUD | `/partners` | Đối tác; lọc `type=SUPPLIER\|CUSTOMER\|CARRIER` | `MASTER_VIEW` / `MASTER_EDIT` | MD-06 |
+| CRUD | `/warehouses` | Kho | `WAREHOUSE_MANAGE` | MD-05 |
+| CRUD | `/warehouses/{id}/zones` | Khu trong kho | `WAREHOUSE_MANAGE` | MD-05 |
+| CRUD | `/locations` | Vị trí; lọc `warehouseId`, `zoneId`, `status`, `q` | `MASTER_VIEW` / `WAREHOUSE_MANAGE` | MD-05 |
+| POST | `/locations/bulk` | Sinh hàng loạt theo dải: dãy A–C, kệ 01–10, tầng 1–4, ô 01–05 | `WAREHOUSE_MANAGE` | MD-05 |
+| GET | `/locations/lookup?warehouseId=&code=` | **Quét mã** vị trí | `MASTER_VIEW` | MD-05 |
+| POST | `/locations/{id}/block`, `/unblock` | Khóa / mở vị trí | `WAREHOUSE_MANAGE` | MD-05 |
+| GET | `/lots` | Lô; lọc `productId`, `expiryBefore`, `status` | `MASTER_VIEW` | IN-03 |
+| PUT | `/lots/{id}` | Sửa ngày sản xuất, hạn dùng, trạng thái (`HOLD`) | `INVENTORY_ADJUST` | IN-03 |
+
+#### 7.4.3. Nhập kho và trả hàng
+
+| Method | Path | Mô tả | Quyền | Mã CN |
+|---|---|---|---|---|
+| GET / POST | `/inbound-orders` | Danh sách / tạo phiếu nhập kèm dòng | `INBOUND_VIEW` / `INBOUND_EDIT` | IN-01 |
+| GET / PUT / DELETE | `/inbound-orders/{id}` | Xem / sửa / xóa (chỉ `DRAFT`) | `INBOUND_VIEW` / `INBOUND_EDIT` | IN-01 |
+| POST | `/inbound-orders/{id}/confirm` | `DRAFT` → `CONFIRMED` | `INBOUND_EDIT` | IN-01 |
+| POST | `/inbound-orders/{id}/cancel` | Hủy (khi chưa nhận hàng) | `INBOUND_EDIT` | IN-01 |
+| POST | `/inbound-orders/{id}/close` | Đóng phiếu dù còn thiếu hàng → `COMPLETED` | `INBOUND_EDIT` | IN-02 |
+| POST | `/inbound-orders/{id}/receipts` | Bắt đầu một lần nhận hàng (chọn cửa nhận) | `INBOUND_RECEIVE` | IN-02 |
+| GET | `/receipts`, `/receipts/{id}` | Danh sách / chi tiết lần nhận | `INBOUND_VIEW` | IN-02 |
+| POST | `/receipts/{id}/scan` | **Quét nhận một mặt hàng** (barcode, số lượng, lô, hạn dùng) | `INBOUND_RECEIVE` | IN-02, IN-03 |
+| DELETE | `/receipts/{id}/lines/{lineId}` | Xóa dòng quét nhầm (khi lần nhận chưa hoàn tất) | `INBOUND_RECEIVE` | IN-02 |
+| PUT | `/receipts/{id}/lines/{lineId}/qc` | Ghi kết quả QC: `PASSED`, `FAILED`, `QUARANTINE` | `INBOUND_QC` | IN-04 |
+| POST | `/receipts/{id}/complete` | Hoàn tất lần nhận, **sinh tác vụ cất hàng** | `INBOUND_RECEIVE` | IN-02, IN-05 |
+| GET | `/putaway/suggestions?warehouseId=&productId=&lotId=&qty=` | Gợi ý 3 vị trí cất hàng | `INBOUND_RECEIVE` | IN-05 |
+| GET | `/receipts/{id}/labels?format=pdf` | In nhãn hàng / pallet | `INBOUND_RECEIVE` | IN-07 |
+| CRUD | `/return-orders` | Phiếu trả hàng | `RETURN_VIEW` / `RETURN_EDIT` | IN-08 |
+| POST | `/return-orders/{id}/receive` | Nhận hàng trả về khu cách ly | `RETURN_EDIT` | IN-08 |
+| POST | `/return-orders/{id}/inspect` | Ghi tình trạng và cách xử lý từng dòng | `RETURN_EDIT` | IN-08 |
+| POST | `/return-orders/{id}/close` | Thực hiện xử lý: nhập lại kho / hủy / trả NCC | `RETURN_EDIT` | IN-08 |
+
+#### 7.4.4. Tồn kho, kiểm kê, điều chỉnh
+
+| Method | Path | Mô tả | Quyền | Mã CN |
+|---|---|---|---|---|
+| GET | `/inventory/balances` | Tồn chi tiết; lọc `warehouseId`, `productId`, `locationId`, `lotId`, `status`, `expiryBefore`, `availableOnly` | `INVENTORY_VIEW` | INV-01 |
+| GET | `/inventory/summary` | Tồn gộp theo sản phẩm (thực tế, đã giữ, khả dụng, số vị trí) | `INVENTORY_VIEW` | INV-01 |
+| GET | `/inventory/by-location/{locationId}` | Hàng đang nằm ở một vị trí (dùng khi quét vị trí trên PDA) | `INVENTORY_VIEW` | INV-01 |
+| GET | `/inventory/transactions` | Sổ giao dịch; lọc `productId`, `locationId`, `txnType`, `refType`, `refId`, `fromDate`, `toDate`, `performedBy` | `INVENTORY_VIEW` | INV-02 |
+| POST | `/inventory/moves` | Chuyển vị trí (từ, đến, sản phẩm, lô, số lượng) | `INVENTORY_MOVE` | INV-03 |
+| POST | `/inventory/status-changes` | Đổi trạng thái tồn (ví dụ `AVAILABLE` → `QUARANTINE`) | `INVENTORY_ADJUST` | INV-05 |
+| GET | `/inventory/alerts` | Cảnh báo; `type=LOW_STOCK\|EXPIRING\|SLOW_MOVING`, `days` | `INVENTORY_VIEW` | INV-08 |
+| GET / POST | `/cycle-counts` | Danh sách / lập phiếu kiểm kê (theo khu, vị trí, sản phẩm hoặc toàn kho) | `COUNT_VIEW` / `COUNT_MANAGE` | INV-06 |
+| GET | `/cycle-counts/{id}` | Chi tiết kèm dòng; kiểm mù thì ẩn `systemQty` với người đếm | `COUNT_VIEW` | INV-06 |
+| POST | `/cycle-counts/{id}/start` | Chụp số tồn vào dòng, sinh tác vụ `COUNT` | `COUNT_MANAGE` | INV-06 |
+| POST | `/cycle-counts/{id}/count` | **Quét đếm:** vị trí, sản phẩm, lô, số đếm được | `COUNT_EXECUTE` | INV-06 |
+| POST | `/cycle-counts/{id}/lines/{lineId}/recount` | Yêu cầu đếm lại một dòng | `COUNT_MANAGE` | INV-06 |
+| POST | `/cycle-counts/{id}/submit` | Chuyển sang `REVIEW`, tính chênh lệch | `COUNT_MANAGE` | INV-06 |
+| POST | `/cycle-counts/{id}/complete` | Hoàn tất, **sinh phiếu điều chỉnh** cho các dòng lệch | `COUNT_MANAGE` | INV-06, INV-07 |
+| GET / POST | `/stock-adjustments` | Danh sách / tạo phiếu điều chỉnh | `INVENTORY_VIEW` / `INVENTORY_ADJUST` | INV-07 |
+| GET / PUT | `/stock-adjustments/{id}` | Xem / sửa (khi `DRAFT`) | `INVENTORY_VIEW` / `INVENTORY_ADJUST` | INV-07 |
+| POST | `/stock-adjustments/{id}/submit` | Gửi duyệt | `INVENTORY_ADJUST` | INV-07 |
+| POST | `/stock-adjustments/{id}/approve` | Duyệt, **ghi sổ tồn** | `ADJUST_APPROVE` | INV-07 |
+| POST | `/stock-adjustments/{id}/reject` | Từ chối (bắt buộc lý do) | `ADJUST_APPROVE` | INV-07 |
+| POST | `/transfers` | Chuyển kho: tạo đồng thời đơn xuất ở kho đi và phiếu nhập ở kho đến | `TRANSFER_CREATE` | INV-04 |
+
+#### 7.4.5. Xuất kho
+
+| Method | Path | Mô tả | Quyền | Mã CN |
+|---|---|---|---|---|
+| GET / POST | `/outbound-orders` | Danh sách / tạo đơn xuất kèm dòng | `OUTBOUND_VIEW` / `OUTBOUND_EDIT` | OUT-01 |
+| GET / PUT / DELETE | `/outbound-orders/{id}` | Xem / sửa / xóa (chỉ `DRAFT`) | `OUTBOUND_VIEW` / `OUTBOUND_EDIT` | OUT-01 |
+| POST | `/outbound-orders/{id}/confirm` | `DRAFT` → `CONFIRMED` | `OUTBOUND_EDIT` | OUT-01 |
+| POST | `/outbound-orders/{id}/allocate` | **Phân bổ và giữ tồn**; `strategy` tùy chọn, mặc định theo cấu hình SKU | `OUTBOUND_ALLOCATE` | OUT-02 |
+| POST | `/outbound-orders/allocate` | Phân bổ nhiều đơn (`orderIds[]`), theo thứ tự ưu tiên | `OUTBOUND_ALLOCATE` | OUT-02 |
+| POST | `/outbound-orders/{id}/deallocate` | Giải phóng tồn đã giữ (khi chưa soạn) | `OUTBOUND_ALLOCATE` | OUT-02 |
+| POST | `/outbound-orders/{id}/cancel` | Hủy đơn: giải phóng giữ tồn, hủy tác vụ, sinh tác vụ trả hàng đã soạn về kệ | `OUTBOUND_EDIT` | OUT-08 |
+| GET / POST | `/waves` | Danh sách / tạo đợt soạn (`orderIds[]` hoặc tiêu chí lọc) | `WAVE_MANAGE` | OUT-03 |
+| GET | `/waves/{id}` | Chi tiết đợt và tiến độ | `OUTBOUND_VIEW` | OUT-03 |
+| POST | `/waves/{id}/release` | Phát hành: **sinh tác vụ `PICK`** đã sắp theo lộ trình | `WAVE_MANAGE` | OUT-03, OUT-04 |
+| GET | `/waves/{id}/pick-list?format=pdf` | In danh sách soạn hàng | `OUTBOUND_VIEW` | OUT-04 |
+| POST | `/outbound-orders/{id}/packages` | Mở thùng mới cho đơn | `OUTBOUND_PACK` | OUT-06 |
+| POST | `/packages/{id}/scan` | **Quét hàng vào thùng** (barcode, số lượng, lô) | `OUTBOUND_PACK` | OUT-06 |
+| DELETE | `/packages/{id}/items/{itemId}` | Bỏ hàng khỏi thùng (khi thùng chưa đóng) | `OUTBOUND_PACK` | OUT-06 |
+| POST | `/packages/{id}/close` | Đóng thùng, nhập cân nặng | `OUTBOUND_PACK` | OUT-06 |
+| GET | `/packages/{id}/label?format=pdf` | In nhãn thùng / phiếu đóng gói | `OUTBOUND_PACK` | OUT-06 |
+| GET / POST | `/shipments` | Danh sách / tạo chuyến giao (đơn vị vận chuyển) | `SHIPMENT_VIEW` / `SHIPMENT_MANAGE` | OUT-07 |
+| POST | `/shipments/{id}/packages` | Thêm thùng vào chuyến (`packageIds[]` hoặc quét mã thùng) | `SHIPMENT_MANAGE` | OUT-07 |
+| PUT | `/shipments/{id}` | Cập nhật mã vận đơn | `SHIPMENT_MANAGE` | OUT-07 |
+| POST | `/shipments/{id}/ship` | **Xác nhận xuất:** trừ tồn, ghi sổ, đơn → `SHIPPED` | `SHIPMENT_MANAGE` | OUT-07 |
+
+#### 7.4.6. Tác vụ kho (dùng chủ yếu trên PDA)
+
+| Method | Path | Mô tả | Quyền | Mã CN |
+|---|---|---|---|---|
+| GET | `/tasks` | Danh sách; lọc `warehouseId`, `taskType`, `status`, `assignedTo`, `zoneId`, `refType`, `refId` | `TASK_VIEW` | TSK-01 |
+| GET | `/tasks/my` | Tác vụ đang giao cho tôi | `TASK_EXECUTE` | TSK-02 |
+| POST | `/tasks/next?taskType=` | Nhận tác vụ tiếp theo phù hợp (ưu tiên, gần khu đang đứng) | `TASK_EXECUTE` | TSK-02 |
+| POST | `/tasks/{id}/claim` | Tự nhận một tác vụ | `TASK_EXECUTE` | TSK-02 |
+| POST | `/tasks/{id}/assign` | Quản lý giao cho nhân viên (`userId`) | `TASK_ASSIGN` | TSK-02 |
+| POST | `/tasks/{id}/start` | Bắt đầu làm | `TASK_EXECUTE` | TSK-03 |
+| POST | `/tasks/{id}/confirm` | **Xác nhận** sau khi quét vị trí, sản phẩm, lô, số lượng; làm từng phần được | `TASK_EXECUTE` | TSK-03, IN-06, OUT-04 |
+| POST | `/tasks/{id}/short` | Báo thiếu hàng ở vị trí (tác vụ `PICK`): hệ thống phân bổ lại hoặc báo quản lý | `TASK_EXECUTE` | OUT-05 |
+| POST | `/tasks/{id}/release` | Trả tác vụ về hàng đợi | `TASK_EXECUTE` | TSK-02 |
+| POST | `/tasks/{id}/cancel` | Hủy tác vụ | `TASK_ASSIGN` | TSK-01 |
+| POST | `/tasks/replenishment/generate` | Sinh tác vụ bổ sung hàng cho khu soạn hàng (job định kỳ cũng gọi) | `TASK_ASSIGN` | TSK-04 |
+
+#### 7.4.7. Báo cáo và hệ thống
+
+| Method | Path | Mô tả | Quyền | Mã CN |
+|---|---|---|---|---|
+| GET | `/dashboard/summary?warehouseId=` | Các chỉ số dashboard | `REPORT_VIEW` | RPT-01 |
+| GET | `/reports/stock-movement` | Nhập – xuất – tồn theo kỳ (`fromDate`, `toDate`, `groupBy=product\|category`) | `REPORT_VIEW` | RPT-02 |
+| GET | `/reports/abc` | Phân loại ABC theo số lượng hoặc lượt xuất | `REPORT_VIEW` | RPT-03 |
+| GET | `/reports/expiring` | Hàng sắp hết hạn (`days`) | `REPORT_VIEW` | RPT-03 |
+| GET | `/reports/slow-moving` | Hàng không xuất trong `days` ngày | `REPORT_VIEW` | RPT-03 |
+| GET | `/reports/inventory-accuracy` | Độ chính xác tồn kho sau kiểm kê | `REPORT_VIEW` | RPT-04 |
+| GET | `/reports/on-time-shipping` | Tỷ lệ giao đúng hạn | `REPORT_VIEW` | RPT-04 |
+| GET | `/reports/productivity` | Năng suất theo nhân viên, loại tác vụ | `REPORT_VIEW` | RPT-04, TSK-05 |
+| GET | `/audit-logs` | Nhật ký; lọc `userId`, `entityType`, `entityId`, `fromDate`, `toDate` | `AUDIT_VIEW` | SYS-03 |
+| GET / PUT | `/settings` | Cấu hình (chiến lược xuất mặc định, ngưỡng nhận vượt, ngày cảnh báo hết hạn…) | `SETTINGS_MANAGE` | SYS-04 |
+| GET | `/lookups/enums` | Toàn bộ danh sách giá trị trạng thái và loại, kèm nhãn theo `Accept-Language` | đã đăng nhập | SYS-07 |
+
+Mọi endpoint báo cáo nhận thêm `format=xlsx|pdf` để xuất file (RPT-05).
+
+#### 7.4.8. Realtime (WebSocket / STOMP)
+
+Kết nối `wss://<host>/ws` (STOMP), xác thực bằng access token trong header `CONNECT`.
+
+| Kênh | Nội dung | Mã CN |
+|---|---|---|
+| `/topic/warehouses/{id}/tasks` | Tác vụ mới, tác vụ đổi trạng thái (cập nhật bảng điều phối) | SYS-05 |
+| `/topic/warehouses/{id}/alerts` | Cảnh báo tồn thấp, hàng sắp hết hạn | SYS-05 |
+| `/user/queue/notifications` | Thông báo riêng: được giao tác vụ, phiếu điều chỉnh được duyệt hoặc từ chối | SYS-05 |
+
+#### 7.4.9. Tích hợp (giai đoạn 4)
+
+| Method | Path | Mô tả |
+|---|---|---|
+| POST | `/integrations/inbound-orders` | ERP đẩy phiếu nhập; trùng `externalRef` thì cập nhật thay vì tạo mới |
+| POST | `/integrations/outbound-orders` | ERP / sàn TMĐT đẩy đơn xuất |
+| GET | `/integrations/inventory?updatedSince=` | Hệ thống ngoài lấy tồn khả dụng |
+| CRUD | `/webhooks` | Đăng ký webhook cho sự kiện `inbound.received`, `outbound.shipped`, `inventory.changed` |
+
+Xác thực bằng API key (`X-API-Key`) cấp cho từng hệ thống, không dùng JWT của người dùng.
+
+### 7.5. Ảnh hưởng dữ liệu của các API thay đổi tồn kho
+
+Mọi API dưới đây chạy trong **một transaction** và đều đi qua `InventoryService`. Đây là danh sách duy nhất các chỗ được phép thay đổi `inventory_balances`.
+
+| API | `inventory_balances` | `inventory_transactions` | Bảng khác |
+|---|---|---|---|
+| `POST /receipts/{id}/scan` | + `qty_on_hand` tại vị trí nhận (trạng thái `QUARANTINE` nếu SKU cần QC, ngược lại `AVAILABLE`) | `RECEIPT` | Thêm `receipt_lines`; tạo `lots` nếu chưa có; cộng `inbound_order_lines.received_qty`; phiếu → `RECEIVING` |
+| `PUT /receipts/{id}/lines/{lineId}/qc` | Đổi trạng thái `QUARANTINE` → `AVAILABLE` hoặc `DAMAGED` | `STATUS_CHANGE` | `receipt_lines.qc_status` |
+| `POST /receipts/{id}/complete` | — | — | Sinh `tasks` `PUTAWAY`; phiếu → `RECEIVED` nếu đủ hàng |
+| `POST /tasks/{id}/confirm` (PUTAWAY, MOVE, REPLENISH) | − vị trí nguồn, + vị trí đích | `PUTAWAY` / `MOVE` | `tasks.done_qty`, trạng thái |
+| `POST /inventory/moves` | − nguồn, + đích | `MOVE` | — |
+| `POST /inventory/status-changes` | Chuyển giữa các dòng trạng thái | `STATUS_CHANGE` | — |
+| `POST /outbound-orders/{id}/allocate` | + `qty_reserved` | — | Thêm `reservations`; `allocated_qty`; đơn → `ALLOCATED` |
+| `POST /outbound-orders/{id}/deallocate` | − `qty_reserved` | — | `reservations` → `RELEASED` |
+| `POST /tasks/{id}/confirm` (PICK) | − tại vị trí lưu trữ (cả `qty_on_hand` và `qty_reserved`), + tại khu đóng gói (`qty_on_hand` và `qty_reserved`) | `PICK` | `reservations` → `PICKED`, trỏ sang dòng tồn ở khu đóng gói; `picked_qty`; đơn → `PICKING` / `PICKED` |
+| `POST /tasks/{id}/short` | − `qty_reserved` phần thiếu; dòng tồn chuyển `HOLD` chờ kiểm | `STATUS_CHANGE` | Phân bổ lại; sinh `cycle_counts` loại `SPOT` cho vị trí |
+| `POST /shipments/{id}/ship` | − `qty_on_hand` và − `qty_reserved` tại khu đóng gói | `SHIP` | `shipped_qty`; đơn → `SHIPPED`; chuyến → `SHIPPED` |
+| `POST /stock-adjustments/{id}/approve` | ± `qty_on_hand` theo `qty_diff` | `ADJUST_IN` / `ADJUST_OUT` | Phiếu → `APPROVED` |
+| `POST /return-orders/{id}/close` | + tồn (nhập lại) hoặc không đổi (hủy) | `RETURN` | Phiếu → `CLOSED` |
+
+### 7.6. Mẫu request / response các API lõi
+
+#### Đăng nhập
+
+```http
+POST /api/v1/auth/login
+{ "username": "thukho01", "password": "••••••" }
+```
+
+```json
+200 OK
+Set-Cookie: refresh_token=...; HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth
+{
+  "accessToken": "eyJhbGciOi...",
+  "expiresIn": 900,
+  "user": {
+    "id": 5, "username": "thukho01", "fullName": "Nguyễn Văn A", "locale": "vi",
+    "roles": ["STOREKEEPER"],
+    "permissions": ["INBOUND_VIEW", "INBOUND_RECEIVE", "INVENTORY_VIEW"],
+    "warehouses": [{ "id": 1, "code": "HN01", "name": "Kho Hà Nội" }]
+  }
+}
+```
+
+#### Tạo phiếu nhập
+
+```http
+POST /api/v1/inbound-orders
+{
+  "warehouseId": 1,
+  "supplierId": 7,
+  "orderType": "PURCHASE",
+  "externalRef": "PO-2026-0456",
+  "expectedDate": "2026-12-12",
+  "note": "Giao buổi sáng",
+  "lines": [
+    { "productId": 12, "uomId": 3, "expectedQty": 50, "lotNo": "L2611", "expiryDate": "2027-11-30" },
+    { "productId": 15, "uomId": 1, "expectedQty": 200 }
+  ]
+}
+```
+
+```json
+201 Created
+Location: /api/v1/inbound-orders/31
+{
+  "id": 31, "orderNo": "PN-20261210-0003", "status": "DRAFT", "version": 0,
+  "warehouse": { "id": 1, "code": "HN01", "name": "Kho Hà Nội" },
+  "supplier": { "id": 7, "code": "NCC007", "name": "Công ty ABC" },
+  "expectedDate": "2026-12-12",
+  "lines": [
+    { "id": 88, "lineNo": 1, "product": { "id": 12, "code": "SP-012", "name": "Sữa hộp 180ml" },
+      "uom": { "id": 3, "code": "CTN", "name": "Thùng" }, "expectedQty": 50, "receivedQty": 0,
+      "baseQty": 2400, "lotNo": "L2611", "expiryDate": "2027-11-30" }
+  ],
+  "allowedActions": ["edit", "confirm", "delete"]
+}
+```
+
+#### Quét nhận hàng
+
+```http
+POST /api/v1/receipts/14/scan
+Idempotency-Key: 6f1d2c9e-8a4b-4c1e-9b7a-2f3d5e6a7b8c
+{
+  "barcode": "8934567000123",
+  "qty": 10,
+  "lotNo": "L2611",
+  "mfgDate": "2026-11-01",
+  "expiryDate": "2027-11-30",
+  "damagedQty": 0
+}
+```
+
+```json
+200 OK
+{
+  "receiptLine": {
+    "id": 301,
+    "product": { "id": 12, "code": "SP-012", "name": "Sữa hộp 180ml" },
+    "uom": { "code": "CTN", "conversionFactor": 48 },
+    "qty": 480, "lot": { "id": 77, "lotNo": "L2611", "expiryDate": "2027-11-30" },
+    "location": { "id": 2, "code": "RCV-01" }, "qcStatus": "PENDING"
+  },
+  "orderLine": { "id": 88, "expectedQty": 2400, "receivedQty": 480, "remainingQty": 1920 },
+  "warnings": []
+}
+```
+
+Server tự tìm dòng phiếu theo sản phẩm. Barcode thuộc sản phẩm không có trong phiếu → `422 WRONG_PRODUCT`. Nhận vượt ngưỡng → `422 OVER_RECEIPT`. Nhận vượt nhưng dưới ngưỡng → vẫn nhận, kèm cảnh báo trong `warnings`.
+
+#### Phân bổ tồn cho đơn xuất
+
+```http
+POST /api/v1/outbound-orders/58/allocate
+{ "version": 2, "strategy": "FEFO", "allowPartial": true }
+```
+
+```json
+200 OK
+{
+  "orderId": 58, "status": "ALLOCATED", "version": 3,
+  "fullyAllocated": false,
+  "lines": [
+    { "lineId": 140, "product": { "id": 12, "code": "SP-012" }, "orderedQty": 120, "allocatedQty": 80,
+      "shortQty": 40,
+      "reservations": [
+        { "id": 901, "location": { "code": "A-01-02-03" }, "lot": { "lotNo": "L2609", "expiryDate": "2027-09-30" }, "qty": 50 },
+        { "id": 902, "location": { "code": "A-01-03-01" }, "lot": { "lotNo": "L2611", "expiryDate": "2027-11-30" }, "qty": 30 }
+      ] }
+  ]
+}
+```
+
+Với `allowPartial=false`, thiếu hàng thì không giữ gì cả và trả `422 INSUFFICIENT_STOCK`.
+
+#### Xác nhận tác vụ soạn hàng trên PDA
+
+```http
+POST /api/v1/tasks/2045/confirm
+Idempotency-Key: 0b7e3a51-...
+{
+  "version": 1,
+  "scannedLocation": "A-01-02-03",
+  "scannedBarcode": "8934567000123",
+  "lotNo": "L2609",
+  "qty": 50,
+  "toLocation": "PACK-01"
+}
+```
+
+```json
+200 OK
+{
+  "task": { "id": 2045, "taskNo": "TS-20261210-0112", "status": "DONE", "qty": 50, "doneQty": 50 },
+  "next": { "id": 2046, "taskType": "PICK", "fromLocation": { "code": "A-01-03-01" },
+            "product": { "code": "SP-012", "name": "Sữa hộp 180ml" }, "lotNo": "L2611", "qty": 30 }
+}
+```
+
+Quét sai vị trí, sản phẩm hoặc lô → `422 WRONG_LOCATION` / `WRONG_PRODUCT` / `WRONG_LOT`. `qty` nhỏ hơn số còn lại thì tác vụ giữ `IN_PROGRESS`. Response trả luôn tác vụ tiếp theo để PDA chuyển màn hình ngay.
+
+#### Xác nhận giao hàng
+
+```http
+POST /api/v1/shipments/77/ship
+{ "version": 4, "trackingNo": "GHN123456789" }
+```
+
+```json
+200 OK
+{
+  "id": 77, "shipmentNo": "GH-20261210-0009", "status": "SHIPPED",
+  "shippedAt": "2026-12-10T16:05:00+07:00",
+  "orders": [{ "id": 58, "orderNo": "PX-20261210-0021", "status": "SHIPPED" }],
+  "packageCount": 3
+}
+```
+
+Có thùng chưa đóng, hoặc đơn trong chuyến chưa đóng gói đủ → `409 INVALID_STATE`.
+
+#### Duyệt phiếu điều chỉnh
+
+```http
+POST /api/v1/stock-adjustments/12/approve
+{ "version": 1, "note": "Khớp biên bản kiểm kê 10/12" }
+```
+
+```json
+200 OK
+{ "id": 12, "adjNo": "DC-20261210-0002", "status": "APPROVED", "approvedBy": { "id": 2, "name": "Trần Thị B" },
+  "transactions": [{ "txnNo": "GD-20261210-1033", "txnType": "ADJUST_OUT", "qty": 3 }] }
+```
+
+Người tạo phiếu tự duyệt → `422 APPROVAL_SELF`.
+
+### 7.7. Danh sách quyền (bảng `permissions`)
+
+| Module | Quyền |
+|---|---|
+| Hệ thống | `USER_MANAGE`, `ROLE_MANAGE`, `AUDIT_VIEW`, `SETTINGS_MANAGE`, `WAREHOUSE_MANAGE` |
+| Dữ liệu gốc | `MASTER_VIEW`, `MASTER_EDIT` |
+| Nhập kho | `INBOUND_VIEW`, `INBOUND_EDIT`, `INBOUND_RECEIVE`, `INBOUND_QC`, `RETURN_VIEW`, `RETURN_EDIT` |
+| Tồn kho | `INVENTORY_VIEW`, `INVENTORY_MOVE`, `INVENTORY_ADJUST`, `ADJUST_APPROVE`, `TRANSFER_CREATE`, `COUNT_VIEW`, `COUNT_MANAGE`, `COUNT_EXECUTE` |
+| Xuất kho | `OUTBOUND_VIEW`, `OUTBOUND_EDIT`, `OUTBOUND_ALLOCATE`, `OUTBOUND_PACK`, `WAVE_MANAGE`, `SHIPMENT_VIEW`, `SHIPMENT_MANAGE` |
+| Tác vụ | `TASK_VIEW`, `TASK_EXECUTE`, `TASK_ASSIGN` |
+| Báo cáo | `REPORT_VIEW` |
+
+**Gán quyền mặc định theo vai trò**
+
+| Quyền | ADMIN | WH_MANAGER | STOREKEEPER | PICKER | ACCOUNTANT |
+|---|:-:|:-:|:-:|:-:|:-:|
+| `USER_MANAGE`, `ROLE_MANAGE`, `SETTINGS_MANAGE` | ✔ | | | | |
+| `AUDIT_VIEW`, `WAREHOUSE_MANAGE` | ✔ | ✔ | | | |
+| `MASTER_VIEW` | ✔ | ✔ | ✔ | ✔ | ✔ |
+| `MASTER_EDIT` | ✔ | ✔ | ✔ | | |
+| `INBOUND_VIEW`, `INBOUND_EDIT`, `INBOUND_RECEIVE`, `INBOUND_QC` | ✔ | ✔ | ✔ | | |
+| `RETURN_VIEW`, `RETURN_EDIT` | ✔ | ✔ | ✔ | | |
+| `INVENTORY_VIEW` | ✔ | ✔ | ✔ | ✔ | ✔ |
+| `INVENTORY_MOVE` | ✔ | ✔ | ✔ | ✔ | |
+| `INVENTORY_ADJUST`, `TRANSFER_CREATE`, `COUNT_MANAGE` | ✔ | ✔ | ✔ | | |
+| `ADJUST_APPROVE`, `WAVE_MANAGE`, `TASK_ASSIGN` | ✔ | ✔ | | | |
+| `COUNT_VIEW`, `COUNT_EXECUTE` | ✔ | ✔ | ✔ | ✔ | |
+| `OUTBOUND_VIEW`, `OUTBOUND_EDIT`, `OUTBOUND_ALLOCATE`, `SHIPMENT_VIEW`, `SHIPMENT_MANAGE` | ✔ | ✔ | ✔ | | |
+| `OUTBOUND_PACK` | ✔ | ✔ | ✔ | ✔ | |
+| `TASK_VIEW`, `TASK_EXECUTE` | ✔ | ✔ | ✔ | ✔ | |
+| `REPORT_VIEW` | ✔ | ✔ | ✔ | | ✔ |
+
+---
+
+## 8. Quy tắc nghiệp vụ
+
+Mục này mô tả cách hệ thống ra quyết định ở những chỗ dễ sai nhất. Các giá trị trong ngoặc nhọn như `{inbound.overReceiptPercent}` là khóa cấu hình trong bảng `settings` (danh sách đầy đủ ở mục 8.13). Mã giả viết theo phong cách Java; comment trong mã viết bằng tiếng Anh.
+
+### 8.1. Nguyên tắc chung của InventoryService
+
+`InventoryService` là **nơi duy nhất** được thay đổi `inventory_balances`. Mọi module khác gọi qua các hàm của nó.
+
+| Nguyên tắc | Nội dung |
+|---|---|
+| Một transaction | Cập nhật tồn, ghi sổ giao dịch và cập nhật chứng từ nằm trong cùng một `@Transactional`. Lỗi ở bất kỳ bước nào thì hoàn tác toàn bộ |
+| Khóa theo thứ tự cố định | Khi một thao tác chạm nhiều dòng tồn (chuyển vị trí, soạn hàng), khóa các dòng theo thứ tự `id` tăng dần bằng `PESSIMISTIC_WRITE`, để hai thao tác ngược chiều không gây deadlock |
+| `@Version` là lớp bảo vệ thứ hai | Bắt `OptimisticLockException`, tự thử lại tối đa 3 lần rồi mới trả `409 VERSION_CONFLICT` |
+| Không bao giờ âm | `qty_on_hand ≥ 0`, `qty_reserved ≥ 0` và `qty_reserved ≤ qty_on_hand`. Vi phạm thì trả `422 INSUFFICIENT_STOCK` |
+| Tạo dòng tồn khi cần | Cộng tồn vào tổ hợp (vị trí, sản phẩm, lô, trạng thái) chưa có thì tạo dòng mới. Dòng về 0 vẫn giữ lại để truy vết; job dọn dẹp hằng tháng xóa dòng bằng 0 không còn tham chiếu |
+| Một giao dịch cho mỗi biến động | Mỗi lần thay đổi `qty_on_hand` hoặc trạng thái tồn sinh đúng một dòng `inventory_transactions`. Giữ hoặc nhả tồn (`qty_reserved`) không ghi sổ |
+
+```java
+public interface InventoryService {
+
+    /** Adds stock at a location (receiving, returns, positive adjustments). */
+    InventoryTransaction receive(StockKey key, BigDecimal qty, DocRef ref);
+
+    /** Moves stock between locations and/or statuses; reserved qty moves with it when requested. */
+    InventoryTransaction move(StockKey from, StockKey to, BigDecimal qty, boolean carryReservation, TxnType type, DocRef ref);
+
+    /** Removes stock from a location (shipping, negative adjustments, scrap). */
+    InventoryTransaction issue(StockKey key, BigDecimal qty, boolean consumeReservation, TxnType type, DocRef ref);
+
+    /** Reserves available stock on a specific balance row; no ledger entry. */
+    void reserve(long balanceId, BigDecimal qty);
+
+    /** Releases previously reserved stock; no ledger entry. */
+    void release(long balanceId, BigDecimal qty);
+}
+
+// StockKey = (warehouseId, locationId, productId, lotId nullable, status)
+// DocRef   = (refType, refId, refLineId, reasonCode)
+```
+
+### 8.2. Quy đổi đơn vị và làm tròn
+
+1. Số lượng cơ sở = số lượng nhập × `conversion_factor` của đơn vị đã chọn (đơn vị cơ sở có hệ số 1).
+2. Kết quả phải có **tối đa 3 chữ số thập phân**. Nếu nhiều hơn thì từ chối với `VALIDATION_ERROR`, **không tự làm tròn**.
+3. Đơn vị đếm được (`PCS`, `BOX`, `CTN`…) phải cho ra số nguyên. Chỉ đơn vị đo lường (`KG`, `L`, `M`) mới được có phần thập phân.
+4. Trên giao diện, số lượng luôn hiển thị theo cả hai đơn vị khi khác nhau, ví dụ "5 thùng (120 cái)".
+
+### 8.3. Nhận hàng và QC
+
+```mermaid
+flowchart TD
+  S["Scan barcode"] --> P{"Barcode matches<br/>a product?"}
+  P -- "no" --> E1["BARCODE_NOT_FOUND"]
+  P -- "yes" --> L{"Product on<br/>the order?"}
+  L -- "no" --> E2["WRONG_PRODUCT"]
+  L -- "yes" --> T{"track_lot / track_expiry<br/>data complete?"}
+  T -- "missing" --> E3["LOT_REQUIRED /<br/>EXPIRY_REQUIRED"]
+  T -- "complete" --> O{"Total received above<br/>expected?"}
+  O -- "beyond tolerance" --> E4["OVER_RECEIPT"]
+  O -- "within tolerance" --> SL{"Remaining shelf life ≥<br/>minShelfLifePercent?"}
+  SL -- "no" --> Q["Receive as QUARANTINE<br/>+ warning"]
+  SL -- "yes" --> QC{"requires_qc?"}
+  QC -- "yes" --> Q
+  QC -- "no" --> A["Receive as AVAILABLE"]
+  Q --> R["Post RECEIPT,<br/>add to received_qty"]
+  A --> R
+```
+
+| Quy tắc | Chi tiết |
+|---|---|
+| Ngưỡng nhận vượt | Cho phép tổng nhận tới `expected_qty × (1 + {inbound.overReceiptPercent}/100)`. Mặc định 0%: không được nhận vượt |
+| Tìm dòng phiếu | Theo sản phẩm. Nếu phiếu có nhiều dòng cùng sản phẩm, ưu tiên dòng khớp số lô, sau đó dòng còn thiếu nhiều nhất |
+| Lô | Tìm theo `(product_id, lot_no)`. Chưa có thì tạo mới. Đã có mà hạn dùng khác thì báo lỗi `LOT_EXPIRY_MISMATCH` (không ghi đè hạn dùng của lô cũ) |
+| Hạn dùng tối thiểu khi nhận | Hạn còn lại / tổng hạn (`shelf_life_days`) phải ≥ `{inbound.minShelfLifePercent}` (mặc định 70%). Không đạt thì vẫn nhận nhưng vào `QUARANTINE` để quản lý quyết định |
+| Hàng hỏng khi nhận | `damaged_qty` được nhận vào trạng thái `DAMAGED` tại khu hàng lỗi, không tính vào hàng khả dụng |
+| Trạng thái phiếu | Dòng đầu tiên được nhận: `CONFIRMED` → `RECEIVING`. Mọi dòng đủ số: → `RECEIVED`. `close` khi còn thiếu: → `COMPLETED`, ghi nhận phần thiếu |
+| QC | Đạt: `QUARANTINE` → `AVAILABLE`. Không đạt: → `DAMAGED`. Mỗi lần đổi ghi một giao dịch `STATUS_CHANGE` |
+
+### 8.4. Gợi ý vị trí cất hàng (putaway)
+
+Hệ thống chấm điểm các vị trí ứng viên và trả về 3 vị trí điểm cao nhất. Nhân viên được cất vào vị trí khác, nhưng vị trí đó vẫn phải qua bước kiểm tra sức chứa.
+
+```mermaid
+flowchart LR
+  A["Goods to put away<br/>(product, lot, qty, status)"] --> B{"Stock status?"}
+  B -- "QUARANTINE / DAMAGED" --> Z["Only QUARANTINE /<br/>DAMAGE zones"]
+  B -- "AVAILABLE" --> C["Candidates: STORAGE and<br/>PICKING zones, AVAILABLE bins"]
+  C --> D["Drop bins without enough<br/>capacity (weight, volume)"]
+  Z --> D
+  D --> E["Score"]
+  E --> F["Top 3 locations"]
+```
+
+**Bảng điểm** (cộng dồn, chọn điểm cao nhất):
+
+| Điều kiện | Điểm |
+|---|---|
+| Vị trí đang chứa **cùng sản phẩm, cùng lô** | +100 |
+| Vị trí đang chứa cùng sản phẩm, khác lô (chỉ khi `{putaway.allowMixedLots}` = true) | +60 |
+| Vị trí trống | +40 |
+| Vị trí đang chứa **sản phẩm khác** | loại, trừ khi `{putaway.allowMixedProducts}` = true (khi đó +10) |
+| Vị trí thuộc khu `PICKING` và tồn khả dụng ở khu soạn hàng của sản phẩm đang dưới `min_stock` | +30 |
+| Sau khi cất, vị trí được lấp đầy ≥ 80% (dùng chỗ hiệu quả) | +10 |
+| Thứ tự đi (`pick_sequence`) càng nhỏ | +0…10 (sản phẩm nhóm A theo phân loại ABC ưu tiên gần, nhóm C ưu tiên xa) |
+
+**Kiểm tra sức chứa:**
+
+```text
+// Pseudo-code: capacity check for one candidate location
+incomingWeight = qtyBase * product.weightKg
+incomingVolume = qtyBase * product.lengthCm * product.widthCm * product.heightCm / 1_000_000
+currentWeight  = sum(balance.qtyOnHand * p.weightKg)  over balances at location
+currentVolume  = sum(balance.qtyOnHand * p.volumeM3)  over balances at location
+// Missing dimensions or missing location limits mean "no limit"
+fits = (location.maxWeightKg == null || currentWeight + incomingWeight <= location.maxWeightKg)
+    && (location.maxVolumeM3 == null || currentVolume + incomingVolume <= location.maxVolumeM3)
+```
+
+Cất vào vị trí không đủ sức chứa → `422 LOCATION_FULL`. Quản lý kho được phép bỏ qua cảnh báo này (cờ `force=true`, ghi vào audit log).
+
+### 8.5. Phân bổ tồn cho đơn xuất (allocation)
+
+```mermaid
+flowchart TD
+  A["Order line needs N"] --> B["Candidates:<br/>AVAILABLE stock, AVAILABLE bin,<br/>PICKING / STORAGE zone,<br/>ACTIVE lot, enough shelf life"]
+  B --> C["Sort by strategy<br/>FEFO / FIFO / LIFO"]
+  C --> D["Lock one by one<br/>FOR UPDATE SKIP LOCKED"]
+  D --> E["Reserve min(needed, available)<br/>on each balance row"]
+  E --> F{"N reached?"}
+  F -- "yes" --> G["Order → ALLOCATED"]
+  F -- "short, 1st pass" --> H["Retry waiting for locks<br/>(lock_timeout 3s)"]
+  H --> F2{"N reached?"}
+  F2 -- "yes" --> G
+  F2 -- "short" --> I{"allowPartial?"}
+  I -- "yes" --> J["Keep what was reserved,<br/>report shortQty"]
+  I -- "no" --> K["Roll back, return<br/>INSUFFICIENT_STOCK"]
+```
+
+**Chọn chiến lược:**
+
+| Điều kiện | Chiến lược |
+|---|---|
+| Request có `strategy` | Dùng giá trị trong request |
+| Sản phẩm có `track_expiry` | `FEFO` |
+| Ngược lại | `{outbound.defaultStrategy}` (mặc định `FIFO`) |
+
+**Thứ tự ưu tiên khi sắp ứng viên:**
+
+1. **FEFO:** `lots.expiry_date` tăng dần (lô không có hạn xếp cuối). **FIFO:** thời điểm nhận của lô (giao dịch `RECEIPT` đầu tiên) tăng dần. **LIFO:** giảm dần.
+2. Khu `PICKING` trước khu `STORAGE`.
+3. Dòng tồn **đủ cả số cần** trước, để giảm số lần đi lấy hàng.
+4. `pick_sequence` tăng dần.
+
+**Điều kiện loại ứng viên:**
+- Lô `HOLD` hoặc `EXPIRED`; hoặc hạn dùng còn lại < `{outbound.minRemainingShelfLifeDays}` (mặc định 30 ngày).
+- Vị trí `BLOCKED`, hoặc đang nằm trong một phiếu kiểm kê `IN_PROGRESS` khi `{count.freezeLocations}` = true.
+
+**Phân bổ nhiều đơn cùng lúc** (`POST /outbound-orders/allocate`): xử lý theo `priority` tăng dần, `required_date` tăng dần, rồi `created_at`. Mỗi đơn chạy trong transaction riêng, để một đơn lỗi không làm hỏng cả lô.
+
+```java
+// Allocation core loop (one order line)
+BigDecimal remaining = line.getOrderedQtyBase().subtract(line.getAllocatedQty());
+List<InventoryBalance> candidates = balanceRepo.findAllocatable(
+        line.getProductId(), order.getWarehouseId(), minExpiryDate, strategy); // ordered, FOR UPDATE SKIP LOCKED
+
+for (InventoryBalance b : candidates) {
+    if (remaining.signum() == 0) break;
+    BigDecimal take = remaining.min(b.getQtyOnHand().subtract(b.getQtyReserved()));
+    if (take.signum() <= 0) continue;
+    inventoryService.reserve(b.getId(), take);          // increases qty_reserved
+    reservationRepo.save(Reservation.active(line, b, take));
+    remaining = remaining.subtract(take);
+}
+line.setAllocatedQty(line.getOrderedQtyBase().subtract(remaining));
+```
+
+### 8.6. Đợt soạn hàng và lộ trình đi
+
+| Quy tắc | Chi tiết |
+|---|---|
+| Gom đơn | Chỉ đơn `ALLOCATED`, cùng kho. Tiêu chí gợi ý: cùng đơn vị vận chuyển, cùng ngày cần giao. Tối đa `{wave.maxOrders}` đơn (mặc định 30) |
+| Sinh tác vụ | Mỗi reservation sinh một tác vụ `PICK`. Các reservation cùng vị trí, cùng sản phẩm, cùng lô được gộp thành một tác vụ khi soạn theo đợt |
+| Thứ tự tác vụ | Sắp theo khu → dãy → `pick_sequence`. Dãy lẻ đi theo chiều tăng, dãy chẵn đi theo chiều giảm (đi hình rắn, không quay đầu) |
+| Giao việc | `POST /tasks/next` trả tác vụ `PENDING` có ưu tiên cao nhất trong khu mà nhân viên đang đứng (khu của tác vụ vừa xong), rồi mới tới khu khác |
+| Đích đến | Tác vụ `PICK` chuyển hàng tới vị trí đóng gói mặc định của kho (`{outbound.packingLocationCode}`) |
+
+### 8.7. Xác nhận soạn hàng và xử lý thiếu hàng
+
+**Kiểm tra khi xác nhận tác vụ `PICK`:**
+
+| Kiểm tra | Lỗi |
+|---|---|
+| Mã vị trí quét = `from_location` của tác vụ | `WRONG_LOCATION` |
+| Barcode thuộc đúng sản phẩm (barcode đơn vị cơ sở hoặc barcode trong `product_uoms`) | `WRONG_PRODUCT` |
+| Lô quét = lô đã giữ | `WRONG_LOT`, trừ trường hợp đổi lô bên dưới |
+| `qty` ≤ số còn lại của tác vụ | `VALIDATION_ERROR` |
+
+**Đổi lô khi soạn** (chỉ khi `{outbound.allowLotSubstitution}` = true): nhân viên lấy lô khác **cùng vị trí**, có hạn dùng **không muộn hơn** lô đã giữ, và còn đủ khả dụng. Hệ thống nhả giữ trên lô cũ, giữ trên lô mới, ghi audit log.
+
+**Báo thiếu hàng (`POST /tasks/{id}/short`):**
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor NV as Worker (PDA)
+  participant API as task API
+  participant INV as InventoryService
+  participant AL as Allocation
+  actor QL as Warehouse manager
+  NV->>API: short (picked X of N)
+  API->>INV: pick X (if X > 0)
+  API->>INV: release(N − X) on the original balance
+  API->>INV: move (N − X) AVAILABLE → HOLD at that bin
+  Note over INV: Only what is still on the books,<br/>at most on_hand − reserved
+  API->>API: create SPOT cycle count for the bin
+  API->>AL: reallocate (N − X) from other bins
+  alt stock found elsewhere
+    AL-->>API: new reservation + new PICK task
+  else not enough stock
+    AL-->>API: shortQty
+    API-->>QL: notify order short
+  end
+  API-->>NV: task DONE + next task
+```
+
+Sau khi kiểm kê đột xuất, nếu hàng thật sự mất thì chênh lệch đi qua phiếu điều chỉnh như mục 8.10; nếu tìm thấy thì chuyển `HOLD` → `AVAILABLE`.
+
+### 8.8. Đóng gói và giao hàng
+
+| Quy tắc | Chi tiết |
+|---|---|
+| Quét vào thùng | Tổng đã đóng gói của một dòng đơn ≤ `picked_qty`. Barcode thùng hoặc hộp tự quy đổi ra số lượng cơ sở |
+| Đóng thùng | Thùng rỗng không được đóng. Cân nặng bắt buộc khi `{outbound.requirePackageWeight}` = true |
+| Đơn → `PACKED` | Khi mọi dòng có tổng đóng gói = `picked_qty` và mọi thùng của đơn đã đóng |
+| Giao một phần | Đơn còn dòng thiếu (`picked_qty` < `ordered_qty`) chỉ được giao nếu `{outbound.allowPartialShipment}` = true; phần thiếu được nhả giữ, dòng ghi nhận số thiếu |
+| Xác nhận giao (`ship`) | Với mỗi `package_item`: lấy reservation `PICKED` tương ứng, gọi `issue(khu đóng gói, qty, consumeReservation=true, SHIP)`, chuyển reservation → `SHIPPED`, cộng `shipped_qty`. Mọi đơn trong chuyến → `SHIPPED` |
+
+### 8.9. Hủy đơn xuất
+
+| Trạng thái khi hủy | Hệ thống làm gì |
+|---|---|
+| `DRAFT`, `CONFIRMED` | Chỉ đổi trạng thái |
+| `ALLOCATED` | Nhả toàn bộ reservation `ACTIVE`, hủy tác vụ `PICK` chưa làm |
+| `PICKING`, `PICKED`, `PACKED` | Như trên; hàng đã soạn nằm ở khu đóng gói được sinh tác vụ `MOVE` (kèm gợi ý cất hàng) để đưa về kệ; thùng đã đóng được mở ra |
+| `SHIPPED` | Không được hủy. Phải tạo phiếu trả hàng |
+
+### 8.10. Kiểm kê và điều chỉnh tồn
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor QL as Warehouse manager
+  participant API as count API
+  participant DB as PostgreSQL
+  actor NV as Worker (PDA)
+  QL->>API: start
+  API->>DB: snapshot system_qty per line, store start time
+  API->>DB: create COUNT tasks
+  NV->>API: count (bin, product, lot, counted qty)
+  API->>DB: save counted_qty
+  QL->>API: submit
+  API->>DB: diff = counted − (system_qty + movements since snapshot)
+  alt abs(diff) above recount threshold
+    QL->>API: recount differing lines
+  end
+  QL->>API: complete
+  API->>DB: create stock_adjustments for lines with diff ≠ 0
+  alt abs(diff) ≤ autoApproveQty
+    API->>DB: auto-approve and post ADJUST_IN / ADJUST_OUT
+  else
+    API-->>QL: awaiting approval
+  end
+```
+
+| Quy tắc | Chi tiết |
+|---|---|
+| Kiểm mù | `{count.blindDefault}` = true: người đếm không thấy `system_qty` |
+| Khóa vị trí khi kiểm | `{count.freezeLocations}` = true: không phân bổ và không cất hàng vào vị trí đang kiểm. Mặc định false để kho không phải dừng hoạt động |
+| Chênh lệch khi kho vẫn chạy | `diff = counted_qty − (system_qty + Σ biến động của vị trí đó từ lúc chụp đến lúc đếm)`, tính từ `inventory_transactions`. Nhờ vậy không cần dừng kho |
+| Ngưỡng đếm lại | Đếm lại khi `abs(diff) > max({count.recountQty}, system_qty × {count.recountPercent}/100)` |
+| Tự duyệt | Dòng có `abs(diff) ≤ {count.autoApproveQty}` (mặc định 0, tức luôn cần duyệt) |
+| Duyệt điều chỉnh | Người duyệt khác người tạo (`APPROVAL_SELF`). Khi duyệt `ADJUST_OUT`, số trừ phải ≤ `qty_on_hand − qty_reserved` của dòng tồn; nếu không thì phải nhả giữ tồn trước (`INSUFFICIENT_STOCK`) |
+| Lý do bắt buộc | Mỗi phiếu điều chỉnh có `reason_code`; phiếu từ kiểm kê tự gán `COUNT_DIFF` |
+
+### 8.11. Bổ sung hàng cho khu soạn hàng
+
+1. Job chạy mỗi `{replenish.intervalMinutes}` phút (mặc định 30) và sau mỗi lần phát hành đợt soạn hàng.
+2. Với mỗi sản phẩm có tồn ở khu `PICKING`: nếu tồn khả dụng ở khu `PICKING` < `min_stock`, sinh tác vụ `REPLENISH` lấy từ khu `STORAGE` theo FEFO/FIFO, đưa về vị trí `PICKING` đang chứa sản phẩm đó, số lượng = `max_stock` − tồn hiện tại (làm tròn lên theo thùng nếu có đơn vị thùng).
+3. Không sinh trùng: bỏ qua nếu đã có tác vụ `REPLENISH` chưa xong cho cùng sản phẩm và vị trí.
+4. Giai đoạn 3 sẽ thêm bảng `pick_faces` (vị trí, sản phẩm, min, max) để cấu hình riêng cho từng vị trí soạn hàng.
+
+### 8.12. Job định kỳ
+
+| Job | Lịch | Việc làm |
+|---|---|---|
+| Đối soát tồn | 01:00 hằng ngày | So sánh sổ giao dịch với bảng tồn và reservation với `qty_reserved` (truy vấn bên dưới). **Chỉ báo cáo cho ADMIN, không tự sửa** |
+| Hết hạn lô | 00:15 hằng ngày | Lô có `expiry_date < hôm nay` → `EXPIRED`; tồn của lô chuyển `AVAILABLE` → `HOLD` (giao dịch `STATUS_CHANGE`) |
+| Cảnh báo | 07:00 hằng ngày | Sắp hết hạn trong `{alert.expiringDays}` ngày; tồn dưới `min_stock`; không xuất trong `{alert.slowMovingDays}` ngày. Đẩy qua WebSocket và dashboard |
+| Bổ sung hàng | Mỗi 30 phút | Mục 8.11 |
+| Dọn Idempotency-Key | Redis tự hết hạn sau 24 giờ | — |
+| Dọn dòng tồn bằng 0 | Hằng tháng | Xóa dòng `qty_on_hand = 0`, `qty_reserved = 0`, không reservation nào trỏ tới |
+
+**Truy vấn đối soát:**
+
+```sql
+-- Ledger vs. balances: every row returned is a discrepancy to investigate
+WITH movements AS (
+    SELECT to_location_id AS location_id, product_id, lot_id, to_status AS status, qty
+    FROM inventory_transactions WHERE to_location_id IS NOT NULL
+    UNION ALL
+    SELECT from_location_id, product_id, lot_id, from_status, -qty
+    FROM inventory_transactions WHERE from_location_id IS NOT NULL
+),
+ledger AS (
+    SELECT location_id, product_id, lot_id, status, SUM(qty) AS ledger_qty
+    FROM movements
+    GROUP BY location_id, product_id, lot_id, status
+)
+SELECT COALESCE(b.location_id, l.location_id) AS location_id,
+       COALESCE(b.product_id,  l.product_id)  AS product_id,
+       COALESCE(b.lot_id,      l.lot_id)      AS lot_id,
+       COALESCE(b.status,      l.status)      AS status,
+       b.qty_on_hand, l.ledger_qty
+FROM inventory_balances b
+FULL JOIN ledger l
+       ON  l.location_id = b.location_id
+       AND l.product_id  = b.product_id
+       AND l.lot_id IS NOT DISTINCT FROM b.lot_id
+       AND l.status      = b.status
+WHERE COALESCE(b.qty_on_hand, 0) <> COALESCE(l.ledger_qty, 0);
+
+-- Reservations vs. qty_reserved
+SELECT b.id, b.qty_reserved, COALESCE(SUM(r.qty), 0) AS reserved_by_rows
+FROM inventory_balances b
+LEFT JOIN reservations r ON r.inventory_balance_id = b.id AND r.status IN ('ACTIVE', 'PICKED')
+GROUP BY b.id, b.qty_reserved
+HAVING b.qty_reserved <> COALESCE(SUM(r.qty), 0);
+```
+
+Để truy vấn đối soát đúng, mọi giao dịch phải ghi đủ `from_status` / `to_status`: `RECEIPT` có `to_status`; `SHIP` và `ADJUST_OUT` có `from_status`; `MOVE`, `PUTAWAY`, `PICK`, `STATUS_CHANGE` có cả hai.
+
+### 8.13. Cấu hình hệ thống (bảng `settings`)
+
+Giá trị chung có `warehouse_id = NULL`; dòng có `warehouse_id` ghi đè cho kho đó.
+
+| Khóa | Kiểu | Mặc định | Ý nghĩa |
+|---|---|---|---|
+| `inbound.overReceiptPercent` | number | 0 | % được nhận vượt số dự kiến |
+| `inbound.minShelfLifePercent` | number | 70 | % hạn dùng còn lại tối thiểu khi nhận; thấp hơn thì vào cách ly |
+| `putaway.allowMixedLots` | boolean | true | Cho cất nhiều lô cùng sản phẩm vào một vị trí |
+| `putaway.allowMixedProducts` | boolean | false | Cho cất nhiều sản phẩm vào một vị trí |
+| `outbound.defaultStrategy` | string | `FIFO` | Chiến lược với sản phẩm không theo dõi hạn dùng |
+| `outbound.minRemainingShelfLifeDays` | number | 30 | Không xuất lô còn hạn ít hơn số ngày này |
+| `outbound.allowLotSubstitution` | boolean | true | Cho đổi lô khi soạn (mục 8.7) |
+| `outbound.allowPartialShipment` | boolean | false | Cho giao đơn khi còn thiếu hàng |
+| `outbound.requirePackageWeight` | boolean | false | Bắt buộc nhập cân nặng khi đóng thùng |
+| `outbound.packingLocationCode` | string | `PACK-01` | Vị trí đóng gói mặc định |
+| `wave.maxOrders` | number | 30 | Số đơn tối đa trong một đợt |
+| `count.blindDefault` | boolean | true | Kiểm mù mặc định |
+| `count.freezeLocations` | boolean | false | Khóa vị trí đang kiểm |
+| `count.recountQty` | number | 0 | Ngưỡng lệch tuyệt đối để đếm lại |
+| `count.recountPercent` | number | 5 | Ngưỡng lệch % để đếm lại |
+| `count.autoApproveQty` | number | 0 | Lệch không quá số này thì tự duyệt |
+| `replenish.intervalMinutes` | number | 30 | Chu kỳ job bổ sung hàng |
+| `alert.expiringDays` | number | 60 | Cảnh báo hàng sắp hết hạn |
+| `alert.slowMovingDays` | number | 90 | Cảnh báo hàng chậm luân chuyển |
+
+### 8.14. Đánh số chứng từ
+
+Dùng bảng `document_sequences` thay vì Redis, để không mất số khi Redis khởi động lại và để số chứng từ nằm trong cùng transaction với chứng từ.
+
+```sql
+-- Returns the next number for a prefix on a given day; row lock serializes concurrent callers
+INSERT INTO document_sequences (prefix, seq_date, last_value)
+VALUES (:prefix, :today, 1)
+ON CONFLICT (prefix, seq_date)
+DO UPDATE SET last_value = document_sequences.last_value + 1
+RETURNING last_value;
+```
+
+Định dạng: `{prefix}-{yyyyMMdd}-{số 4 chữ số}`, ví dụ `PN-20261210-0003`. Transaction bị hoàn tác thì số đó cũng không bị dùng, nên không có khoảng trống số.
+
+### 8.15. Chống gửi trùng (Idempotency-Key)
+
+1. Request có header `Idempotency-Key`: server tạo khóa Redis `idem:{userId}:{key}` bằng `SET NX` với giá trị `IN_PROGRESS`, hết hạn sau 60 giây.
+2. Tạo khóa thất bại vì đang `IN_PROGRESS` → trả `409 REQUEST_IN_PROGRESS`. Đã có kết quả → trả lại đúng response cũ (cùng HTTP status).
+3. Xử lý xong: lưu response vào khóa, hết hạn sau 24 giờ. Xử lý lỗi `4xx`: vẫn lưu. Lỗi `5xx`: xóa khóa để client thử lại được.
+4. Cùng key nhưng body khác (so sánh hash) → `422 IDEMPOTENCY_KEY_REUSED`.
+
+---
+
+## 9. Thiết kế giao diện
+
+### 9.1. Nguyên tắc
+
+| Nguyên tắc | Nội dung |
+|---|---|
+| Hai ứng dụng trong một dự án | **Web quản trị** (`/…`, desktop, chuột + bàn phím) cho quản lý, thủ kho, kế toán. **PDA** (`/pda/…`, điện thoại hoặc máy quét Android) cho nhân viên làm việc ngoài kho. Cùng một dự án Next.js, cùng client API, khác layout |
+| Quét mã là thao tác chính | Mọi màn hình có ô quét đều tự lấy focus. Máy quét cầm tay gõ như bàn phím rồi gửi Enter; camera là phương án dự phòng |
+| Giao diện theo quyền | Menu, nút và cột chỉ hiện khi người dùng có quyền tương ứng (`/auth/me`). Nút hành động trên chứng từ lấy từ `allowedActions` trong response, frontend **không tự suy luận** trạng thái nào được làm gì |
+| Luôn biết đang ở kho nào | Bộ chọn kho cố định trên thanh trên cùng. Mọi request đọc dữ liệu đều gửi `warehouseId` của kho đang chọn; đổi kho thì xóa cache truy vấn |
+| Không mất việc đang làm | Form dài lưu nháp tạm trong `sessionStorage`; rời trang khi còn thay đổi chưa lưu thì hỏi lại |
+| Song ngữ Việt – Anh | Mọi chữ trên giao diện có bản tiếng Việt và tiếng Anh. Người dùng đổi ngôn ngữ ở thanh trên cùng (web) hoặc menu (PDA). Số và ngày định dạng theo ngôn ngữ đang chọn; giờ theo múi giờ của kho (mục 9.9) |
+
+### 9.2. Sơ đồ màn hình
+
+```mermaid
+flowchart LR
+  LOGIN["/login"] -- "PICKER" --> PDA["/pda<br/>PDA home"]
+  LOGIN -- "other roles" --> DASH["/dashboard"]
+  DASH --> IN["Inbound<br/>/inbound/orders<br/>/inbound/receipts<br/>/inbound/returns"]
+  DASH --> OUT["Outbound<br/>/outbound/orders<br/>/outbound/waves<br/>/outbound/packing<br/>/outbound/shipments"]
+  DASH --> INV["Inventory<br/>/inventory/stock<br/>/inventory/transactions<br/>/inventory/counts<br/>/inventory/adjustments"]
+  DASH --> TSK["Tasks<br/>/tasks"]
+  DASH --> MD["Master data<br/>/master/products<br/>/master/locations<br/>/master/partners<br/>/master/warehouses"]
+  DASH --> SYS["System and reports<br/>/system/users, roles<br/>/system/settings<br/>/system/audit-logs<br/>/reports/*"]
+  PDA --> PR["Receiving<br/>/pda/receive/[receiptId]"]
+  PDA --> PT["Putaway, picking,<br/>replenishment<br/>/pda/tasks/[id]"]
+  PDA --> PO["Packing, counting,<br/>moves, lookup<br/>/pda/pack, /pda/count,<br/>/pda/move, /pda/lookup"]
+```
+
+Sau khi đăng nhập, người dùng có vai trò `PICKER` được đưa thẳng tới `/pda`; các vai trò khác tới `/dashboard`. Trên thiết bị màn hình nhỏ, trang đăng nhập gợi ý chuyển sang `/pda`.
+
+**Danh sách màn hình web quản trị**
+
+| Route | Màn hình | Quyền xem | API chính | Mã CN |
+|---|---|---|---|---|
+| `/dashboard` | Dashboard | `REPORT_VIEW` | `GET /dashboard/summary`, `/inventory/alerts` | RPT-01 |
+| `/inbound/orders` | Danh sách phiếu nhập | `INBOUND_VIEW` | `GET /inbound-orders` | IN-01 |
+| `/inbound/orders/new`, `/[id]/edit` | Tạo / sửa phiếu nhập | `INBOUND_EDIT` | `POST`, `PUT /inbound-orders` | IN-01 |
+| `/inbound/orders/[id]` | Chi tiết phiếu nhập: dòng hàng, lần nhận, tác vụ cất hàng, lịch sử | `INBOUND_VIEW` | `GET /inbound-orders/{id}`, `/receipts`, `/tasks?refType=RECEIPT` | IN-01…IN-07 |
+| `/inbound/receipts` | Các lần nhận hàng, ghi kết quả QC | `INBOUND_VIEW` | `GET /receipts`, `PUT …/qc` | IN-02, IN-04 |
+| `/inbound/returns`, `/[id]` | Trả hàng | `RETURN_VIEW` | `/return-orders` | IN-08 |
+| `/outbound/orders` | Danh sách đơn xuất, phân bổ hàng loạt, tạo đợt soạn | `OUTBOUND_VIEW` | `GET /outbound-orders`, `POST /outbound-orders/allocate`, `POST /waves` | OUT-01…OUT-03 |
+| `/outbound/orders/[id]` | Chi tiết đơn: dòng, reservation, tác vụ soạn, thùng, lịch sử | `OUTBOUND_VIEW` | `GET /outbound-orders/{id}` | OUT-01…OUT-08 |
+| `/outbound/waves`, `/[id]` | Đợt soạn hàng, tiến độ theo nhân viên, in danh sách soạn | `OUTBOUND_VIEW` | `/waves` | OUT-03, OUT-04 |
+| `/outbound/packing` | Bàn đóng gói (màn hình lớn có máy quét) | `OUTBOUND_PACK` | `/packages` | OUT-06 |
+| `/outbound/shipments`, `/[id]` | Chuyến giao, quét thùng lên xe, xác nhận giao | `SHIPMENT_VIEW` | `/shipments` | OUT-07 |
+| `/inventory/stock` | Tra cứu tồn theo sản phẩm / vị trí / lô | `INVENTORY_VIEW` | `GET /inventory/summary`, `/inventory/balances` | INV-01 |
+| `/inventory/transactions` | Sổ giao dịch | `INVENTORY_VIEW` | `GET /inventory/transactions` | INV-02 |
+| `/inventory/counts`, `/[id]` | Kiểm kê: lập phiếu, theo dõi, duyệt chênh lệch | `COUNT_VIEW` | `/cycle-counts` | INV-06 |
+| `/inventory/adjustments`, `/[id]` | Phiếu điều chỉnh, duyệt | `INVENTORY_VIEW` | `/stock-adjustments` | INV-07 |
+| `/tasks` | Điều phối tác vụ (bảng theo khu và nhân viên, cập nhật realtime) | `TASK_VIEW` | `GET /tasks`, WebSocket `/topic/warehouses/{id}/tasks` | TSK-01, TSK-02 |
+| `/master/products`, `/[id]` | Sản phẩm, đơn vị quy đổi, import Excel | `MASTER_VIEW` | `/products` | MD-01…MD-03, MD-07 |
+| `/master/locations` | Vị trí dạng lưới theo dãy – kệ – tầng, sinh hàng loạt, khóa vị trí | `MASTER_VIEW` | `/locations` | MD-05 |
+| `/master/partners` | Đối tác | `MASTER_VIEW` | `/partners` | MD-06 |
+| `/master/warehouses` | Kho và khu | `WAREHOUSE_MANAGE` | `/warehouses` | MD-05 |
+| `/reports/*` | Báo cáo nhập – xuất – tồn, ABC, hết hạn, chậm luân chuyển, năng suất | `REPORT_VIEW` | `/reports/*` | RPT-02…RPT-05 |
+| `/system/users`, `/roles`, `/settings`, `/audit-logs` | Quản trị hệ thống | theo từng quyền | `/users`, `/roles`, `/settings`, `/audit-logs` | SYS-02…SYS-04 |
+
+### 9.3. Bố cục và ba mẫu trang
+
+Mọi trang web quản trị dùng chung **khung**: thanh trên cùng (logo, bộ chọn kho, ô tìm kiếm toàn cục `Ctrl+K`, thông báo, tài khoản), thanh menu bên trái thu gọn được, vùng nội dung có breadcrumb và tiêu đề. Phần lớn màn hình thuộc một trong ba mẫu sau, nên chỉ cần làm kỹ ba mẫu này:
+
+| Mẫu | Dùng cho | Cấu trúc |
+|---|---|---|
+| **Danh sách** | Phiếu nhập, đơn xuất, sản phẩm, tác vụ… | Tab theo trạng thái (kèm số lượng) → thanh lọc → thanh thao tác hàng loạt (hiện khi chọn dòng) → bảng → phân trang. Bộ lọc, tab, trang, sắp xếp đều nằm trên URL để gửi link và quay lại không mất |
+| **Chi tiết chứng từ** | Phiếu nhập, đơn xuất, kiểm kê, điều chỉnh, chuyến giao | Số chứng từ + nhãn trạng thái + các nút theo `allowedActions` → khối thông tin chung → tab (dòng hàng, chứng từ con, tác vụ, lịch sử từ audit log) |
+| **Form** | Tạo / sửa chứng từ và dữ liệu gốc | Một cột thông tin chung; bảng dòng hàng sửa trực tiếp (thêm dòng bằng quét barcode hoặc tìm sản phẩm); nút Lưu nháp và Lưu + Xác nhận ở chân trang, cố định khi cuộn |
+
+### 9.4. Quy ước thành phần
+
+| Thành phần | Quy ước |
+|---|---|
+| Nhãn trạng thái | Màu theo nhóm, giống nhau ở mọi chứng từ (bảng bên dưới) |
+| Bảng | Phân trang phía server; cột số căn phải; cột mã chứng từ là link; giữ độ rộng và cột ẩn/hiện theo người dùng (`localStorage`); không quá 9 cột, phần còn lại vào trang chi tiết |
+| Số lượng | Hiển thị theo đơn vị cơ sở, thêm quy đổi khi có đơn vị lớn hơn: "50 cái (= 1 thùng + 2 cái)" |
+| Form | React Hook Form + Zod. Lỗi từ API (`errors[].field`) gắn đúng vào ô tương ứng; lỗi chung hiện ở đầu form |
+| Xác nhận | Hành động không hoàn tác được (xác nhận giao, duyệt điều chỉnh, hủy đơn) mở hộp thoại nêu rõ hậu quả; hủy và từ chối bắt buộc nhập lý do |
+| Phản hồi | Thành công: toast 3 giây. `409 VERSION_CONFLICT`: hộp thoại "Dữ liệu đã thay đổi" kèm nút Tải lại. `403`: trang "Không có quyền". Lỗi mạng: thanh báo trên đầu trang kèm nút Thử lại |
+| Trạng thái trống và đang tải | Bảng trống có câu hướng dẫn và nút hành động chính; đang tải dùng khung xương (skeleton) đúng hình bảng, không dùng vòng quay giữa trang |
+| Phím tắt | `Ctrl+K` tìm kiếm; `/` focus ô lọc; `N` tạo mới trên trang danh sách; `Ctrl+Enter` lưu form |
+| In | Nhãn, phiếu đóng gói, danh sách soạn hàng là PDF do backend sinh, mở trong tab mới |
+
+**Màu nhãn trạng thái**
+
+| Nhóm | Màu | Trạng thái |
+|---|---|---|
+| Chưa bắt đầu | Xám | `DRAFT`, `PENDING`, `PLANNED` |
+| Đã sẵn sàng | Xanh dương | `CONFIRMED`, `ALLOCATED`, `ASSIGNED`, `RELEASED`, `PENDING_APPROVAL` |
+| Đang làm | Vàng cam | `RECEIVING`, `PICKING`, `IN_PROGRESS`, `PACKING`, `REVIEW`, `QUARANTINE`, `HOLD` |
+| Hoàn tất | Xanh lá | `RECEIVED`, `PICKED`, `PACKED`, `SHIPPED`, `DELIVERED`, `COMPLETED`, `DONE`, `APPROVED`, `AVAILABLE` |
+| Lỗi / dừng | Đỏ | `CANCELLED`, `REJECTED`, `DAMAGED`, `EXPIRED`, `BLOCKED`, thiếu hàng |
+
+### 9.5. Wireframe web quản trị
+
+Wireframe vẽ ở giao diện tiếng Anh (nhãn trên hình là khóa dịch hiển thị bằng tiếng Anh); tên khách hàng, sản phẩm, ghi chú là dữ liệu mẫu nên giữ nguyên. Các số vàng trên hình tương ứng với chú thích bên dưới mỗi hình.
+
+![Dashboard](wireframes/dashboard.svg)
+
+1. Bốn chỉ số chính, bấm vào mỗi thẻ để tới danh sách đã lọc sẵn.
+2. Biểu đồ nhập – xuất và cột cảnh báo; mỗi cảnh báo là link tới danh sách tương ứng. Dữ liệu làm mới mỗi 60 giây và khi có sự kiện WebSocket.
+
+![Danh sách đơn xuất](wireframes/outbound-list.svg)
+
+1. Tab trạng thái có số lượng, lưu trên URL (`?status=ALLOCATED`).
+2. Thanh lọc; nút Excel xuất đúng bộ lọc đang áp dụng.
+3. Thanh thao tác hàng loạt chỉ hiện khi đã chọn dòng; nút **Create pick wave** gọi `POST /waves` với các đơn đã chọn.
+4. Dòng tô vàng: đơn phân bổ chưa đủ hàng, cột Phân bổ ghi rõ số thiếu.
+
+![Chi tiết phiếu nhập](wireframes/inbound-detail.svg)
+
+1. Số chứng từ, nhãn trạng thái, các nút theo `allowedActions`.
+2. Thông tin chung; sửa được khi phiếu còn `DRAFT`.
+3. Tab: dòng hàng, các lần nhận, tác vụ cất hàng sinh ra, lịch sử thao tác.
+4. Tiến độ nhận từng dòng; cột QC cho biết dòng nào còn hàng chờ kiểm tra.
+5. Bấm một dòng để xem các lần quét của dòng đó và ghi kết quả QC.
+
+![Tra cứu tồn kho](wireframes/inventory.svg)
+
+1. Bộ lọc; mặc định chỉ hiện tồn khả dụng của kho đang chọn.
+2. Đổi góc nhìn: theo sản phẩm (gộp), theo vị trí, theo lô.
+3. Dòng sản phẩm mở ra các dòng con vị trí – lô – trạng thái, có cột thực tế, đã giữ, khả dụng.
+4. Thao tác nhanh trên dòng tồn đang chọn, hiện theo quyền.
+
+### 9.6. Ứng dụng PDA
+
+| Quy tắc | Nội dung |
+|---|---|
+| Kích thước | Thiết kế cho màn hình rộng 360px. Nút và ô bấm cao tối thiểu 48px, chữ tối thiểu 16px, một cột |
+| Một việc mỗi màn hình | Mỗi bước chỉ hỏi một thứ: quét vị trí → quét sản phẩm → nhập số lượng. Thông tin cần đọc từ xa (mã vị trí) chữ rất lớn |
+| Ô quét | Luôn giữ focus (lấy lại focus sau mỗi lần bấm nút). Nhận Enter từ máy quét để gửi. Có nút mở camera. Bàn phím ảo chỉ bật khi người dùng chạm vào ô số lượng |
+| Phản hồi | Quét đúng: tiếng bíp ngắn + rung nhẹ + viền xanh. Quét sai: tiếng báo lỗi + rung dài + thông báo đỏ nêu rõ cần quét gì. Không dùng hộp thoại phải bấm đóng cho lỗi quét |
+| Mất mạng | Không làm việc ngoại tuyến ở giai đoạn 2. Khi request lỗi mạng, màn hình giữ nguyên dữ liệu đã nhập và tự thử lại với **cùng `Idempotency-Key`**, nên không bị ghi trùng |
+| Đăng nhập | Phiên dài theo ca (refresh token 12 giờ trên PDA). Màn hình khóa sau 10 phút không dùng, mở lại bằng mã PIN 4 số (giai đoạn 3) |
+
+**Luồng màn hình soạn hàng**
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> ScanLocation: get task (next / claim)
+  ScanLocation --> ScanProduct: correct bin scanned
+  ScanLocation --> ScanLocation: wrong bin (WRONG_LOCATION)
+  ScanProduct --> EnterQty: correct product and lot
+  ScanProduct --> ScanProduct: wrong product / lot
+  ScanProduct --> LotSwap: other lot, substitution allowed
+  LotSwap --> EnterQty: confirm lot swap
+  EnterQty --> Confirm: enter quantity
+  EnterQty --> Short: report short
+  Confirm --> ScanLocation: more tasks (response carries next task)
+  Confirm --> [*]: no more tasks
+  Short --> ScanLocation: next task
+```
+
+![Màn hình PDA](wireframes/pda.svg)
+
+- **Trang chính:** các ô chức năng kèm số tác vụ đang chờ; nút lớn **Get next task** gọi `POST /tasks/next`.
+- **Soạn hàng:** ba bước đánh số, bước đã xong có dấu ✓; số lượng hiện cả quy đổi thùng; nút **Short pick** và **Confirm** ở vùng ngón cái.
+- **Nhận hàng:** ô quét ở trên cùng, khung xanh hiện mặt hàng vừa quét để sửa số lượng, lô, hạn dùng trước khi ghi nhận; bên dưới là danh sách còn phải nhận.
+
+### 9.7. Cấu trúc dự án Next.js
+
+```text
+web/
+├─ src/
+│  ├─ app/
+│  │  ├─ (auth)/login/page.tsx
+│  │  ├─ (admin)/                    # desktop shell: top bar + sidebar
+│  │  │  ├─ layout.tsx
+│  │  │  ├─ dashboard/page.tsx
+│  │  │  ├─ inbound/orders/page.tsx
+│  │  │  ├─ inbound/orders/[id]/page.tsx
+│  │  │  ├─ outbound/…  inventory/…  master/…  system/…  reports/…
+│  │  ├─ pda/                        # mobile shell: big targets, scan-first
+│  │  │  ├─ layout.tsx
+│  │  │  ├─ page.tsx
+│  │  │  ├─ tasks/[id]/page.tsx
+│  │  │  └─ receive/[receiptId]/page.tsx
+│  │  └─ api/auth/[...]/route.ts     # refresh-token cookie proxy
+│  ├─ components/
+│  │  ├─ ui/                         # shadcn/ui primitives
+│  │  ├─ data-table/                 # server-paginated table, URL-synced filters
+│  │  ├─ document/                   # header, status badge, action bar from allowedActions
+│  │  └─ scan/                       # ScanInput, camera scanner, beep/vibrate feedback
+│  ├─ i18n/                         # next-intl config, locale resolution, formatters
+│  ├─ lib/
+│  │  ├─ api/                        # generated OpenAPI client + fetch wrapper
+│  │  ├─ auth/                       # session, permissions, <Can permission="…">
+│  │  ├─ query/                      # TanStack Query keys and hooks per module
+│  │  ├─ ws/                         # STOMP client, cache invalidation on events
+│  │  └─ format/                     # vi-VN number, date and quantity formatting
+│  └─ middleware.ts                  # redirects unauthenticated users to /login
+├─ messages/
+│  ├─ vi.json                       # Vietnamese UI strings (default)
+│  └─ en.json                       # English UI strings, same keys as vi.json
+├─ openapi-ts.config.ts
+└─ package.json
+```
+
+### 9.8. Dữ liệu, xác thực và realtime phía frontend
+
+| Chủ đề | Cách làm |
+|---|---|
+| Client API | Sinh kiểu TypeScript từ `/v3/api-docs` (`openapi-typescript`) và gọi bằng `openapi-fetch`. Chạy lại khi API đổi, để lỗi kiểu lộ ra lúc build |
+| Access token | Giữ trong bộ nhớ (không lưu `localStorage`). Nhận `401 TOKEN_EXPIRED` thì gọi `/auth/refresh` một lần rồi gửi lại request |
+| Bảo vệ route | `middleware.ts` kiểm tra cookie phiên; component `<Can permission="…">` ẩn phần tử theo quyền; trang thiếu quyền hiện 403 |
+| Cache | TanStack Query, khóa dạng `['outbound-orders', warehouseId, filters]`. Sau mỗi hành động thành công, làm mới các khóa liên quan (ví dụ ship → đơn, chuyến giao, tồn) |
+| Realtime | STOMP qua WebSocket; sự kiện tác vụ và cảnh báo chỉ dùng để làm mới cache, không sửa dữ liệu trực tiếp trên màn hình |
+| Đa ngôn ngữ | Tiếng Việt và tiếng Anh ngay từ MVP, chi tiết ở mục 9.9 |
+
+### 9.9. Đa ngôn ngữ (tiếng Việt, tiếng Anh)
+
+**Phạm vi dịch**
+
+| Nội dung | Có dịch? | Nơi xử lý |
+|---|---|---|
+| Chữ trên giao diện (menu, nhãn, nút, thông báo, trang trống) | Có | Frontend, `messages/vi.json` và `messages/en.json` |
+| Nhãn trạng thái và loại (`DRAFT` → "Nháp" / "Draft") | Có | Backend, `/lookups/enums` theo `Accept-Language` |
+| Thông báo lỗi từ API (`title`, `detail`, `errors[].message`) | Có | Backend, `messages_vi.properties` / `messages_en.properties`; frontend hiển thị nguyên văn |
+| Phiếu in PDF, nhãn, tiêu đề cột Excel | Có | Backend, theo ngôn ngữ của người yêu cầu |
+| Thông báo realtime (WebSocket) | Có | Backend gửi `code` + tham số; frontend tự dịch theo ngôn ngữ đang chọn |
+| Dữ liệu gốc (tên sản phẩm, đối tác, kho, vị trí) | **Không** | Một ngôn ngữ, nhập sao hiện vậy |
+| Nội dung người dùng gõ (ghi chú, lý do) | **Không** | Giữ nguyên |
+| Mã lỗi, giá trị enum, khóa cấu hình, số chứng từ | **Không** | Cố định, dùng để lập trình và tra cứu |
+
+**Chọn ngôn ngữ**
+
+```mermaid
+flowchart LR
+  A["Request"] --> B{"Logged in and<br/>users.locale set?"}
+  B -- "yes" --> L["Use users.locale"]
+  B -- "no" --> C{"NEXT_LOCALE<br/>cookie?"}
+  C -- "yes" --> K["Use cookie value"]
+  C -- "no" --> D{"Browser<br/>Accept-Language?"}
+  D -- "starts with en" --> EN["en"]
+  D -- "other / none" --> VI["vi (default)"]
+  L --> S["Render UI and send<br/>Accept-Language to API"]
+  K --> S
+  EN --> S
+  VI --> S
+```
+
+Đổi ngôn ngữ trên giao diện: gọi `PUT /auth/me/preferences`, ghi cookie `NEXT_LOCALE`, làm mới các truy vấn có nhãn từ server (`/lookups/enums`, dashboard). Không đưa mã ngôn ngữ vào URL vì đây là ứng dụng nội bộ, không cần SEO, và link gửi cho nhau phải mở được ở ngôn ngữ của người nhận.
+
+**Định dạng theo ngôn ngữ**
+
+| | Tiếng Việt (`vi-VN`) | Tiếng Anh (`en-GB`) |
+|---|---|---|
+| Số | `1.234,5` | `1,234.5` |
+| Ngày | `10/12/2026` | `10 Dec 2026` (ghi tên tháng để không nhầm ngày/tháng) |
+| Ngày giờ | `10/12/2026 14:05` | `10 Dec 2026, 14:05` |
+| Số lượng có quy đổi | `50 cái (= 1 thùng + 2 cái)` | `50 pcs (= 1 ctn + 2 pcs)` (tên đơn vị lấy từ `uoms.name` theo khóa dịch `uom.<code>`) |
+
+**Quy ước khóa dịch**
+
+| Quy ước | Ví dụ |
+|---|---|
+| Khóa theo module, chấm phân cấp, `camelCase` | `inbound.order.title`, `outbound.wave.create` |
+| Nhãn trạng thái dùng chung một nhánh | `status.DRAFT`, `status.ALLOCATED` |
+| Mã lỗi API là khóa ở backend | `error.INSUFFICIENT_STOCK=SKU {0} cần {1}, khả dụng {2}` |
+| Tham số theo cú pháp ICU, hỗ trợ số nhiều cho tiếng Anh | `{count, plural, one {# order} other {# orders}}` |
+| Không ghép câu từ nhiều mảnh | Viết cả câu trong một khóa, để mỗi ngôn ngữ tự sắp thứ tự từ |
+
+**Kiểm soát chất lượng**
+
+1. Script CI so sánh khóa giữa `vi.json` và `en.json` (và giữa hai file `.properties`): thiếu khóa ở bất kỳ bên nào thì build lỗi.
+2. Thiếu bản dịch lúc chạy thì hiện bản tiếng Việt và ghi cảnh báo vào log, không hiện khóa thô cho người dùng.
+3. Kiểm tra giao diện ở cả hai ngôn ngữ, vì tiếng Anh và tiếng Việt dài ngắn khác nhau: nút và cột bảng không được cắt chữ.
+
+---
+
+## 10. Phụ lục A: Sơ đồ ERD (Mermaid)
+
+Hiển thị được trên GitHub, GitLab, VS Code (extension Markdown Preview Mermaid). Ký hiệu `||--o{` nghĩa là một bản ghi cha – nhiều bản ghi con; nhãn là tên cột khóa ngoại.
+
+```mermaid
+erDiagram
+  categories ||--o{ products : "category_id"
+  uoms ||--o{ products : "base_uom_id"
+  products ||--o{ product_uoms : "product_id"
+  uoms ||--o{ product_uoms : "uom_id"
+  warehouses ||--o{ zones : "warehouse_id"
+  warehouses ||--o{ locations : "warehouse_id"
+  zones ||--o{ locations : "zone_id"
+  products ||--o{ lots : "product_id"
+  partners ||--o{ lots : "supplier_id"
+  warehouses ||--o{ inventory_balances : "warehouse_id"
+  locations ||--o{ inventory_balances : "location_id"
+  products ||--o{ inventory_balances : "product_id"
+  lots ||--o{ inventory_balances : "lot_id"
+  warehouses ||--o{ inventory_transactions : "warehouse_id"
+  products ||--o{ inventory_transactions : "product_id"
+  lots ||--o{ inventory_transactions : "lot_id"
+  locations ||--o{ inventory_transactions : "from_location_id"
+  locations ||--o{ inventory_transactions : "to_location_id"
+  users ||--o{ inventory_transactions : "performed_by"
+  warehouses ||--o{ cycle_counts : "warehouse_id"
+  cycle_counts ||--o{ cycle_count_lines : "cycle_count_id"
+  locations ||--o{ cycle_count_lines : "location_id"
+  products ||--o{ cycle_count_lines : "product_id"
+  lots ||--o{ cycle_count_lines : "lot_id"
+  users ||--o{ cycle_count_lines : "counted_by"
+  warehouses ||--o{ stock_adjustments : "warehouse_id"
+  cycle_counts ||--o{ stock_adjustments : "cycle_count_id"
+  users ||--o{ stock_adjustments : "approved_by"
+  stock_adjustments ||--o{ stock_adjustment_lines : "adjustment_id"
+  locations ||--o{ stock_adjustment_lines : "location_id"
+  products ||--o{ stock_adjustment_lines : "product_id"
+  lots ||--o{ stock_adjustment_lines : "lot_id"
+  warehouses ||--o{ inbound_orders : "warehouse_id"
+  partners ||--o{ inbound_orders : "supplier_id"
+  inbound_orders ||--o{ inbound_order_lines : "inbound_order_id"
+  products ||--o{ inbound_order_lines : "product_id"
+  uoms ||--o{ inbound_order_lines : "uom_id"
+  inbound_orders ||--o{ receipts : "inbound_order_id"
+  warehouses ||--o{ receipts : "warehouse_id"
+  locations ||--o{ receipts : "dock_location_id"
+  users ||--o{ receipts : "received_by"
+  receipts ||--o{ receipt_lines : "receipt_id"
+  inbound_order_lines ||--o{ receipt_lines : "inbound_order_line_id"
+  products ||--o{ receipt_lines : "product_id"
+  lots ||--o{ receipt_lines : "lot_id"
+  locations ||--o{ receipt_lines : "location_id"
+  warehouses ||--o{ return_orders : "warehouse_id"
+  outbound_orders ||--o{ return_orders : "outbound_order_id"
+  partners ||--o{ return_orders : "customer_id"
+  return_orders ||--o{ return_order_lines : "return_order_id"
+  products ||--o{ return_order_lines : "product_id"
+  lots ||--o{ return_order_lines : "lot_id"
+  warehouses ||--o{ waves : "warehouse_id"
+  warehouses ||--o{ outbound_orders : "warehouse_id"
+  partners ||--o{ outbound_orders : "customer_id"
+  partners ||--o{ outbound_orders : "carrier_id"
+  waves ||--o{ outbound_orders : "wave_id"
+  outbound_orders ||--o{ outbound_order_lines : "outbound_order_id"
+  products ||--o{ outbound_order_lines : "product_id"
+  uoms ||--o{ outbound_order_lines : "uom_id"
+  outbound_order_lines ||--o{ reservations : "outbound_order_line_id"
+  inventory_balances ||--o{ reservations : "inventory_balance_id"
+  products ||--o{ reservations : "product_id"
+  locations ||--o{ reservations : "location_id"
+  lots ||--o{ reservations : "lot_id"
+  warehouses ||--o{ shipments : "warehouse_id"
+  partners ||--o{ shipments : "carrier_id"
+  users ||--o{ shipments : "shipped_by"
+  shipments ||--o{ packages : "shipment_id"
+  outbound_orders ||--o{ packages : "outbound_order_id"
+  users ||--o{ packages : "packed_by"
+  packages ||--o{ package_items : "package_id"
+  outbound_order_lines ||--o{ package_items : "outbound_order_line_id"
+  products ||--o{ package_items : "product_id"
+  lots ||--o{ package_items : "lot_id"
+  warehouses ||--o{ tasks : "warehouse_id"
+  products ||--o{ tasks : "product_id"
+  lots ||--o{ tasks : "lot_id"
+  locations ||--o{ tasks : "from_location_id"
+  locations ||--o{ tasks : "to_location_id"
+  reservations ||--o{ tasks : "reservation_id"
+  users ||--o{ tasks : "assigned_to"
+  roles ||--o{ role_permissions : "role_id"
+  permissions ||--o{ role_permissions : "permission_id"
+  users ||--o{ user_roles : "user_id"
+  roles ||--o{ user_roles : "role_id"
+  users ||--o{ user_warehouses : "user_id"
+  warehouses ||--o{ user_warehouses : "warehouse_id"
+  warehouses ||--o{ settings : "warehouse_id"
+  users ||--o{ audit_logs : "user_id"
+```
+
+---
+
+## 11. Phụ lục B: Script DDL PostgreSQL
+
+Dùng làm `V1__init_schema.sql` cho Flyway. Các bảng đã sắp theo thứ tự phụ thuộc khóa ngoại.
+
+```sql
+-- Product categories (tree)
+create table categories (
+  id bigint generated always as identity primary key,
+  code varchar(50) not null unique,
+  name varchar(150) not null,
+  parent_id bigint references categories(id),
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+
+-- Units of measure
+create table uoms (
+  id bigint generated always as identity primary key,
+  code varchar(20) not null unique,
+  name varchar(100) not null,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+
+-- Products (SKU) and tracking flags
+create table products (
+  id bigint generated always as identity primary key,
+  sku varchar(64) not null unique,
+  name varchar(255) not null,
+  category_id bigint references categories(id),
+  base_uom_id bigint not null references uoms(id),
+  barcode varchar(64) unique,
+  track_lot boolean not null default false,
+  track_expiry boolean not null default false,
+  track_serial boolean not null default false,
+  requires_qc boolean not null default false,
+  shelf_life_days integer,
+  length_cm numeric(10,2),
+  width_cm numeric(10,2),
+  height_cm numeric(10,2),
+  weight_kg numeric(10,3),
+  min_stock numeric(18,3),
+  max_stock numeric(18,3),
+  image_url varchar(500),
+  is_active boolean not null default true,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_products_category_id on products (category_id);
+
+-- Unit conversions per product
+create table product_uoms (
+  id bigint generated always as identity primary key,
+  product_id bigint not null references products(id),
+  uom_id bigint not null references uoms(id),
+  conversion_factor numeric(18,6) not null check (conversion_factor > 0),
+  barcode varchar(64) unique,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint,
+  constraint uq_product_uoms_product_uom unique (product_id, uom_id)
+);
+
+-- Suppliers, customers and carriers
+create table partners (
+  id bigint generated always as identity primary key,
+  code varchar(50) not null unique,
+  name varchar(255) not null,
+  type varchar(20) not null,
+  tax_code varchar(20),
+  phone varchar(20),
+  email varchar(150),
+  address text,
+  is_active boolean not null default true,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_partners_type on partners (type);
+
+-- Physical warehouses
+create table warehouses (
+  id bigint generated always as identity primary key,
+  code varchar(20) not null unique,
+  name varchar(150) not null,
+  address text,
+  is_active boolean not null default true,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+
+-- Zones inside a warehouse
+create table zones (
+  id bigint generated always as identity primary key,
+  warehouse_id bigint not null references warehouses(id),
+  code varchar(20) not null,
+  name varchar(100),
+  zone_type varchar(20) not null,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint,
+  constraint uq_zones_warehouse_code unique (warehouse_id, code)
+);
+
+-- Storage locations (bins)
+create table locations (
+  id bigint generated always as identity primary key,
+  warehouse_id bigint not null references warehouses(id),
+  zone_id bigint not null references zones(id),
+  code varchar(50) not null,
+  aisle varchar(10),
+  rack varchar(10),
+  level varchar(10),
+  bin varchar(10),
+  location_type varchar(20) not null default 'BIN',
+  max_weight_kg numeric(10,2),
+  max_volume_m3 numeric(10,4),
+  pick_sequence integer,
+  status varchar(20) not null default 'AVAILABLE',
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint,
+  constraint uq_locations_warehouse_code unique (warehouse_id, code)
+);
+create index ix_locations_zone_id on locations (zone_id);
+
+-- Lots with manufacturing and expiry dates
+create table lots (
+  id bigint generated always as identity primary key,
+  product_id bigint not null references products(id),
+  lot_no varchar(64) not null,
+  mfg_date date,
+  expiry_date date,
+  supplier_id bigint references partners(id),
+  status varchar(20) not null default 'ACTIVE',
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint,
+  constraint uq_lots_product_lot_no unique (product_id, lot_no)
+);
+create index ix_lots_expiry_date on lots (expiry_date);
+
+-- Current stock per location, product, lot and status (hot table)
+create table inventory_balances (
+  id bigint generated always as identity primary key,
+  warehouse_id bigint not null references warehouses(id),
+  location_id bigint not null references locations(id),
+  product_id bigint not null references products(id),
+  lot_id bigint references lots(id),
+  status varchar(20) not null default 'AVAILABLE',
+  qty_on_hand numeric(18,3) not null default 0 check (qty_on_hand >= 0),
+  qty_reserved numeric(18,3) not null default 0 check (qty_reserved >= 0),
+  qty_available numeric(18,3) generated always as (qty_on_hand - qty_reserved) stored,
+  version bigint not null default 0,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint,
+  constraint uq_inventory_balances_location_product_lot_status unique nulls not distinct (location_id, product_id, lot_id, status)
+);
+create index ix_inventory_balances_product_id_warehouse_id on inventory_balances (product_id, warehouse_id);
+create index ix_inventory_balances_lot_id on inventory_balances (lot_id);
+
+-- User accounts
+create table users (
+  id bigint generated always as identity primary key,
+  username varchar(50) not null unique,
+  password_hash varchar(255) not null,
+  full_name varchar(150) not null,
+  email varchar(150) unique,
+  phone varchar(20),
+  status varchar(20) not null default 'ACTIVE',
+  locale varchar(5) not null default 'vi',
+  last_login_at timestamptz,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+
+-- Append-only stock ledger
+create table inventory_transactions (
+  id bigint generated always as identity primary key,
+  txn_no varchar(30) not null unique,
+  txn_type varchar(30) not null,
+  warehouse_id bigint not null references warehouses(id),
+  product_id bigint not null references products(id),
+  lot_id bigint references lots(id),
+  from_location_id bigint references locations(id),
+  to_location_id bigint references locations(id),
+  from_status varchar(20),
+  to_status varchar(20),
+  qty numeric(18,3) not null check (qty > 0),
+  ref_type varchar(30),
+  ref_id bigint,
+  ref_line_id bigint,
+  reason_code varchar(50),
+  performed_by bigint not null references users(id),
+  performed_at timestamptz not null default now(),
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_inventory_transactions_product_id_performed_at on inventory_transactions (product_id, performed_at);
+create index ix_inventory_transactions_ref_type_ref_id on inventory_transactions (ref_type, ref_id);
+create index ix_inventory_transactions_from_location_id on inventory_transactions (from_location_id);
+create index ix_inventory_transactions_to_location_id on inventory_transactions (to_location_id);
+
+-- Stock count headers
+create table cycle_counts (
+  id bigint generated always as identity primary key,
+  count_no varchar(30) not null unique,
+  warehouse_id bigint not null references warehouses(id),
+  count_type varchar(20) not null,
+  blind boolean not null default true,
+  status varchar(20) not null default 'DRAFT',
+  scheduled_date date,
+  completed_at timestamptz,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+
+-- Stock count lines
+create table cycle_count_lines (
+  id bigint generated always as identity primary key,
+  cycle_count_id bigint not null references cycle_counts(id),
+  location_id bigint not null references locations(id),
+  product_id bigint not null references products(id),
+  lot_id bigint references lots(id),
+  system_qty numeric(18,3) not null,
+  counted_qty numeric(18,3),
+  diff_qty numeric(18,3),
+  status varchar(20) not null default 'PENDING',
+  counted_by bigint references users(id),
+  counted_at timestamptz,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_cycle_count_lines_cycle_count_id on cycle_count_lines (cycle_count_id);
+
+-- Stock adjustment headers (require approval)
+create table stock_adjustments (
+  id bigint generated always as identity primary key,
+  adj_no varchar(30) not null unique,
+  warehouse_id bigint not null references warehouses(id),
+  reason_code varchar(30) not null,
+  cycle_count_id bigint references cycle_counts(id),
+  status varchar(20) not null default 'DRAFT',
+  approved_by bigint references users(id),
+  approved_at timestamptz,
+  note text,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+
+-- Stock adjustment lines
+create table stock_adjustment_lines (
+  id bigint generated always as identity primary key,
+  adjustment_id bigint not null references stock_adjustments(id),
+  location_id bigint not null references locations(id),
+  product_id bigint not null references products(id),
+  lot_id bigint references lots(id),
+  status varchar(20) not null default 'AVAILABLE',
+  qty_before numeric(18,3) not null,
+  qty_after numeric(18,3) not null,
+  qty_diff numeric(18,3) not null,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_stock_adjustment_lines_adjustment_id on stock_adjustment_lines (adjustment_id);
+
+-- Expected receipts (ASN / PO)
+create table inbound_orders (
+  id bigint generated always as identity primary key,
+  order_no varchar(30) not null unique,
+  warehouse_id bigint not null references warehouses(id),
+  supplier_id bigint references partners(id),
+  order_type varchar(20) not null default 'PURCHASE',
+  external_ref varchar(64),
+  expected_date date,
+  status varchar(20) not null default 'DRAFT',
+  note text,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_inbound_orders_status_expected_date on inbound_orders (status, expected_date);
+
+-- Expected receipt lines
+create table inbound_order_lines (
+  id bigint generated always as identity primary key,
+  inbound_order_id bigint not null references inbound_orders(id),
+  line_no integer not null,
+  product_id bigint not null references products(id),
+  uom_id bigint not null references uoms(id),
+  expected_qty numeric(18,3) not null,
+  received_qty numeric(18,3) not null default 0,
+  lot_no varchar(64),
+  expiry_date date,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint,
+  constraint uq_inbound_order_lines_inbound_order_line_no unique (inbound_order_id, line_no)
+);
+
+-- Physical receiving sessions
+create table receipts (
+  id bigint generated always as identity primary key,
+  receipt_no varchar(30) not null unique,
+  inbound_order_id bigint not null references inbound_orders(id),
+  warehouse_id bigint not null references warehouses(id),
+  dock_location_id bigint references locations(id),
+  status varchar(20) not null default 'IN_PROGRESS',
+  received_by bigint references users(id),
+  received_at timestamptz,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_receipts_inbound_order_id on receipts (inbound_order_id);
+
+-- Scanned received goods with QC result
+create table receipt_lines (
+  id bigint generated always as identity primary key,
+  receipt_id bigint not null references receipts(id),
+  inbound_order_line_id bigint not null references inbound_order_lines(id),
+  product_id bigint not null references products(id),
+  lot_id bigint references lots(id),
+  location_id bigint not null references locations(id),
+  qty numeric(18,3) not null check (qty > 0),
+  damaged_qty numeric(18,3) not null default 0,
+  qc_status varchar(20) not null default 'PENDING',
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_receipt_lines_receipt_id on receipt_lines (receipt_id);
+
+-- Pick waves
+create table waves (
+  id bigint generated always as identity primary key,
+  wave_no varchar(30) not null unique,
+  warehouse_id bigint not null references warehouses(id),
+  status varchar(20) not null default 'PLANNED',
+  released_at timestamptz,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+
+-- Outbound orders (SO)
+create table outbound_orders (
+  id bigint generated always as identity primary key,
+  order_no varchar(30) not null unique,
+  warehouse_id bigint not null references warehouses(id),
+  customer_id bigint references partners(id),
+  carrier_id bigint references partners(id),
+  wave_id bigint references waves(id),
+  order_type varchar(20) not null default 'SALES',
+  external_ref varchar(64),
+  priority smallint not null default 5,
+  required_date date,
+  ship_to_name varchar(150),
+  ship_to_phone varchar(20),
+  ship_to_address text,
+  status varchar(20) not null default 'DRAFT',
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_outbound_orders_status_required_date on outbound_orders (status, required_date);
+create index ix_outbound_orders_wave_id on outbound_orders (wave_id);
+
+-- Customer returns (RMA)
+create table return_orders (
+  id bigint generated always as identity primary key,
+  return_no varchar(30) not null unique,
+  warehouse_id bigint not null references warehouses(id),
+  outbound_order_id bigint references outbound_orders(id),
+  customer_id bigint references partners(id),
+  reason varchar(255),
+  status varchar(20) not null default 'REQUESTED',
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+
+-- Customer return lines
+create table return_order_lines (
+  id bigint generated always as identity primary key,
+  return_order_id bigint not null references return_orders(id),
+  product_id bigint not null references products(id),
+  lot_id bigint references lots(id),
+  qty numeric(18,3) not null check (qty > 0),
+  condition varchar(20),
+  disposition varchar(20),
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+
+-- Outbound order lines
+create table outbound_order_lines (
+  id bigint generated always as identity primary key,
+  outbound_order_id bigint not null references outbound_orders(id),
+  line_no integer not null,
+  product_id bigint not null references products(id),
+  uom_id bigint not null references uoms(id),
+  ordered_qty numeric(18,3) not null,
+  allocated_qty numeric(18,3) not null default 0,
+  picked_qty numeric(18,3) not null default 0,
+  shipped_qty numeric(18,3) not null default 0,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint,
+  constraint uq_outbound_order_lines_outbound_order_line_no unique (outbound_order_id, line_no)
+);
+
+-- Stock reserved for outbound order lines
+create table reservations (
+  id bigint generated always as identity primary key,
+  outbound_order_line_id bigint not null references outbound_order_lines(id),
+  inventory_balance_id bigint not null references inventory_balances(id),
+  product_id bigint not null references products(id),
+  location_id bigint not null references locations(id),
+  lot_id bigint references lots(id),
+  qty numeric(18,3) not null check (qty > 0),
+  status varchar(20) not null default 'ACTIVE',
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_reservations_outbound_order_line_id on reservations (outbound_order_line_id);
+create index ix_reservations_inventory_balance_id on reservations (inventory_balance_id);
+
+-- Shipments handed to carriers
+create table shipments (
+  id bigint generated always as identity primary key,
+  shipment_no varchar(30) not null unique,
+  warehouse_id bigint not null references warehouses(id),
+  carrier_id bigint references partners(id),
+  tracking_no varchar(100),
+  status varchar(20) not null default 'PACKING',
+  shipped_by bigint references users(id),
+  shipped_at timestamptz,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+
+-- Packed cartons
+create table packages (
+  id bigint generated always as identity primary key,
+  package_no varchar(40) not null unique,
+  shipment_id bigint references shipments(id),
+  outbound_order_id bigint not null references outbound_orders(id),
+  weight_kg numeric(10,3),
+  packed_by bigint references users(id),
+  packed_at timestamptz,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_packages_outbound_order_id on packages (outbound_order_id);
+create index ix_packages_shipment_id on packages (shipment_id);
+
+-- Items inside each carton
+create table package_items (
+  id bigint generated always as identity primary key,
+  package_id bigint not null references packages(id),
+  outbound_order_line_id bigint not null references outbound_order_lines(id),
+  product_id bigint not null references products(id),
+  lot_id bigint references lots(id),
+  qty numeric(18,3) not null check (qty > 0),
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_package_items_package_id on package_items (package_id);
+
+-- Warehouse task queue (putaway, pick, move, replenish, count)
+create table tasks (
+  id bigint generated always as identity primary key,
+  task_no varchar(30) not null unique,
+  warehouse_id bigint not null references warehouses(id),
+  task_type varchar(20) not null,
+  status varchar(20) not null default 'PENDING',
+  priority smallint not null default 5,
+  product_id bigint references products(id),
+  lot_id bigint references lots(id),
+  from_location_id bigint references locations(id),
+  to_location_id bigint references locations(id),
+  qty numeric(18,3) not null,
+  done_qty numeric(18,3) not null default 0,
+  reservation_id bigint references reservations(id),
+  ref_type varchar(30),
+  ref_id bigint,
+  assigned_to bigint references users(id),
+  started_at timestamptz,
+  completed_at timestamptz,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_tasks_warehouse_id_status_task_type on tasks (warehouse_id, status, task_type);
+create index ix_tasks_assigned_to_status on tasks (assigned_to, status);
+create index ix_tasks_ref_type_ref_id on tasks (ref_type, ref_id);
+
+-- Roles
+create table roles (
+  id bigint generated always as identity primary key,
+  code varchar(50) not null unique,
+  name varchar(100) not null,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+
+-- Fine-grained permissions
+create table permissions (
+  id bigint generated always as identity primary key,
+  code varchar(100) not null unique,
+  name varchar(150) not null,
+  module varchar(50) not null,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+
+-- Role to permission mapping
+create table role_permissions (
+  role_id bigint not null references roles(id),
+  permission_id bigint not null references permissions(id),
+  primary key (role_id, permission_id)
+);
+
+-- User to role mapping
+create table user_roles (
+  user_id bigint not null references users(id),
+  role_id bigint not null references roles(id),
+  primary key (user_id, role_id)
+);
+
+-- Warehouses a user may operate in
+create table user_warehouses (
+  user_id bigint not null references users(id),
+  warehouse_id bigint not null references warehouses(id),
+  primary key (user_id, warehouse_id)
+);
+
+-- System settings with optional per-warehouse override
+create table settings (
+  id bigint generated always as identity primary key,
+  setting_key varchar(100) not null,
+  warehouse_id bigint references warehouses(id),
+  value jsonb not null,
+  description varchar(255),
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint,
+  constraint uq_settings_setting_key_warehouse unique nulls not distinct (setting_key, warehouse_id)
+);
+
+-- Document number counters per prefix and day
+create table document_sequences (
+  prefix varchar(10) not null,
+  seq_date date not null,
+  last_value integer not null default 0,
+  primary key (prefix, seq_date)
+);
+
+-- User action audit log
+create table audit_logs (
+  id bigint generated always as identity primary key,
+  user_id bigint references users(id),
+  action varchar(50) not null,
+  entity_type varchar(50) not null,
+  entity_id bigint,
+  old_value jsonb,
+  new_value jsonb,
+  ip_address varchar(45),
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_audit_logs_entity_type_entity_id on audit_logs (entity_type, entity_id);
+create index ix_audit_logs_user_id on audit_logs (user_id);
+```
+
+---
+
+## 12. Các hạng mục còn mở
+
+| # | Hạng mục | Ghi chú |
+|---|---|---|
+| 1 | Module dữ liệu gốc còn lại (kho, khu, vị trí, đối tác, đơn vị quy đổi), rồi InventoryService | Bước tiếp theo; khung dự án đã xong (mục 5.4) |
+| 2 | Lưu refresh token và API key tích hợp | Cần bảng `refresh_tokens`, `api_clients`, `webhooks` (chưa có trong ERD) |
+| 3 | Cấu hình vị trí soạn hàng cố định | Bảng `pick_faces` (vị trí, sản phẩm, min, max), giai đoạn 3 (mục 8.11) |
+| 4 | Quản lý serial từng sản phẩm | Cờ `track_serial` đã có; bảng `serial_numbers` để giai đoạn sau |
+| 5 | Quản lý pallet / LPN | Chưa có bảng riêng |
+| 6 | Phân loại ABC dùng cho gợi ý vị trí | Cần job tính ABC định kỳ và nơi lưu kết quả (mục 8.4) |
+| 7 | Chạy thử script DDL trên PostgreSQL 15+ | **Đã xong**: Flyway chạy V1 trên PostgreSQL 16.4, Hibernate kiểm tra khớp 38 bảng |
+| 8 | Wireframe các màn hình còn lại | Mục 9 có 4 màn hình web theo 3 mẫu trang và 3 màn hình PDA; các màn hình khác dựng theo mẫu khi code |
+| 9 | Mã PIN mở khóa PDA | Giai đoạn 3 (mục 9.6) |
+| 10 | Người duyệt bản dịch tiếng Anh | Cần chỉ định người chịu trách nhiệm thuật ngữ tiếng Anh (ví dụ "phiếu nhập" là *inbound order* hay *receipt*) |
+
+## 13. Lịch sử thay đổi
+
+| Phiên bản | Ngày | Nội dung |
+|---|---|---|
+| 0.1 | 10/12/2026 | Phạm vi chức năng, lộ trình, kiến trúc kỹ thuật |
+| 0.2 | 10/12/2026 | Thiết kế cơ sở dữ liệu: 36 bảng, ERD, DDL PostgreSQL |
+| 0.3 | 10/12/2026 | Thiết kế API: quy ước, mã lỗi, hơn 110 endpoint, ảnh hưởng dữ liệu của các API thay đổi tồn, mẫu request/response, ma trận quyền |
+| 0.4 | 10/12/2026 | Gộp toàn bộ tài liệu vào trang web cùng ERD tương tác; thêm sơ đồ kiến trúc, dòng hàng qua kho, luồng nhập, xuất, kiểm kê và vòng đời trạng thái phiếu nhập, đơn xuất, tác vụ |
+| 0.5 | 10/12/2026 | Quy tắc nghiệp vụ (mục 8): InventoryService, nhận hàng và QC, gợi ý vị trí cất hàng, phân bổ FEFO/FIFO, soạn hàng và báo thiếu, đóng gói, hủy đơn, kiểm kê, bổ sung hàng, job định kỳ và truy vấn đối soát, cấu hình, đánh số chứng từ, chống gửi trùng. ERD thêm bảng `settings`, `document_sequences`, cột `products.requires_qc`, trạng thái reservation `SHIPPED` (38 bảng). Thêm 3 mã lỗi. Comment trong mã nguồn chuyển sang tiếng Anh |
+| 0.6 | 10/12/2026 | Thiết kế giao diện (mục 9): nguyên tắc, sơ đồ màn hình và bảng route Next.js, 3 mẫu trang, quy ước thành phần và màu trạng thái, wireframe dashboard, danh sách đơn xuất, chi tiết phiếu nhập, tra cứu tồn, 3 màn hình PDA, luồng màn hình soạn hàng, cấu trúc dự án Next.js, xác thực và realtime phía frontend |
+| 0.7 | 10/12/2026 | Đa ngôn ngữ tiếng Việt – tiếng Anh từ MVP (SYS-07, mục 9.9): phạm vi dịch, cách chọn ngôn ngữ, định dạng, quy ước khóa dịch, kiểm soát chất lượng; thêm cột `users.locale`, endpoint `PUT /auth/me/preferences`, quy ước `Accept-Language`. Chữ trong mọi sơ đồ, ERD và wireframe chuyển sang tiếng Anh; phần mô tả giữ tiếng Việt |
+| 0.8 | 10/12/2026 | Dựng khung dự án (mục 5.4): backend Spring Boot với entity sinh từ ERD, Flyway V1–V2, đăng nhập JWT, lỗi RFC 7807 song ngữ, API sản phẩm, `/lookups/enums`; frontend Next.js với next-intl vi/en, đăng nhập, danh sách sản phẩm; Docker Compose. Script DDL đã chạy thật trên PostgreSQL 16 |

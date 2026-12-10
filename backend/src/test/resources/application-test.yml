@@ -1,0 +1,4 @@
+wms:
+  auth:
+    admin-username: admin
+    admin-password: admin-test-pass
