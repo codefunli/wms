@@ -7,6 +7,7 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
 import java.time.Instant;
 
 /** Stock adjustment headers (require approval) (table {@code stock_adjustments}). */
@@ -38,6 +39,10 @@ public class StockAdjustment extends BaseEntity {
 
     @Column(name = "note")
     private String note;
+
+    @Version
+    @Column(name = "version", nullable = false)
+    private Long version;
 
     public String getAdjNo() {
         return adjNo;
@@ -101,5 +106,13 @@ public class StockAdjustment extends BaseEntity {
 
     public void setNote(String note) {
         this.note = note;
+    }
+
+    public Long getVersion() {
+        return version;
+    }
+
+    public void setVersion(Long version) {
+        this.version = version;
     }
 }

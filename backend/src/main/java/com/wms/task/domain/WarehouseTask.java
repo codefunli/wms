@@ -2,11 +2,13 @@
 package com.wms.task.domain;
 
 import com.wms.common.domain.BaseEntity;
+import com.wms.inventory.domain.StockStatus;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
 import java.math.BigDecimal;
 import java.time.Instant;
 
@@ -67,6 +69,14 @@ public class WarehouseTask extends BaseEntity {
 
     @Column(name = "completed_at")
     private Instant completedAt;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "stock_status", length = 20)
+    private StockStatus stockStatus;
+
+    @Version
+    @Column(name = "version", nullable = false)
+    private Long version;
 
     public String getTaskNo() {
         return taskNo;
@@ -202,5 +212,21 @@ public class WarehouseTask extends BaseEntity {
 
     public void setCompletedAt(Instant completedAt) {
         this.completedAt = completedAt;
+    }
+
+    public StockStatus getStockStatus() {
+        return stockStatus;
+    }
+
+    public void setStockStatus(StockStatus stockStatus) {
+        this.stockStatus = stockStatus;
+    }
+
+    public Long getVersion() {
+        return version;
+    }
+
+    public void setVersion(Long version) {
+        this.version = version;
     }
 }

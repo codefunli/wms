@@ -24,6 +24,11 @@ const errors = {
   LOCATION_BLOCKED: ['Vị trí bị khóa', 'Vị trí {0} đang bị khóa.', 'Location blocked', 'Location {0} is blocked.'],
   LOT_REQUIRED: ['Thiếu số lô', 'SKU {0} quản lý theo lô, cần nhập số lô.', 'Lot required', 'SKU {0} is lot-tracked; a lot is required.'],
   BULK_LIMIT_EXCEEDED: ['Quá số lượng cho phép', 'Yêu cầu sinh {0} bản ghi, tối đa {1}.', 'Too many records', 'The request would create {0} records; the limit is {1}.'],
+  EXPIRY_REQUIRED: ['Thiếu hạn dùng', 'SKU {0} quản lý hạn dùng, cần nhập hạn dùng.', 'Expiry date required', 'SKU {0} tracks expiry; an expiry date is required.'],
+  LOT_EXPIRY_MISMATCH: ['Hạn dùng không khớp lô', 'Lô {0} đã có hạn dùng {1}, khác hạn vừa nhập {2}.', 'Expiry does not match lot', 'Lot {0} already has expiry {1}, not {2}.'],
+  WRONG_PRODUCT: ['Sai sản phẩm', 'SKU {0} không có trong phiếu {1}.', 'Wrong product', 'SKU {0} is not on order {1}.'],
+  OVER_RECEIPT: ['Nhận vượt số dự kiến', 'SKU {0}: tối đa còn nhận được {1}, vừa quét {2}.', 'Over-receipt', 'SKU {0}: at most {1} more can be received; scanned {2}.'],
+  LOCATION_FULL: ['Vị trí không đủ chỗ', 'Vị trí {0} không đủ sức chứa (khối lượng hoặc thể tích).', 'Location full', 'Location {0} does not have enough capacity (weight or volume).'],
   INTERNAL_ERROR: ['Lỗi hệ thống', 'Đã có lỗi xảy ra, vui lòng thử lại sau.', 'System error', 'Something went wrong. Please try again later.'],
 };
 // Entity names used in NOT_FOUND details
@@ -31,6 +36,8 @@ const entities = {
   product: ['sản phẩm', 'Product'], uom: ['đơn vị tính', 'Unit of measure'], category: ['danh mục', 'Category'],
   partner: ['đối tác', 'Partner'], warehouse: ['kho', 'Warehouse'], zone: ['khu', 'Zone'], location: ['vị trí', 'Location'],
   lot: ['lô', 'Lot'], balance: ['dòng tồn', 'Stock row'],
+  inboundOrder: ['phiếu nhập', 'Inbound order'], receipt: ['lần nhận', 'Receipt'], receiptLine: ['dòng nhận', 'Receipt line'],
+  task: ['tác vụ', 'Task'], user: ['người dùng', 'User'],
 };
 // Texts used inside INVALID_STATE details
 const states = {
@@ -41,6 +48,18 @@ const states = {
   'state.categoryCycle': ['Danh mục cha tạo thành vòng lặp.', 'The parent category would create a cycle.'],
   'state.reserveExceedsOnHand': ['Số đã giữ ({0}) sẽ vượt số tồn thực tế.', 'Reserved quantity ({0}) would exceed on-hand.'],
   'state.releaseExceedsReserved': ['Chỉ đang giữ {0}, không nhả được {1}.', 'Only {0} is reserved; cannot release {1}.'],
+  'state.orderStatus': ['Phiếu {0} đang ở trạng thái {1}, không thực hiện được thao tác này.', 'Order {0} is {1}; this action is not allowed.'],
+  'state.receiptClosed': ['Lần nhận {0} đã hoàn tất.', 'Receipt {0} is already completed.'],
+  'state.receiptNeedsDock': ['Vị trí nhận hàng phải thuộc khu RECEIVING của kho.', 'The dock location must be in a RECEIVING zone of the warehouse.'],
+  'state.uomNotDefined': ['Đơn vị {0} chưa được khai báo quy đổi cho SKU {1}.', 'Unit {0} has no conversion defined for SKU {1}.'],
+  'state.damagedExceedsQty': ['Số hỏng không được lớn hơn số nhận.', 'Damaged quantity cannot exceed the received quantity.'],
+  'state.qcNotPending': ['Dòng nhận này không còn chờ QC.', 'This receipt line is no longer waiting for QC.'],
+  'state.lineHasTasks': ['Lần nhận đã hoàn tất, không xóa dòng được.', 'The receipt is completed; its lines cannot be deleted.'],
+  'state.taskStatus': ['Tác vụ {0} đang ở trạng thái {1}.', 'Task {0} is {1}.'],
+  'state.taskOtherUser': ['Tác vụ {0} đang giao cho người khác.', 'Task {0} is assigned to someone else.'],
+  'state.taskQtyExceeded': ['Tác vụ chỉ còn {0}, không xác nhận được {1}.', 'Only {0} remains on the task; cannot confirm {1}.'],
+  'state.wrongZoneForStatus': ['Hàng trạng thái {0} không được cất vào vị trí {1} (khu {2}).', 'Stock with status {0} cannot be put away to {1} (zone {2}).'],
+  'state.noLines': ['Phiếu phải có ít nhất một dòng.', 'The order needs at least one line.'],
   'state.baseUomFactor': ['Đơn vị cơ sở phải có hệ số 1.', 'The base unit must have factor 1.'],
 };
 // Bean Validation messages; {1}, {2} are constraint attributes in alphabetical order

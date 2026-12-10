@@ -7,6 +7,7 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
 
 /** Customer returns (RMA) (table {@code return_orders}). */
 @Entity
@@ -31,6 +32,10 @@ public class ReturnOrder extends BaseEntity {
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 20)
     private ReturnOrderStatus status;
+
+    @Version
+    @Column(name = "version", nullable = false)
+    private Long version;
 
     public String getReturnNo() {
         return returnNo;
@@ -78,5 +83,13 @@ public class ReturnOrder extends BaseEntity {
 
     public void setStatus(ReturnOrderStatus status) {
         this.status = status;
+    }
+
+    public Long getVersion() {
+        return version;
+    }
+
+    public void setVersion(Long version) {
+        this.version = version;
     }
 }

@@ -104,7 +104,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </tr>
 </thead><tbody><tr>
 <td><strong>Phiên bản</strong></td>
-<td>0.9</td>
+<td>0.10</td>
 </tr>
 <tr>
 <td><strong>Cập nhật</strong></td>
@@ -729,7 +729,17 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <td>Có, gồm chạy song song</td>
 </tr>
 <tr>
-<td>Nhập kho, xuất kho, tác vụ, kiểm kê</td>
+<td>Nhập kho</td>
+<td>Phiếu nhập (tạo, sửa, xóa khi <code>DRAFT</code>, xác nhận, hủy, đóng khi thiếu hàng); lần nhận tại cửa nhận; quét nhận theo mã sản phẩm, mã đơn vị hoặc SKU, tự quy đổi về đơn vị gốc; tạo lô, kiểm tra hạn dùng, ngưỡng nhận vượt, hàng hỏng; xóa dòng quét nhầm; QC; hoàn tất sinh tác vụ cất hàng; gợi ý vị trí cất hàng (mục 8.4, chưa dùng phân loại ABC)</td>
+<td>Có, cả luồng qua API</td>
+</tr>
+<tr>
+<td>Tác vụ</td>
+<td>Hàng đợi tác vụ: danh sách, của tôi, nhận tác vụ tiếp theo (<code>SKIP LOCKED</code>), tự nhận, giao, bắt đầu, trả lại, hủy; xác nhận cất hàng hoặc chuyển vị trí (làm từng phần, kiểm tra khu theo trạng thái tồn, sức chứa, quản lý được bỏ qua bằng <code>force</code>)</td>
+<td>Có</td>
+</tr>
+<tr>
+<td>Xuất kho, kiểm kê, điều chỉnh tồn</td>
 <td>Chưa</td>
 <td>—</td>
 </tr>
@@ -2506,7 +2516,15 @@ Idempotency-Key: 0b7e3a51-...
 </tr>
 <tr>
 <td>QC</td>
-<td>Đạt: <code>QUARANTINE</code> → <code>AVAILABLE</code>. Không đạt: → <code>DAMAGED</code>. Mỗi lần đổi ghi một giao dịch <code>STATUS_CHANGE</code></td>
+<td>Đạt: <code>QUARANTINE</code> → <code>AVAILABLE</code>. Không đạt: → <code>DAMAGED</code>. Mỗi lần đổi ghi một giao dịch <code>STATUS_CHANGE</code>. Dòng có tác vụ cất hàng chưa xong thì phải xong tác vụ trước</td>
+</tr>
+<tr>
+<td>Sản phẩm chỉ theo dõi hạn dùng</td>
+<td>Không bắt nhập số lô: hệ thống tạo lô tên <code>EXP-yyyyMMdd</code> theo hạn dùng, vì tồn kho chỉ mang hạn dùng qua lô</td>
+</tr>
+<tr>
+<td>Tác vụ cất hàng</td>
+<td>Hoàn tất lần nhận sinh một tác vụ <code>PUTAWAY</code> cho mỗi dòng nhận và mỗi trạng thái tồn (phần tốt, phần hỏng), <code>ref_type = RECEIPT_LINE</code>; tác vụ mang <code>stock_status</code> để cất đúng khu. Tác vụ cuối cùng xong → phiếu <code>RECEIVED</code> → <code>COMPLETED</code></td>
 </tr>
 </tbody></table></div>
 <h3 id="84-goi-y-vi-tri-cat-hang-putaway">8.4. Gợi ý vị trí cất hàng (putaway)</h3>
@@ -3609,8 +3627,8 @@ RETURNING last_value;</code></pre>
 </tr>
 </thead><tbody><tr>
 <td>1</td>
-<td>Module nhập kho: phiếu nhập, nhận hàng bằng quét mã, QC, tác vụ cất hàng (mục 8.3, 8.4)</td>
-<td>Bước tiếp theo; dữ liệu gốc và InventoryService đã xong (mục 5.4)</td>
+<td>Module xuất kho: đơn xuất, phân bổ tồn, sóng soạn hàng, tác vụ soạn, đóng gói, giao hàng (mục 8.5 trở đi)</td>
+<td>Bước tiếp theo; nhập kho và hàng đợi tác vụ đã xong (mục 5.4)</td>
 </tr>
 <tr>
 <td>2</td>
@@ -3708,6 +3726,11 @@ RETURNING last_value;</code></pre>
 <td>0.9</td>
 <td>11/12/2026</td>
 <td>Triển khai API dữ liệu gốc (kho, khu, vị trí sinh hàng loạt, đối tác, đơn vị tính, danh mục, đơn vị quy đổi) và <code>InventoryService</code> với khóa theo thứ tự id, tự thử lại khi tranh chấp, phạm vi kho; API tra cứu tồn và sổ giao dịch. Bổ sung mã lỗi <code>IN_USE</code>, <code>INVALID_QUANTITY</code>, <code>BULK_LIMIT_EXCEEDED</code>, <code>INVALID_CREDENTIALS</code>, <code>ACCOUNT_LOCKED</code>, <code>UNSUPPORTED_LOCALE</code>, <code>MALFORMED_REQUEST</code>; thêm bảng tình trạng triển khai ở mục 5.4</td>
+</tr>
+<tr>
+<td>0.10</td>
+<td>11/12/2026</td>
+<td>Triển khai module nhập kho (phiếu nhập, quét nhận, tạo lô, QC, hoàn tất lần nhận) và hàng đợi tác vụ với xác nhận cất hàng; gợi ý vị trí cất hàng theo mục 8.4. Lược đồ: thêm cột <code>version</code> (khóa lạc quan) cho các bảng chứng từ và <code>tasks</code>, thêm <code>tasks.stock_status</code> (Flyway V3); phụ lục B nay là lược đồ đầy đủ <code>docs/schema.sql</code>. Bổ sung mã lỗi dùng thật: <code>WRONG_PRODUCT</code>, <code>OVER_RECEIPT</code>, <code>EXPIRY_REQUIRED</code>, <code>LOT_EXPIRY_MISMATCH</code>, <code>LOCATION_FULL</code></td>
 </tr>
 </tbody></table></div>
 
@@ -3835,7 +3858,8 @@ count_type|varchar(20)|NN|FULL, CYCLE, SPOT
 blind|boolean|NN|Kiểm mù: không hiện số trên hệ thống|default true
 status|varchar(20)|NN|DRAFT, IN_PROGRESS, REVIEW, COMPLETED, CANCELLED|default 'DRAFT'
 scheduled_date|date||
-completed_at|timestamptz||`);
+completed_at|timestamptz||
+version|bigint|NN|@Version (optimistic lock)|default 0`);
 t('cycle_count_lines','inv','Dòng kiểm kê theo vị trí, sản phẩm và lô.',`
 cycle_count_id|bigint|NN FK:cycle_counts|
 location_id|bigint|NN FK:locations|
@@ -3855,7 +3879,8 @@ cycle_count_id|bigint|FK:cycle_counts|Nếu phát sinh từ kiểm kê
 status|varchar(20)|NN|DRAFT, PENDING_APPROVAL, APPROVED, REJECTED|default 'DRAFT'
 approved_by|bigint|FK:users|
 approved_at|timestamptz||
-note|text||`);
+note|text||
+version|bigint|NN|@Version (optimistic lock)|default 0`);
 t('stock_adjustment_lines','inv','Dòng điều chỉnh.',`
 adjustment_id|bigint|NN FK:stock_adjustments|
 location_id|bigint|NN FK:locations|
@@ -3875,7 +3900,8 @@ order_type|varchar(20)|NN|PURCHASE, TRANSFER, CUSTOMER_RETURN|default 'PURCHASE'
 external_ref|varchar(64)||Số PO bên ERP
 expected_date|date||
 status|varchar(20)|NN|DRAFT, CONFIRMED, RECEIVING, RECEIVED, COMPLETED, CANCELLED|default 'DRAFT'
-note|text||`,{i:['status, expected_date']});
+note|text||
+version|bigint|NN|@Version (optimistic lock)|default 0`,{i:['status, expected_date']});
 t('inbound_order_lines','in','Dòng hàng dự kiến nhập.',`
 inbound_order_id|bigint|NN FK:inbound_orders|
 line_no|integer|NN|
@@ -3908,7 +3934,8 @@ warehouse_id|bigint|NN FK:warehouses|
 outbound_order_id|bigint|FK:outbound_orders|Đơn xuất gốc
 customer_id|bigint|FK:partners|
 reason|varchar(255)||
-status|varchar(20)|NN|REQUESTED, RECEIVED, INSPECTED, CLOSED|default 'REQUESTED'`);
+status|varchar(20)|NN|REQUESTED, RECEIVED, INSPECTED, CLOSED|default 'REQUESTED'
+version|bigint|NN|@Version (optimistic lock)|default 0`);
 t('return_order_lines','in','Dòng hàng trả và cách xử lý.',`
 return_order_id|bigint|NN FK:return_orders|
 product_id|bigint|NN FK:products|
@@ -3936,7 +3963,8 @@ required_date|date||
 ship_to_name|varchar(150)||
 ship_to_phone|varchar(20)||
 ship_to_address|text||
-status|varchar(20)|NN|DRAFT, CONFIRMED, ALLOCATED, PICKING, PICKED, PACKED, SHIPPED, CANCELLED|default 'DRAFT'`,{i:['status, required_date','wave_id']});
+status|varchar(20)|NN|DRAFT, CONFIRMED, ALLOCATED, PICKING, PICKED, PACKED, SHIPPED, CANCELLED|default 'DRAFT'
+version|bigint|NN|@Version (optimistic lock)|default 0`,{i:['status, required_date','wave_id']});
 t('outbound_order_lines','out','Dòng hàng của đơn xuất, theo dõi số lượng qua từng bước.',`
 outbound_order_id|bigint|NN FK:outbound_orders|
 line_no|integer|NN|
@@ -3994,7 +4022,9 @@ ref_type|varchar(30)||RECEIPT, OUTBOUND, WAVE, COUNT
 ref_id|bigint||
 assigned_to|bigint|FK:users|
 started_at|timestamptz||
-completed_at|timestamptz||`,{i:['warehouse_id, status, task_type','assigned_to, status','ref_type, ref_id']});
+completed_at|timestamptz||
+stock_status|varchar(20)||AVAILABLE, QUARANTINE, DAMAGED, HOLD — trạng thái tồn của hàng cần chuyển
+version|bigint|NN|@Version (optimistic lock)|default 0`,{i:['warehouse_id, status, task_type','assigned_to, status','ref_type, ref_id']});
 t('users','sys','Tài khoản người dùng.',`
 username|varchar(50)|NN UQ|
 password_hash|varchar(255)|NN|BCrypt
@@ -4048,7 +4078,7 @@ for(const x of T)for(const c of x.c){const d=fkOf(c);if(!d||d===x.n)continue;con
 const nFk=T.reduce((a,x)=>a+x.c.filter(c=>fkOf(c)).length,0);
 const esc=s=>String(s).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const aid=n=>'t-'+n.replace(/_/g,'-');
-document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.9</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>114</b>dòng endpoint</span>`;
+document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.10</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>114</b>dòng endpoint</span>`;
 
 /* ---------- diagram ---------- */
 const CW=240,BW=190,BH=30,GAP=12,X0=20,Y0=58;const pos={};

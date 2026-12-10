@@ -76,7 +76,9 @@ flowchart TD
 | Hạn dùng tối thiểu khi nhận | Hạn còn lại / tổng hạn (`shelf_life_days`) phải ≥ `{inbound.minShelfLifePercent}` (mặc định 70%). Không đạt thì vẫn nhận nhưng vào `QUARANTINE` để quản lý quyết định |
 | Hàng hỏng khi nhận | `damaged_qty` được nhận vào trạng thái `DAMAGED` tại khu hàng lỗi, không tính vào hàng khả dụng |
 | Trạng thái phiếu | Dòng đầu tiên được nhận: `CONFIRMED` → `RECEIVING`. Mọi dòng đủ số: → `RECEIVED`. `close` khi còn thiếu: → `COMPLETED`, ghi nhận phần thiếu |
-| QC | Đạt: `QUARANTINE` → `AVAILABLE`. Không đạt: → `DAMAGED`. Mỗi lần đổi ghi một giao dịch `STATUS_CHANGE` |
+| QC | Đạt: `QUARANTINE` → `AVAILABLE`. Không đạt: → `DAMAGED`. Mỗi lần đổi ghi một giao dịch `STATUS_CHANGE`. Dòng có tác vụ cất hàng chưa xong thì phải xong tác vụ trước |
+| Sản phẩm chỉ theo dõi hạn dùng | Không bắt nhập số lô: hệ thống tạo lô tên `EXP-yyyyMMdd` theo hạn dùng, vì tồn kho chỉ mang hạn dùng qua lô |
+| Tác vụ cất hàng | Hoàn tất lần nhận sinh một tác vụ `PUTAWAY` cho mỗi dòng nhận và mỗi trạng thái tồn (phần tốt, phần hỏng), `ref_type = RECEIPT_LINE`; tác vụ mang `stock_status` để cất đúng khu. Tác vụ cuối cùng xong → phiếu `RECEIVED` → `COMPLETED` |
 
 ### 8.4. Gợi ý vị trí cất hàng (putaway)
 

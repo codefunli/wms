@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Phiên bản** | 0.9 |
+| **Phiên bản** | 0.10 |
 | **Cập nhật** | 10/12/2026 |
 | **Công nghệ** | Backend Spring Boot 3 (Java 21) · Frontend Next.js 15 · PostgreSQL 15+ |
 | **Trạng thái** | Đang thiết kế. Đã xong: phạm vi chức năng, kiến trúc, ERD, API, quy tắc nghiệp vụ, giao diện, đa ngôn ngữ, khung dự án, dữ liệu gốc, InventoryService. Đang làm: nhập kho |
@@ -353,7 +353,9 @@ Khi khởi động, Hibernate kiểm tra từng entity khớp với bảng do Fl
 | Đăng nhập, phân quyền, phạm vi kho | `/auth/login`, `/auth/me`, `/auth/me/preferences`; quyền trong JWT; kiểm tra kho được gán | Có |
 | Dữ liệu gốc | Sản phẩm, đơn vị quy đổi, đơn vị tính, danh mục (cây, chặn vòng lặp), đối tác, kho, khu, vị trí (sinh hàng loạt, quét mã, khóa/mở) | Có |
 | Tồn kho | `InventoryService` (nhận, xuất, chuyển, đổi trạng thái, giữ, nhả); tra cứu tồn, tồn theo sản phẩm, theo vị trí, sổ giao dịch; chuyển vị trí và đổi trạng thái qua API | Có, gồm chạy song song |
-| Nhập kho, xuất kho, tác vụ, kiểm kê | Chưa | — |
+| Nhập kho | Phiếu nhập (tạo, sửa, xóa khi `DRAFT`, xác nhận, hủy, đóng khi thiếu hàng); lần nhận tại cửa nhận; quét nhận theo mã sản phẩm, mã đơn vị hoặc SKU, tự quy đổi về đơn vị gốc; tạo lô, kiểm tra hạn dùng, ngưỡng nhận vượt, hàng hỏng; xóa dòng quét nhầm; QC; hoàn tất sinh tác vụ cất hàng; gợi ý vị trí cất hàng (mục 8.4, chưa dùng phân loại ABC) | Có, cả luồng qua API |
+| Tác vụ | Hàng đợi tác vụ: danh sách, của tôi, nhận tác vụ tiếp theo (`SKIP LOCKED`), tự nhận, giao, bắt đầu, trả lại, hủy; xác nhận cất hàng hoặc chuyển vị trí (làm từng phần, kiểm tra khu theo trạng thái tồn, sức chứa, quản lý được bỏ qua bằng `force`) | Có |
+| Xuất kho, kiểm kê, điều chỉnh tồn | Chưa | — |
 | Giao diện web | Đăng nhập, dashboard tạm, danh sách sản phẩm | Build + lint |
 
 **Chạy ở máy dev**

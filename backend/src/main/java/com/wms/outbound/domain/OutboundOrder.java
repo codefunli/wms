@@ -7,6 +7,7 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
 import java.time.LocalDate;
 
 /** Outbound orders (SO) (table {@code outbound_orders}). */
@@ -54,6 +55,10 @@ public class OutboundOrder extends BaseEntity {
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 20)
     private OutboundOrderStatus status;
+
+    @Version
+    @Column(name = "version", nullable = false)
+    private Long version;
 
     public String getOrderNo() {
         return orderNo;
@@ -157,5 +162,13 @@ public class OutboundOrder extends BaseEntity {
 
     public void setStatus(OutboundOrderStatus status) {
         this.status = status;
+    }
+
+    public Long getVersion() {
+        return version;
+    }
+
+    public void setVersion(Long version) {
+        this.version = version;
     }
 }

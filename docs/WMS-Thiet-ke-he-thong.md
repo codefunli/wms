@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Phiên bản** | 0.9 |
+| **Phiên bản** | 0.10 |
 | **Cập nhật** | 10/12/2026 |
 | **Công nghệ** | Backend Spring Boot 3 (Java 21) · Frontend Next.js 15 · PostgreSQL 15+ |
 | **Trạng thái** | Đang thiết kế. Đã xong: phạm vi chức năng, kiến trúc, ERD, API, quy tắc nghiệp vụ, giao diện, đa ngôn ngữ, khung dự án, dữ liệu gốc, InventoryService. Đang làm: nhập kho |
@@ -353,7 +353,9 @@ Khi khởi động, Hibernate kiểm tra từng entity khớp với bảng do Fl
 | Đăng nhập, phân quyền, phạm vi kho | `/auth/login`, `/auth/me`, `/auth/me/preferences`; quyền trong JWT; kiểm tra kho được gán | Có |
 | Dữ liệu gốc | Sản phẩm, đơn vị quy đổi, đơn vị tính, danh mục (cây, chặn vòng lặp), đối tác, kho, khu, vị trí (sinh hàng loạt, quét mã, khóa/mở) | Có |
 | Tồn kho | `InventoryService` (nhận, xuất, chuyển, đổi trạng thái, giữ, nhả); tra cứu tồn, tồn theo sản phẩm, theo vị trí, sổ giao dịch; chuyển vị trí và đổi trạng thái qua API | Có, gồm chạy song song |
-| Nhập kho, xuất kho, tác vụ, kiểm kê | Chưa | — |
+| Nhập kho | Phiếu nhập (tạo, sửa, xóa khi `DRAFT`, xác nhận, hủy, đóng khi thiếu hàng); lần nhận tại cửa nhận; quét nhận theo mã sản phẩm, mã đơn vị hoặc SKU, tự quy đổi về đơn vị gốc; tạo lô, kiểm tra hạn dùng, ngưỡng nhận vượt, hàng hỏng; xóa dòng quét nhầm; QC; hoàn tất sinh tác vụ cất hàng; gợi ý vị trí cất hàng (mục 8.4, chưa dùng phân loại ABC) | Có, cả luồng qua API |
+| Tác vụ | Hàng đợi tác vụ: danh sách, của tôi, nhận tác vụ tiếp theo (`SKIP LOCKED`), tự nhận, giao, bắt đầu, trả lại, hủy; xác nhận cất hàng hoặc chuyển vị trí (làm từng phần, kiểm tra khu theo trạng thái tồn, sức chứa, quản lý được bỏ qua bằng `force`) | Có |
+| Xuất kho, kiểm kê, điều chỉnh tồn | Chưa | — |
 | Giao diện web | Đăng nhập, dashboard tạm, danh sách sản phẩm | Build + lint |
 
 **Chạy ở máy dev**
@@ -511,6 +513,7 @@ Phiếu dự kiến nhập (ASN / PO).
 | `expected_date` | date |  |  |
 | `status` | varchar(20) | NOT NULL; `default 'DRAFT'` | DRAFT, CONFIRMED, RECEIVING, RECEIVED, COMPLETED, CANCELLED |
 | `note` | text |  |  |
+| `version` | bigint | NOT NULL; `default 0` | @Version (optimistic lock) |
 
 Index: `(status, expected_date)`
 
@@ -580,6 +583,7 @@ Khách trả hàng (RMA).
 | `customer_id` | bigint | FK → `partners` |  |
 | `reason` | varchar(255) |  |  |
 | `status` | varchar(20) | NOT NULL; `default 'REQUESTED'` | REQUESTED, RECEIVED, INSPECTED, CLOSED |
+| `version` | bigint | NOT NULL; `default 0` | @Version (optimistic lock) |
 
 #### `return_order_lines`
 
@@ -803,6 +807,7 @@ Phiếu kiểm kê: toàn bộ, xoay vòng hoặc đột xuất.
 | `status` | varchar(20) | NOT NULL; `default 'DRAFT'` | DRAFT, IN_PROGRESS, REVIEW, COMPLETED, CANCELLED |
 | `scheduled_date` | date |  |  |
 | `completed_at` | timestamptz |  |  |
+| `version` | bigint | NOT NULL; `default 0` | @Version (optimistic lock) |
 
 #### `cycle_count_lines`
 
@@ -839,6 +844,7 @@ Phiếu điều chỉnh tồn; cần duyệt trước khi ghi sổ.
 | `approved_by` | bigint | FK → `users` |  |
 | `approved_at` | timestamptz |  |  |
 | `note` | text |  |  |
+| `version` | bigint | NOT NULL; `default 0` | @Version (optimistic lock) |
 
 #### `stock_adjustment_lines`
 
@@ -892,6 +898,7 @@ Index: `(adjustment_id)`
 | `ship_to_phone` | varchar(20) |  |  |
 | `ship_to_address` | text |  |  |
 | `status` | varchar(20) | NOT NULL; `default 'DRAFT'` | DRAFT, CONFIRMED, ALLOCATED, PICKING, PICKED, PACKED, SHIPPED, CANCELLED |
+| `version` | bigint | NOT NULL; `default 0` | @Version (optimistic lock) |
 
 Index: `(status, required_date)` · Index: `(wave_id)`
 
@@ -1002,6 +1009,8 @@ Hàng đợi công việc cho nhân viên kho, dùng trên màn hình PDA.
 | `assigned_to` | bigint | FK → `users` |  |
 | `started_at` | timestamptz |  |  |
 | `completed_at` | timestamptz |  |  |
+| `stock_status` | varchar(20) |  | AVAILABLE, QUARANTINE, DAMAGED, HOLD — trạng thái tồn của hàng cần chuyển |
+| `version` | bigint | NOT NULL; `default 0` | @Version (optimistic lock) |
 
 Index: `(warehouse_id, status, task_type)` · Index: `(assigned_to, status)` · Index: `(ref_type, ref_id)`
 
@@ -1675,7 +1684,9 @@ flowchart TD
 | Hạn dùng tối thiểu khi nhận | Hạn còn lại / tổng hạn (`shelf_life_days`) phải ≥ `{inbound.minShelfLifePercent}` (mặc định 70%). Không đạt thì vẫn nhận nhưng vào `QUARANTINE` để quản lý quyết định |
 | Hàng hỏng khi nhận | `damaged_qty` được nhận vào trạng thái `DAMAGED` tại khu hàng lỗi, không tính vào hàng khả dụng |
 | Trạng thái phiếu | Dòng đầu tiên được nhận: `CONFIRMED` → `RECEIVING`. Mọi dòng đủ số: → `RECEIVED`. `close` khi còn thiếu: → `COMPLETED`, ghi nhận phần thiếu |
-| QC | Đạt: `QUARANTINE` → `AVAILABLE`. Không đạt: → `DAMAGED`. Mỗi lần đổi ghi một giao dịch `STATUS_CHANGE` |
+| QC | Đạt: `QUARANTINE` → `AVAILABLE`. Không đạt: → `DAMAGED`. Mỗi lần đổi ghi một giao dịch `STATUS_CHANGE`. Dòng có tác vụ cất hàng chưa xong thì phải xong tác vụ trước |
+| Sản phẩm chỉ theo dõi hạn dùng | Không bắt nhập số lô: hệ thống tạo lô tên `EXP-yyyyMMdd` theo hạn dùng, vì tồn kho chỉ mang hạn dùng qua lô |
+| Tác vụ cất hàng | Hoàn tất lần nhận sinh một tác vụ `PUTAWAY` cho mỗi dòng nhận và mỗi trạng thái tồn (phần tốt, phần hỏng), `ref_type = RECEIPT_LINE`; tác vụ mang `stock_status` để cất đúng khu. Tác vụ cuối cùng xong → phiếu `RECEIVED` → `COMPLETED` |
 
 ### 8.4. Gợi ý vị trí cất hàng (putaway)
 
@@ -2363,7 +2374,7 @@ erDiagram
 
 ## 11. Phụ lục B: Script DDL PostgreSQL
 
-Dùng làm `V1__init_schema.sql` cho Flyway. Các bảng đã sắp theo thứ tự phụ thuộc khóa ngoại.
+Lược đồ đầy đủ ở phiên bản hiện tại (file `docs/schema.sql`). Trong mã nguồn, Flyway dựng lược đồ này qua `V1__init_schema.sql` và các migration bổ sung; Hibernate kiểm tra kết quả khớp với entity. Các bảng đã sắp theo thứ tự phụ thuộc khóa ngoại.
 
 ```sql
 -- Product categories (tree)
@@ -2593,6 +2604,7 @@ create table cycle_counts (
   status varchar(20) not null default 'DRAFT',
   scheduled_date date,
   completed_at timestamptz,
+  version bigint not null default 0,
   created_at timestamptz not null default now(),
   created_by bigint,
   updated_at timestamptz,
@@ -2630,6 +2642,7 @@ create table stock_adjustments (
   approved_by bigint references users(id),
   approved_at timestamptz,
   note text,
+  version bigint not null default 0,
   created_at timestamptz not null default now(),
   created_by bigint,
   updated_at timestamptz,
@@ -2665,6 +2678,7 @@ create table inbound_orders (
   expected_date date,
   status varchar(20) not null default 'DRAFT',
   note text,
+  version bigint not null default 0,
   created_at timestamptz not null default now(),
   created_by bigint,
   updated_at timestamptz,
@@ -2754,6 +2768,7 @@ create table outbound_orders (
   ship_to_phone varchar(20),
   ship_to_address text,
   status varchar(20) not null default 'DRAFT',
+  version bigint not null default 0,
   created_at timestamptz not null default now(),
   created_by bigint,
   updated_at timestamptz,
@@ -2771,6 +2786,7 @@ create table return_orders (
   customer_id bigint references partners(id),
   reason varchar(255),
   status varchar(20) not null default 'REQUESTED',
+  version bigint not null default 0,
   created_at timestamptz not null default now(),
   created_by bigint,
   updated_at timestamptz,
@@ -2896,6 +2912,8 @@ create table tasks (
   assigned_to bigint references users(id),
   started_at timestamptz,
   completed_at timestamptz,
+  stock_status varchar(20),
+  version bigint not null default 0,
   created_at timestamptz not null default now(),
   created_by bigint,
   updated_at timestamptz,
@@ -2996,7 +3014,7 @@ create index ix_audit_logs_user_id on audit_logs (user_id);
 
 | # | Hạng mục | Ghi chú |
 |---|---|---|
-| 1 | Module nhập kho: phiếu nhập, nhận hàng bằng quét mã, QC, tác vụ cất hàng (mục 8.3, 8.4) | Bước tiếp theo; dữ liệu gốc và InventoryService đã xong (mục 5.4) |
+| 1 | Module xuất kho: đơn xuất, phân bổ tồn, sóng soạn hàng, tác vụ soạn, đóng gói, giao hàng (mục 8.5 trở đi) | Bước tiếp theo; nhập kho và hàng đợi tác vụ đã xong (mục 5.4) |
 | 2 | Lưu refresh token và API key tích hợp | Cần bảng `refresh_tokens`, `api_clients`, `webhooks` (chưa có trong ERD) |
 | 3 | Cấu hình vị trí soạn hàng cố định | Bảng `pick_faces` (vị trí, sản phẩm, min, max), giai đoạn 3 (mục 8.11) |
 | 4 | Quản lý serial từng sản phẩm | Cờ `track_serial` đã có; bảng `serial_numbers` để giai đoạn sau |
@@ -3020,3 +3038,4 @@ create index ix_audit_logs_user_id on audit_logs (user_id);
 | 0.7 | 10/12/2026 | Đa ngôn ngữ tiếng Việt – tiếng Anh từ MVP (SYS-07, mục 9.9): phạm vi dịch, cách chọn ngôn ngữ, định dạng, quy ước khóa dịch, kiểm soát chất lượng; thêm cột `users.locale`, endpoint `PUT /auth/me/preferences`, quy ước `Accept-Language`. Chữ trong mọi sơ đồ, ERD và wireframe chuyển sang tiếng Anh; phần mô tả giữ tiếng Việt |
 | 0.8 | 10/12/2026 | Dựng khung dự án (mục 5.4): backend Spring Boot với entity sinh từ ERD, Flyway V1–V2, đăng nhập JWT, lỗi RFC 7807 song ngữ, API sản phẩm, `/lookups/enums`; frontend Next.js với next-intl vi/en, đăng nhập, danh sách sản phẩm; Docker Compose. Script DDL đã chạy thật trên PostgreSQL 16 |
 | 0.9 | 11/12/2026 | Triển khai API dữ liệu gốc (kho, khu, vị trí sinh hàng loạt, đối tác, đơn vị tính, danh mục, đơn vị quy đổi) và `InventoryService` với khóa theo thứ tự id, tự thử lại khi tranh chấp, phạm vi kho; API tra cứu tồn và sổ giao dịch. Bổ sung mã lỗi `IN_USE`, `INVALID_QUANTITY`, `BULK_LIMIT_EXCEEDED`, `INVALID_CREDENTIALS`, `ACCOUNT_LOCKED`, `UNSUPPORTED_LOCALE`, `MALFORMED_REQUEST`; thêm bảng tình trạng triển khai ở mục 5.4 |
+| 0.10 | 11/12/2026 | Triển khai module nhập kho (phiếu nhập, quét nhận, tạo lô, QC, hoàn tất lần nhận) và hàng đợi tác vụ với xác nhận cất hàng; gợi ý vị trí cất hàng theo mục 8.4. Lược đồ: thêm cột `version` (khóa lạc quan) cho các bảng chứng từ và `tasks`, thêm `tasks.stock_status` (Flyway V3); phụ lục B nay là lược đồ đầy đủ `docs/schema.sql`. Bổ sung mã lỗi dùng thật: `WRONG_PRODUCT`, `OVER_RECEIPT`, `EXPIRY_REQUIRED`, `LOT_EXPIRY_MISMATCH`, `LOCATION_FULL` |
