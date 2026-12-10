@@ -3,21 +3,30 @@ package com.wms.common.error;
 import org.springframework.http.HttpStatus;
 
 /**
- * Stable error codes returned in the "code" field of every error response.
+ * Stable error codes returned in the "code" field of every error response (design doc 7.2).
  * The code never changes with the language; title and detail are translated from
  * error.CODE.title / error.CODE.detail in messages_*.properties.
  */
 public enum ErrorCode {
-    VALIDATION_FAILED(HttpStatus.BAD_REQUEST),
+    VALIDATION_ERROR(HttpStatus.BAD_REQUEST),
     MALFORMED_REQUEST(HttpStatus.BAD_REQUEST),
-    UNAUTHENTICATED(HttpStatus.UNAUTHORIZED),
+    UNSUPPORTED_LOCALE(HttpStatus.BAD_REQUEST),
+    UNAUTHORIZED(HttpStatus.UNAUTHORIZED),
     INVALID_CREDENTIALS(HttpStatus.UNAUTHORIZED),
     ACCOUNT_LOCKED(HttpStatus.FORBIDDEN),
     FORBIDDEN(HttpStatus.FORBIDDEN),
+    WAREHOUSE_FORBIDDEN(HttpStatus.FORBIDDEN),
     NOT_FOUND(HttpStatus.NOT_FOUND),
+    BARCODE_NOT_FOUND(HttpStatus.NOT_FOUND),
+    VERSION_CONFLICT(HttpStatus.CONFLICT),
     DUPLICATE_CODE(HttpStatus.CONFLICT),
-    CONCURRENT_MODIFICATION(HttpStatus.CONFLICT),
-    UNSUPPORTED_LOCALE(HttpStatus.BAD_REQUEST),
+    INVALID_STATE(HttpStatus.CONFLICT),
+    IN_USE(HttpStatus.CONFLICT),
+    INSUFFICIENT_STOCK(HttpStatus.UNPROCESSABLE_ENTITY),
+    INVALID_QUANTITY(HttpStatus.UNPROCESSABLE_ENTITY),
+    LOCATION_BLOCKED(HttpStatus.UNPROCESSABLE_ENTITY),
+    LOT_REQUIRED(HttpStatus.UNPROCESSABLE_ENTITY),
+    BULK_LIMIT_EXCEEDED(HttpStatus.UNPROCESSABLE_ENTITY),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR);
 
     private final HttpStatus status;

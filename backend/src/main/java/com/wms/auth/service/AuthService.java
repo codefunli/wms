@@ -44,7 +44,8 @@ public class AuthService {
         }
         user.setLastLoginAt(Instant.now());
         MeResponse me = toMe(user);
-        String token = jwt.issue(user.getId(), user.getUsername(), Set.copyOf(me.permissions()));
+        String token = jwt.issue(user.getId(), user.getUsername(), Set.copyOf(me.permissions()),
+                Set.copyOf(user.getWarehouseIds()), me.roles().contains("ADMIN"));
         return new LoginResponse(token, jwt.ttlSeconds(), me);
     }
 
@@ -65,7 +66,7 @@ public class AuthService {
     }
 
     private User load(Long userId) {
-        return users.findWithAuthoritiesById(userId).orElseThrow(() -> new ApiException(ErrorCode.UNAUTHENTICATED));
+        return users.findWithAuthoritiesById(userId).orElseThrow(() -> new ApiException(ErrorCode.UNAUTHORIZED));
     }
 
     private MeResponse toMe(User user) {

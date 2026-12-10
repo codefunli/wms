@@ -10,7 +10,9 @@ Mục này mô tả cách hệ thống ra quyết định ở những chỗ dễ
 |---|---|
 | Một transaction | Cập nhật tồn, ghi sổ giao dịch và cập nhật chứng từ nằm trong cùng một `@Transactional`. Lỗi ở bất kỳ bước nào thì hoàn tác toàn bộ |
 | Khóa theo thứ tự cố định | Khi một thao tác chạm nhiều dòng tồn (chuyển vị trí, soạn hàng), khóa các dòng theo thứ tự `id` tăng dần bằng `PESSIMISTIC_WRITE`, để hai thao tác ngược chiều không gây deadlock |
-| `@Version` là lớp bảo vệ thứ hai | Bắt `OptimisticLockException`, tự thử lại tối đa 3 lần rồi mới trả `409 VERSION_CONFLICT` |
+| `@Version` là lớp bảo vệ thứ hai | Dòng tồn đã đọc (không khóa) trước đó trong cùng transaction mà bị người khác sửa thì Hibernate báo lệch version khi khóa. Lớp `TxRetry` chạy lại cả transaction tối đa 3 lần (cả khi PostgreSQL báo deadlock), rồi mới trả `409 VERSION_CONFLICT` |
+| Tạo dòng tồn an toàn khi chạy song song | Dòng mới được tạo bằng `INSERT … ON CONFLICT DO NOTHING` trên ràng buộc `NULLS NOT DISTINCT`, nên hai người cùng nhận hàng vào một tổ hợp mới vẫn chỉ ra một dòng |
+| Phạm vi kho | Mọi thao tác kiểm tra người dùng được gán vào kho (`user_warehouses`, ADMIN được mọi kho); sai thì `403 WAREHOUSE_FORBIDDEN`. Truy vấn tồn không ghi `warehouseId` thì chỉ trả các kho được gán |
 | Không bao giờ âm | `qty_on_hand ≥ 0`, `qty_reserved ≥ 0` và `qty_reserved ≤ qty_on_hand`. Vi phạm thì trả `422 INSUFFICIENT_STOCK` |
 | Tạo dòng tồn khi cần | Cộng tồn vào tổ hợp (vị trí, sản phẩm, lô, trạng thái) chưa có thì tạo dòng mới. Dòng về 0 vẫn giữ lại để truy vết; job dọn dẹp hằng tháng xóa dòng bằng 0 không còn tham chiếu |
 | Một giao dịch cho mỗi biến động | Mỗi lần thay đổi `qty_on_hand` hoặc trạng thái tồn sinh đúng một dòng `inventory_transactions`. Giữ hoặc nhả tồn (`qty_reserved`) không ghi sổ |

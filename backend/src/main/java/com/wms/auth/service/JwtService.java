@@ -33,12 +33,14 @@ public class JwtService {
         this.props = props;
     }
 
-    public String issue(Long userId, String username, Set<String> permissions) {
+    public String issue(Long userId, String username, Set<String> permissions, Set<Long> warehouseIds, boolean allWarehouses) {
         Instant now = Instant.now();
         return Jwts.builder()
                 .subject(String.valueOf(userId))
                 .claim("username", username)
                 .claim("permissions", List.copyOf(permissions))
+                .claim("warehouses", List.copyOf(warehouseIds))
+                .claim("allWarehouses", allWarehouses)
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(now.plus(props.accessTokenTtl())))
                 .signWith(key)
@@ -54,8 +56,15 @@ public class JwtService {
             Claims claims = Jwts.parser().verifyWith(key).build().parseSignedClaims(token).getPayload();
             @SuppressWarnings("unchecked")
             List<String> perms = claims.get("permissions", List.class);
+            @SuppressWarnings("unchecked")
+            List<Number> whs = claims.get("warehouses", List.class);
+            Set<Long> warehouseIds = new HashSet<>();
+            if (whs != null) {
+                whs.forEach(n -> warehouseIds.add(n.longValue()));
+            }
             return Optional.of(new AuthenticatedUser(Long.valueOf(claims.getSubject()),
-                    claims.get("username", String.class), new HashSet<>(perms == null ? List.of() : perms)));
+                    claims.get("username", String.class), new HashSet<>(perms == null ? List.of() : perms),
+                    warehouseIds, Boolean.TRUE.equals(claims.get("allWarehouses", Boolean.class))));
         } catch (JwtException | IllegalArgumentException e) {
             return Optional.empty();
         }

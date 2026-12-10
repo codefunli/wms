@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Phiên bản** | 0.8 |
+| **Phiên bản** | 0.9 |
 | **Cập nhật** | 10/12/2026 |
 | **Công nghệ** | Backend Spring Boot 3 (Java 21) · Frontend Next.js 15 · PostgreSQL 15+ |
-| **Trạng thái** | Đang thiết kế. Đã xong: phạm vi chức năng, kiến trúc, ERD, API, quy tắc nghiệp vụ, giao diện, đa ngôn ngữ, khung dự án (đăng nhập, sản phẩm). Đang làm: các module nghiệp vụ |
+| **Trạng thái** | Đang thiết kế. Đã xong: phạm vi chức năng, kiến trúc, ERD, API, quy tắc nghiệp vụ, giao diện, đa ngôn ngữ, khung dự án, dữ liệu gốc, InventoryService. Đang làm: nhập kho |
 
 ## Mục lục
 
@@ -345,6 +345,16 @@ flowchart LR
 ```
 
 Khi khởi động, Hibernate kiểm tra từng entity khớp với bảng do Flyway tạo; lệch là ứng dụng không chạy, nên ERD, DDL và code luôn đồng bộ. Khóa ngoại được ánh xạ thành cột id (`Long`), không dùng `@ManyToOne` giữa các module, để ranh giới module rõ ràng.
+
+**Tình trạng triển khai**
+
+| Phần | Đã có | Test |
+|---|---|---|
+| Đăng nhập, phân quyền, phạm vi kho | `/auth/login`, `/auth/me`, `/auth/me/preferences`; quyền trong JWT; kiểm tra kho được gán | Có |
+| Dữ liệu gốc | Sản phẩm, đơn vị quy đổi, đơn vị tính, danh mục (cây, chặn vòng lặp), đối tác, kho, khu, vị trí (sinh hàng loạt, quét mã, khóa/mở) | Có |
+| Tồn kho | `InventoryService` (nhận, xuất, chuyển, đổi trạng thái, giữ, nhả); tra cứu tồn, tồn theo sản phẩm, theo vị trí, sổ giao dịch; chuyển vị trí và đổi trạng thái qua API | Có, gồm chạy song song |
+| Nhập kho, xuất kho, tác vụ, kiểm kê | Chưa | — |
+| Giao diện web | Đăng nhập, dashboard tạm, danh sách sản phẩm | Build + lint |
 
 **Chạy ở máy dev**
 
@@ -1133,14 +1143,21 @@ API REST, tài liệu hóa bằng OpenAPI 3 (springdoc-openapi). Swagger UI tạ
 | HTTP | `code` | Khi nào |
 |---|---|---|
 | 400 | `VALIDATION_ERROR` | Dữ liệu vào sai; `errors[]` liệt kê theo trường |
+| 400 | `MALFORMED_REQUEST` | Body không đọc được (JSON sai cú pháp, sai kiểu) |
+| 400 | `UNSUPPORTED_LOCALE` | Ngôn ngữ gửi lên không phải `vi` / `en` |
 | 401 | `UNAUTHORIZED` / `TOKEN_EXPIRED` | Chưa đăng nhập / token hết hạn (frontend gọi refresh) |
+| 401 | `INVALID_CREDENTIALS` | Sai tên đăng nhập hoặc mật khẩu |
+| 403 | `ACCOUNT_LOCKED` | Tài khoản bị khóa |
 | 403 | `FORBIDDEN` / `WAREHOUSE_FORBIDDEN` | Thiếu quyền / không được thao tác ở kho này |
 | 404 | `NOT_FOUND` | Không có bản ghi |
 | 404 | `BARCODE_NOT_FOUND` | Mã quét không khớp sản phẩm hoặc vị trí nào |
 | 409 | `VERSION_CONFLICT` | Bản ghi đã bị người khác sửa |
 | 409 | `DUPLICATE_CODE` | Trùng mã (SKU, mã vị trí, số chứng từ…) |
+| 409 | `IN_USE` | Xóa bản ghi còn được dữ liệu khác tham chiếu; nên ngừng dùng (`isActive=false`) thay vì xóa |
 | 409 | `INVALID_STATE` | Hành động không hợp lệ với trạng thái hiện tại (ví dụ giao đơn chưa đóng gói) |
 | 422 | `INSUFFICIENT_STOCK` | Không đủ tồn khả dụng để phân bổ hoặc chuyển |
+| 422 | `INVALID_QUANTITY` | Số lượng ≤ 0 hoặc quá 3 chữ số thập phân (mục 8.2) |
+| 422 | `BULK_LIMIT_EXCEEDED` | Sinh hàng loạt vượt giới hạn (vị trí: 5.000 bản ghi một lần) |
 | 422 | `OVER_RECEIPT` | Nhận vượt số dự kiến quá ngưỡng cho phép |
 | 422 | `WRONG_LOCATION` / `WRONG_PRODUCT` / `WRONG_LOT` | Quét sai vị trí, sản phẩm hoặc lô so với tác vụ |
 | 422 | `LOCATION_BLOCKED` / `LOCATION_FULL` | Vị trí bị khóa / vượt sức chứa |
@@ -1217,7 +1234,7 @@ Ký hiệu cột **Mã CN** là mã chức năng ở mục 3. Đường dẫn đ
 | CRUD | `/warehouses` | Kho | `WAREHOUSE_MANAGE` | MD-05 |
 | CRUD | `/warehouses/{id}/zones` | Khu trong kho | `WAREHOUSE_MANAGE` | MD-05 |
 | CRUD | `/locations` | Vị trí; lọc `warehouseId`, `zoneId`, `status`, `q` | `MASTER_VIEW` / `WAREHOUSE_MANAGE` | MD-05 |
-| POST | `/locations/bulk` | Sinh hàng loạt theo dải: dãy A–C, kệ 01–10, tầng 1–4, ô 01–05 | `WAREHOUSE_MANAGE` | MD-05 |
+| POST | `/locations/bulk` | Sinh hàng loạt theo dải: dãy A–C, kệ 01–10, tầng 1–4, ô 01–05. Mã dạng `A-01-02-03`; mã đã có thì bỏ qua; trả `{created, skipped}` | `WAREHOUSE_MANAGE` | MD-05 |
 | GET | `/locations/lookup?warehouseId=&code=` | **Quét mã** vị trí | `MASTER_VIEW` | MD-05 |
 | POST | `/locations/{id}/block`, `/unblock` | Khóa / mở vị trí | `WAREHOUSE_MANAGE` | MD-05 |
 | GET | `/lots` | Lô; lọc `productId`, `expiryBefore`, `status` | `MASTER_VIEW` | IN-03 |
@@ -1592,7 +1609,9 @@ Mục này mô tả cách hệ thống ra quyết định ở những chỗ dễ
 |---|---|
 | Một transaction | Cập nhật tồn, ghi sổ giao dịch và cập nhật chứng từ nằm trong cùng một `@Transactional`. Lỗi ở bất kỳ bước nào thì hoàn tác toàn bộ |
 | Khóa theo thứ tự cố định | Khi một thao tác chạm nhiều dòng tồn (chuyển vị trí, soạn hàng), khóa các dòng theo thứ tự `id` tăng dần bằng `PESSIMISTIC_WRITE`, để hai thao tác ngược chiều không gây deadlock |
-| `@Version` là lớp bảo vệ thứ hai | Bắt `OptimisticLockException`, tự thử lại tối đa 3 lần rồi mới trả `409 VERSION_CONFLICT` |
+| `@Version` là lớp bảo vệ thứ hai | Dòng tồn đã đọc (không khóa) trước đó trong cùng transaction mà bị người khác sửa thì Hibernate báo lệch version khi khóa. Lớp `TxRetry` chạy lại cả transaction tối đa 3 lần (cả khi PostgreSQL báo deadlock), rồi mới trả `409 VERSION_CONFLICT` |
+| Tạo dòng tồn an toàn khi chạy song song | Dòng mới được tạo bằng `INSERT … ON CONFLICT DO NOTHING` trên ràng buộc `NULLS NOT DISTINCT`, nên hai người cùng nhận hàng vào một tổ hợp mới vẫn chỉ ra một dòng |
+| Phạm vi kho | Mọi thao tác kiểm tra người dùng được gán vào kho (`user_warehouses`, ADMIN được mọi kho); sai thì `403 WAREHOUSE_FORBIDDEN`. Truy vấn tồn không ghi `warehouseId` thì chỉ trả các kho được gán |
 | Không bao giờ âm | `qty_on_hand ≥ 0`, `qty_reserved ≥ 0` và `qty_reserved ≤ qty_on_hand`. Vi phạm thì trả `422 INSUFFICIENT_STOCK` |
 | Tạo dòng tồn khi cần | Cộng tồn vào tổ hợp (vị trí, sản phẩm, lô, trạng thái) chưa có thì tạo dòng mới. Dòng về 0 vẫn giữ lại để truy vết; job dọn dẹp hằng tháng xóa dòng bằng 0 không còn tham chiếu |
 | Một giao dịch cho mỗi biến động | Mỗi lần thay đổi `qty_on_hand` hoặc trạng thái tồn sinh đúng một dòng `inventory_transactions`. Giữ hoặc nhả tồn (`qty_reserved`) không ghi sổ |
@@ -2977,7 +2996,7 @@ create index ix_audit_logs_user_id on audit_logs (user_id);
 
 | # | Hạng mục | Ghi chú |
 |---|---|---|
-| 1 | Module dữ liệu gốc còn lại (kho, khu, vị trí, đối tác, đơn vị quy đổi), rồi InventoryService | Bước tiếp theo; khung dự án đã xong (mục 5.4) |
+| 1 | Module nhập kho: phiếu nhập, nhận hàng bằng quét mã, QC, tác vụ cất hàng (mục 8.3, 8.4) | Bước tiếp theo; dữ liệu gốc và InventoryService đã xong (mục 5.4) |
 | 2 | Lưu refresh token và API key tích hợp | Cần bảng `refresh_tokens`, `api_clients`, `webhooks` (chưa có trong ERD) |
 | 3 | Cấu hình vị trí soạn hàng cố định | Bảng `pick_faces` (vị trí, sản phẩm, min, max), giai đoạn 3 (mục 8.11) |
 | 4 | Quản lý serial từng sản phẩm | Cờ `track_serial` đã có; bảng `serial_numbers` để giai đoạn sau |
@@ -3000,3 +3019,4 @@ create index ix_audit_logs_user_id on audit_logs (user_id);
 | 0.6 | 10/12/2026 | Thiết kế giao diện (mục 9): nguyên tắc, sơ đồ màn hình và bảng route Next.js, 3 mẫu trang, quy ước thành phần và màu trạng thái, wireframe dashboard, danh sách đơn xuất, chi tiết phiếu nhập, tra cứu tồn, 3 màn hình PDA, luồng màn hình soạn hàng, cấu trúc dự án Next.js, xác thực và realtime phía frontend |
 | 0.7 | 10/12/2026 | Đa ngôn ngữ tiếng Việt – tiếng Anh từ MVP (SYS-07, mục 9.9): phạm vi dịch, cách chọn ngôn ngữ, định dạng, quy ước khóa dịch, kiểm soát chất lượng; thêm cột `users.locale`, endpoint `PUT /auth/me/preferences`, quy ước `Accept-Language`. Chữ trong mọi sơ đồ, ERD và wireframe chuyển sang tiếng Anh; phần mô tả giữ tiếng Việt |
 | 0.8 | 10/12/2026 | Dựng khung dự án (mục 5.4): backend Spring Boot với entity sinh từ ERD, Flyway V1–V2, đăng nhập JWT, lỗi RFC 7807 song ngữ, API sản phẩm, `/lookups/enums`; frontend Next.js với next-intl vi/en, đăng nhập, danh sách sản phẩm; Docker Compose. Script DDL đã chạy thật trên PostgreSQL 16 |
+| 0.9 | 11/12/2026 | Triển khai API dữ liệu gốc (kho, khu, vị trí sinh hàng loạt, đối tác, đơn vị tính, danh mục, đơn vị quy đổi) và `InventoryService` với khóa theo thứ tự id, tự thử lại khi tranh chấp, phạm vi kho; API tra cứu tồn và sổ giao dịch. Bổ sung mã lỗi `IN_USE`, `INVALID_QUANTITY`, `BULK_LIMIT_EXCEEDED`, `INVALID_CREDENTIALS`, `ACCOUNT_LOCKED`, `UNSUPPORTED_LOCALE`, `MALFORMED_REQUEST`; thêm bảng tình trạng triển khai ở mục 5.4 |

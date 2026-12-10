@@ -104,7 +104,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </tr>
 </thead><tbody><tr>
 <td><strong>Phiên bản</strong></td>
-<td>0.8</td>
+<td>0.9</td>
 </tr>
 <tr>
 <td><strong>Cập nhật</strong></td>
@@ -116,7 +116,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </tr>
 <tr>
 <td><strong>Trạng thái</strong></td>
-<td>Đang thiết kế. Đã xong: phạm vi chức năng, kiến trúc, ERD, API, quy tắc nghiệp vụ, giao diện, đa ngôn ngữ, khung dự án (đăng nhập, sản phẩm). Đang làm: các module nghiệp vụ</td>
+<td>Đang thiết kế. Đã xong: phạm vi chức năng, kiến trúc, ERD, API, quy tắc nghiệp vụ, giao diện, đa ngôn ngữ, khung dự án, dữ liệu gốc, InventoryService. Đang làm: nhập kho</td>
 </tr>
 </tbody></table></div>
 <h2 id="1-tong-quan">1. Tổng quan</h2>
@@ -707,6 +707,38 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
   DDL --&gt; V{"Hibernate&lt;br/&gt;ddl-auto=validate"}
   J --&gt; V</pre>
 <p>Khi khởi động, Hibernate kiểm tra từng entity khớp với bảng do Flyway tạo; lệch là ứng dụng không chạy, nên ERD, DDL và code luôn đồng bộ. Khóa ngoại được ánh xạ thành cột id (<code>Long</code>), không dùng <code>@ManyToOne</code> giữa các module, để ranh giới module rõ ràng.</p>
+<p><strong>Tình trạng triển khai</strong></p>
+<div class="tw"><table class="stack"><thead><tr>
+<th>Phần</th>
+<th>Đã có</th>
+<th>Test</th>
+</tr>
+</thead><tbody><tr>
+<td>Đăng nhập, phân quyền, phạm vi kho</td>
+<td><code>/auth/login</code>, <code>/auth/me</code>, <code>/auth/me/preferences</code>; quyền trong JWT; kiểm tra kho được gán</td>
+<td>Có</td>
+</tr>
+<tr>
+<td>Dữ liệu gốc</td>
+<td>Sản phẩm, đơn vị quy đổi, đơn vị tính, danh mục (cây, chặn vòng lặp), đối tác, kho, khu, vị trí (sinh hàng loạt, quét mã, khóa/mở)</td>
+<td>Có</td>
+</tr>
+<tr>
+<td>Tồn kho</td>
+<td><code>InventoryService</code> (nhận, xuất, chuyển, đổi trạng thái, giữ, nhả); tra cứu tồn, tồn theo sản phẩm, theo vị trí, sổ giao dịch; chuyển vị trí và đổi trạng thái qua API</td>
+<td>Có, gồm chạy song song</td>
+</tr>
+<tr>
+<td>Nhập kho, xuất kho, tác vụ, kiểm kê</td>
+<td>Chưa</td>
+<td>—</td>
+</tr>
+<tr>
+<td>Giao diện web</td>
+<td>Đăng nhập, dashboard tạm, danh sách sản phẩm</td>
+<td>Build + lint</td>
+</tr>
+</tbody></table></div>
 <p><strong>Chạy ở máy dev</strong></p>
 <div class="tw"><table class="stack"><thead><tr>
 <th>Bước</th>
@@ -961,9 +993,29 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <td>Dữ liệu vào sai; <code>errors[]</code> liệt kê theo trường</td>
 </tr>
 <tr>
+<td>400</td>
+<td><code>MALFORMED_REQUEST</code></td>
+<td>Body không đọc được (JSON sai cú pháp, sai kiểu)</td>
+</tr>
+<tr>
+<td>400</td>
+<td><code>UNSUPPORTED_LOCALE</code></td>
+<td>Ngôn ngữ gửi lên không phải <code>vi</code> / <code>en</code></td>
+</tr>
+<tr>
 <td>401</td>
 <td><code>UNAUTHORIZED</code> / <code>TOKEN_EXPIRED</code></td>
 <td>Chưa đăng nhập / token hết hạn (frontend gọi refresh)</td>
+</tr>
+<tr>
+<td>401</td>
+<td><code>INVALID_CREDENTIALS</code></td>
+<td>Sai tên đăng nhập hoặc mật khẩu</td>
+</tr>
+<tr>
+<td>403</td>
+<td><code>ACCOUNT_LOCKED</code></td>
+<td>Tài khoản bị khóa</td>
 </tr>
 <tr>
 <td>403</td>
@@ -992,6 +1044,11 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </tr>
 <tr>
 <td>409</td>
+<td><code>IN_USE</code></td>
+<td>Xóa bản ghi còn được dữ liệu khác tham chiếu; nên ngừng dùng (<code>isActive=false</code>) thay vì xóa</td>
+</tr>
+<tr>
+<td>409</td>
 <td><code>INVALID_STATE</code></td>
 <td>Hành động không hợp lệ với trạng thái hiện tại (ví dụ giao đơn chưa đóng gói)</td>
 </tr>
@@ -999,6 +1056,16 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <td>422</td>
 <td><code>INSUFFICIENT_STOCK</code></td>
 <td>Không đủ tồn khả dụng để phân bổ hoặc chuyển</td>
+</tr>
+<tr>
+<td>422</td>
+<td><code>INVALID_QUANTITY</code></td>
+<td>Số lượng ≤ 0 hoặc quá 3 chữ số thập phân (mục 8.2)</td>
+</tr>
+<tr>
+<td>422</td>
+<td><code>BULK_LIMIT_EXCEEDED</code></td>
+<td>Sinh hàng loạt vượt giới hạn (vị trí: 5.000 bản ghi một lần)</td>
 </tr>
 <tr>
 <td>422</td>
@@ -1268,7 +1335,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <tr>
 <td>POST</td>
 <td><code>/locations/bulk</code></td>
-<td>Sinh hàng loạt theo dải: dãy A–C, kệ 01–10, tầng 1–4, ô 01–05</td>
+<td>Sinh hàng loạt theo dải: dãy A–C, kệ 01–10, tầng 1–4, ô 01–05. Mã dạng <code>A-01-02-03</code>; mã đã có thì bỏ qua; trả <code>{created, skipped}</code></td>
 <td><code>WAREHOUSE_MANAGE</code></td>
 <td>MD-05</td>
 </tr>
@@ -2342,7 +2409,15 @@ Idempotency-Key: 0b7e3a51-...
 </tr>
 <tr>
 <td><code>@Version</code> là lớp bảo vệ thứ hai</td>
-<td>Bắt <code>OptimisticLockException</code>, tự thử lại tối đa 3 lần rồi mới trả <code>409 VERSION_CONFLICT</code></td>
+<td>Dòng tồn đã đọc (không khóa) trước đó trong cùng transaction mà bị người khác sửa thì Hibernate báo lệch version khi khóa. Lớp <code>TxRetry</code> chạy lại cả transaction tối đa 3 lần (cả khi PostgreSQL báo deadlock), rồi mới trả <code>409 VERSION_CONFLICT</code></td>
+</tr>
+<tr>
+<td>Tạo dòng tồn an toàn khi chạy song song</td>
+<td>Dòng mới được tạo bằng <code>INSERT … ON CONFLICT DO NOTHING</code> trên ràng buộc <code>NULLS NOT DISTINCT</code>, nên hai người cùng nhận hàng vào một tổ hợp mới vẫn chỉ ra một dòng</td>
+</tr>
+<tr>
+<td>Phạm vi kho</td>
+<td>Mọi thao tác kiểm tra người dùng được gán vào kho (<code>user_warehouses</code>, ADMIN được mọi kho); sai thì <code>403 WAREHOUSE_FORBIDDEN</code>. Truy vấn tồn không ghi <code>warehouseId</code> thì chỉ trả các kho được gán</td>
 </tr>
 <tr>
 <td>Không bao giờ âm</td>
@@ -3534,8 +3609,8 @@ RETURNING last_value;</code></pre>
 </tr>
 </thead><tbody><tr>
 <td>1</td>
-<td>Module dữ liệu gốc còn lại (kho, khu, vị trí, đối tác, đơn vị quy đổi), rồi InventoryService</td>
-<td>Bước tiếp theo; khung dự án đã xong (mục 5.4)</td>
+<td>Module nhập kho: phiếu nhập, nhận hàng bằng quét mã, QC, tác vụ cất hàng (mục 8.3, 8.4)</td>
+<td>Bước tiếp theo; dữ liệu gốc và InventoryService đã xong (mục 5.4)</td>
 </tr>
 <tr>
 <td>2</td>
@@ -3628,6 +3703,11 @@ RETURNING last_value;</code></pre>
 <td>0.8</td>
 <td>10/12/2026</td>
 <td>Dựng khung dự án (mục 5.4): backend Spring Boot với entity sinh từ ERD, Flyway V1–V2, đăng nhập JWT, lỗi RFC 7807 song ngữ, API sản phẩm, <code>/lookups/enums</code>; frontend Next.js với next-intl vi/en, đăng nhập, danh sách sản phẩm; Docker Compose. Script DDL đã chạy thật trên PostgreSQL 16</td>
+</tr>
+<tr>
+<td>0.9</td>
+<td>11/12/2026</td>
+<td>Triển khai API dữ liệu gốc (kho, khu, vị trí sinh hàng loạt, đối tác, đơn vị tính, danh mục, đơn vị quy đổi) và <code>InventoryService</code> với khóa theo thứ tự id, tự thử lại khi tranh chấp, phạm vi kho; API tra cứu tồn và sổ giao dịch. Bổ sung mã lỗi <code>IN_USE</code>, <code>INVALID_QUANTITY</code>, <code>BULK_LIMIT_EXCEEDED</code>, <code>INVALID_CREDENTIALS</code>, <code>ACCOUNT_LOCKED</code>, <code>UNSUPPORTED_LOCALE</code>, <code>MALFORMED_REQUEST</code>; thêm bảng tình trạng triển khai ở mục 5.4</td>
 </tr>
 </tbody></table></div>
 
@@ -3968,7 +4048,7 @@ for(const x of T)for(const c of x.c){const d=fkOf(c);if(!d||d===x.n)continue;con
 const nFk=T.reduce((a,x)=>a+x.c.filter(c=>fkOf(c)).length,0);
 const esc=s=>String(s).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const aid=n=>'t-'+n.replace(/_/g,'-');
-document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.8</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>114</b>dòng endpoint</span>`;
+document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.9</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>114</b>dòng endpoint</span>`;
 
 /* ---------- diagram ---------- */
 const CW=240,BW=190,BH=30,GAP=12,X0=20,Y0=58;const pos={};

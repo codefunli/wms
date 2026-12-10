@@ -8,6 +8,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.MessageSource;
 import org.springframework.context.i18n.LocaleContextHolder;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -50,7 +51,7 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ProblemDetail handleValidation(MethodArgumentNotValidException ex) {
-        ProblemDetail pd = problem(ErrorCode.VALIDATION_FAILED, ex.getErrorCount());
+        ProblemDetail pd = problem(ErrorCode.VALIDATION_ERROR, ex.getErrorCount());
         List<Map<String, String>> errors = ex.getBindingResult().getFieldErrors().stream()
                 .map(fe -> Map.of(
                         "field", fe.getField(),
@@ -67,7 +68,14 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(OptimisticLockingFailureException.class)
     public ProblemDetail handleOptimisticLock(OptimisticLockingFailureException ex) {
-        return problem(ErrorCode.CONCURRENT_MODIFICATION);
+        return problem(ErrorCode.VERSION_CONFLICT);
+    }
+
+    /** Deleting a row that other rows still reference (FK violation). Unique violations are checked up front by services. */
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ProblemDetail handleIntegrity(DataIntegrityViolationException ex) {
+        log.warn("Integrity violation: {}", ex.getMostSpecificCause().getMessage());
+        return problem(ErrorCode.IN_USE);
     }
 
     @ExceptionHandler({AccessDeniedException.class, AuthorizationDeniedException.class})

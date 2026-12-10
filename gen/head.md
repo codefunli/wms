@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Phiên bản** | 0.8 |
+| **Phiên bản** | 0.9 |
 | **Cập nhật** | 10/12/2026 |
 | **Công nghệ** | Backend Spring Boot 3 (Java 21) · Frontend Next.js 15 · PostgreSQL 15+ |
-| **Trạng thái** | Đang thiết kế. Đã xong: phạm vi chức năng, kiến trúc, ERD, API, quy tắc nghiệp vụ, giao diện, đa ngôn ngữ, khung dự án (đăng nhập, sản phẩm). Đang làm: các module nghiệp vụ |
+| **Trạng thái** | Đang thiết kế. Đã xong: phạm vi chức năng, kiến trúc, ERD, API, quy tắc nghiệp vụ, giao diện, đa ngôn ngữ, khung dự án, dữ liệu gốc, InventoryService. Đang làm: nhập kho |
 
 ## Mục lục
 
@@ -345,6 +345,16 @@ flowchart LR
 ```
 
 Khi khởi động, Hibernate kiểm tra từng entity khớp với bảng do Flyway tạo; lệch là ứng dụng không chạy, nên ERD, DDL và code luôn đồng bộ. Khóa ngoại được ánh xạ thành cột id (`Long`), không dùng `@ManyToOne` giữa các module, để ranh giới module rõ ràng.
+
+**Tình trạng triển khai**
+
+| Phần | Đã có | Test |
+|---|---|---|
+| Đăng nhập, phân quyền, phạm vi kho | `/auth/login`, `/auth/me`, `/auth/me/preferences`; quyền trong JWT; kiểm tra kho được gán | Có |
+| Dữ liệu gốc | Sản phẩm, đơn vị quy đổi, đơn vị tính, danh mục (cây, chặn vòng lặp), đối tác, kho, khu, vị trí (sinh hàng loạt, quét mã, khóa/mở) | Có |
+| Tồn kho | `InventoryService` (nhận, xuất, chuyển, đổi trạng thái, giữ, nhả); tra cứu tồn, tồn theo sản phẩm, theo vị trí, sổ giao dịch; chuyển vị trí và đổi trạng thái qua API | Có, gồm chạy song song |
+| Nhập kho, xuất kho, tác vụ, kiểm kê | Chưa | — |
+| Giao diện web | Đăng nhập, dashboard tạm, danh sách sản phẩm | Build + lint |
 
 **Chạy ở máy dev**
 

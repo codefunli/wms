@@ -36,7 +36,7 @@ public class SecurityConfig {
                         .authenticationEntryPoint((req, res, ex) -> {
                             res.setStatus(401);
                             res.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
-                            mapper.writeValue(res.getOutputStream(), errors.problem(ErrorCode.UNAUTHENTICATED));
+                            mapper.writeValue(res.getOutputStream(), errors.problem(ErrorCode.UNAUTHORIZED));
                         })
                         .accessDeniedHandler((req, res, ex) -> {
                             res.setStatus(403);

@@ -5,25 +5,54 @@ const fs = require('fs');
 const path = require('path');
 
 const errors = {
-  VALIDATION_FAILED: ['Dữ liệu không hợp lệ', 'Có {0} trường không hợp lệ.', 'Invalid data', '{0} field(s) are invalid.'],
+  VALIDATION_ERROR: ['Dữ liệu không hợp lệ', 'Có {0} trường không hợp lệ.', 'Invalid data', '{0} field(s) are invalid.'],
   MALFORMED_REQUEST: ['Yêu cầu sai định dạng', 'Nội dung gửi lên không đọc được.', 'Malformed request', 'The request body could not be read.'],
-  UNAUTHENTICATED: ['Chưa đăng nhập', 'Phiên đăng nhập không hợp lệ hoặc đã hết hạn.', 'Not signed in', 'Your session is invalid or has expired.'],
+  UNAUTHORIZED: ['Chưa đăng nhập', 'Phiên đăng nhập không hợp lệ hoặc đã hết hạn.', 'Not signed in', 'Your session is invalid or has expired.'],
   INVALID_CREDENTIALS: ['Đăng nhập thất bại', 'Tên đăng nhập hoặc mật khẩu không đúng.', 'Sign-in failed', 'Incorrect username or password.'],
   ACCOUNT_LOCKED: ['Tài khoản bị khóa', 'Tài khoản đã bị khóa, liên hệ quản trị viên.', 'Account locked', 'This account is locked. Contact an administrator.'],
   FORBIDDEN: ['Không có quyền', 'Bạn không có quyền thực hiện thao tác này.', 'Access denied', 'You do not have permission to perform this action.'],
   NOT_FOUND: ['Không tìm thấy', 'Không tìm thấy {0} có id {1}.', 'Not found', '{0} with id {1} was not found.'],
   DUPLICATE_CODE: ['Mã đã tồn tại', 'Mã {0} đã được dùng.', 'Duplicate code', 'Code {0} is already in use.'],
-  CONCURRENT_MODIFICATION: ['Dữ liệu đã thay đổi', 'Dữ liệu vừa được người khác cập nhật, hãy tải lại và thử lại.', 'Data changed', 'Someone else just updated this record. Reload and try again.'],
+  VERSION_CONFLICT: ['Dữ liệu đã thay đổi', 'Dữ liệu vừa được người khác cập nhật, hãy tải lại và thử lại.', 'Data changed', 'Someone else just updated this record. Reload and try again.'],
   UNSUPPORTED_LOCALE: ['Ngôn ngữ không hỗ trợ', 'Ngôn ngữ {0} chưa được hỗ trợ (chỉ có vi, en).', 'Unsupported language', 'Language {0} is not supported (only vi, en).'],
+  WAREHOUSE_FORBIDDEN: ['Không được thao tác ở kho này', 'Bạn chưa được gán vào kho có id {0}.', 'Warehouse not allowed', 'You are not assigned to warehouse {0}.'],
+  BARCODE_NOT_FOUND: ['Không tìm thấy mã', 'Mã {0} không khớp với dữ liệu nào.', 'Code not found', 'Code {0} does not match any record.'],
+  INVALID_STATE: ['Trạng thái không phù hợp', '{0}', 'Invalid state', '{0}'],
+  IN_USE: ['Dữ liệu đang được dùng', 'Bản ghi đang được dữ liệu khác tham chiếu nên không xóa được. Hãy ngừng dùng thay vì xóa.', 'Record in use', 'Other records still reference this one, so it cannot be deleted. Deactivate it instead.'],
+  INSUFFICIENT_STOCK: ['Không đủ tồn khả dụng', 'SKU {0} cần {1}, khả dụng {2}.', 'Insufficient stock', 'SKU {0} needs {1}, available {2}.'],
+  INVALID_QUANTITY: ['Số lượng không hợp lệ', 'Số lượng {0} phải lớn hơn 0 và có tối đa 3 chữ số thập phân.', 'Invalid quantity', 'Quantity {0} must be greater than 0 with at most 3 decimal places.'],
+  LOCATION_BLOCKED: ['Vị trí bị khóa', 'Vị trí {0} đang bị khóa.', 'Location blocked', 'Location {0} is blocked.'],
+  LOT_REQUIRED: ['Thiếu số lô', 'SKU {0} quản lý theo lô, cần nhập số lô.', 'Lot required', 'SKU {0} is lot-tracked; a lot is required.'],
+  BULK_LIMIT_EXCEEDED: ['Quá số lượng cho phép', 'Yêu cầu sinh {0} bản ghi, tối đa {1}.', 'Too many records', 'The request would create {0} records; the limit is {1}.'],
   INTERNAL_ERROR: ['Lỗi hệ thống', 'Đã có lỗi xảy ra, vui lòng thử lại sau.', 'System error', 'Something went wrong. Please try again later.'],
 };
 // Entity names used in NOT_FOUND details
-const entities = { product: ['sản phẩm', 'Product'], uom: ['đơn vị tính', 'Unit of measure'] };
+const entities = {
+  product: ['sản phẩm', 'Product'], uom: ['đơn vị tính', 'Unit of measure'], category: ['danh mục', 'Category'],
+  partner: ['đối tác', 'Partner'], warehouse: ['kho', 'Warehouse'], zone: ['khu', 'Zone'], location: ['vị trí', 'Location'],
+  lot: ['lô', 'Lot'], balance: ['dòng tồn', 'Stock row'],
+};
+// Texts used inside INVALID_STATE details
+const states = {
+  'state.zoneOtherWarehouse': ['Khu {0} không thuộc kho {1}.', 'Zone {0} does not belong to warehouse {1}.'],
+  'state.locationOtherWarehouse': ['Vị trí {0} không thuộc kho {1}.', 'Location {0} does not belong to warehouse {1}.'],
+  'state.lotOtherProduct': ['Lô {0} không thuộc sản phẩm {1}.', 'Lot {0} does not belong to product {1}.'],
+  'state.sameStockKey': ['Nguồn và đích giống nhau.', 'Source and destination are the same.'],
+  'state.categoryCycle': ['Danh mục cha tạo thành vòng lặp.', 'The parent category would create a cycle.'],
+  'state.reserveExceedsOnHand': ['Số đã giữ ({0}) sẽ vượt số tồn thực tế.', 'Reserved quantity ({0}) would exceed on-hand.'],
+  'state.releaseExceedsReserved': ['Chỉ đang giữ {0}, không nhả được {1}.', 'Only {0} is reserved; cannot release {1}.'],
+  'state.baseUomFactor': ['Đơn vị cơ sở phải có hệ số 1.', 'The base unit must have factor 1.'],
+};
 // Bean Validation messages; {1}, {2} are constraint attributes in alphabetical order
 const validation = {
   NotBlank: ['Không được để trống', 'Must not be blank'],
   NotNull: ['Bắt buộc nhập', 'Required'],
   Size: ['Độ dài tối đa {1} ký tự', 'At most {1} characters'],
+  Positive: ['Phải lớn hơn 0', 'Must be greater than 0'],
+  Min: ['Phải lớn hơn hoặc bằng {1}', 'Must be at least {1}'],
+  Max: ['Phải nhỏ hơn hoặc bằng {1}', 'Must be at most {1}'],
+  Pattern: ['Sai định dạng', 'Invalid format'],
+  Email: ['Email không hợp lệ', 'Invalid email'],
   PositiveOrZero: ['Phải là số không âm', 'Must be zero or positive'],
   DecimalMin: ['Phải lớn hơn hoặc bằng {2}', 'Must be at least {2}'],
 };
@@ -71,6 +100,8 @@ const build = lang => {
   }
   out.push('', '# Entity names');
   for (const [k, v] of Object.entries(entities)) out.push(`entity.${k}=${v[L]}`);
+  out.push('', '# State messages');
+  for (const [k, v] of Object.entries(states)) out.push(`${k}=${esc(v[L])}`);
   out.push('', '# Bean Validation');
   for (const [k, v] of Object.entries(validation)) out.push(`${k}=${esc(v[L])}`);
   out.push('', '# Enum labels');
@@ -83,6 +114,9 @@ const build = lang => {
   if (missing.length) throw new Error(`Missing ${lang} labels: ${missing.join(', ')}`);
   return out.join('\n') + '\n';
 };
+const codes = fs.readFileSync('backend/src/main/java/com/wms/common/error/ErrorCode.java', 'utf8').match(/^    ([A-Z_]+)\(/gm).map(c => c.trim().slice(0, -1));
+const noText = codes.filter(c => !errors[c]);
+if (noText.length) throw new Error('ErrorCode without texts: ' + noText.join(', '));
 const dir = 'backend/src/main/resources';
 fs.writeFileSync(`${dir}/messages_vi.properties`, build('vi'));
 fs.writeFileSync(`${dir}/messages_en.properties`, build('en'));
