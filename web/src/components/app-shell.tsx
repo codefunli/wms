@@ -39,6 +39,7 @@ const MENU: Group[] = [
     { key: "abc", href: "/master/abc", perm: "MASTER_VIEW", ready: true },
     { key: "strategies", href: "/master/strategies", perm: "MASTER_VIEW", ready: true },
   ] },
+  { key: "reportsGroup", items: [{ key: "reports", href: "/reports", perm: "REPORT_VIEW", ready: true }] },
   { key: "system", items: [
     { key: "users", href: "/system/users", perm: "USER_MANAGE" },
     { key: "settings", href: "/system/settings", perm: "SETTINGS_MANAGE" },

@@ -201,3 +201,26 @@ export type ReturnableLine = {
   lotNo?: string | null; shippedQty: number; returnedQty: number; returnableQty: number;
 };
 export type ShippedOrder = { id: number; orderNo: string; customerId?: number | null; customerName?: string | null; shippedAt?: string | null };
+
+// ---------- reports (RPT-01 … RPT-05)
+export type DashboardSummary = {
+  today: string;
+  stock: { skus: number; onHand: number; available: number };
+  occupancy: { used: number; total: number; percent: number | null };
+  inbound: { openOrders: number; expectedToday: number; openReceipts: number; qcPending: number; receivedToday: number };
+  outbound: { byStatus: Record<string, number>; dueToday: number; overdue: number; shippedToday: number };
+  openTasks: Record<string, number>;
+  alerts: { lowStock: number; expiring: number; expired: number };
+  control: { countsOpen: number; adjustmentsPending: number; returnsOpen: number };
+  trend: { date: string; in: number; out: number }[];
+};
+export type ReportColumnType = "TEXT" | "CODE" | "QTY" | "INT" | "PERCENT" | "DATE" | "DATETIME" | "DECIMAL";
+export type ReportResult = {
+  code: string;
+  title: string;
+  subtitle: string;
+  columns: { key: string; label: string; type: ReportColumnType }[];
+  rows: (string | number | null)[][];
+  summary: { key: string; label: string; value: string | number | null; type: ReportColumnType }[];
+};
+export type ReportInfo = { code: string; title: string; description: string };

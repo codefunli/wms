@@ -104,7 +104,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </tr>
 </thead><tbody><tr>
 <td><strong>Phiên bản</strong></td>
-<td>0.15</td>
+<td>0.16</td>
 </tr>
 <tr>
 <td><strong>Cập nhật</strong></td>
@@ -2161,9 +2161,16 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </thead><tbody><tr>
 <td>GET</td>
 <td><code>/dashboard/summary?warehouseId=</code></td>
-<td>Các chỉ số dashboard</td>
+<td>Các chỉ số dashboard: tồn, lấp đầy vị trí, nhập / xuất trong ngày, đơn theo trạng thái, tác vụ mở, cảnh báo, việc chờ duyệt, xu hướng 14 ngày (mục 8.18)</td>
 <td><code>REPORT_VIEW</code></td>
 <td>RPT-01</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/reports</code></td>
+<td>Danh mục báo cáo (mã, tên, mô tả theo ngôn ngữ)</td>
+<td><code>REPORT_VIEW</code></td>
+<td>RPT-02 … 04</td>
 </tr>
 <tr>
 <td>GET</td>
@@ -2175,35 +2182,35 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <tr>
 <td>GET</td>
 <td><code>/reports/abc</code></td>
-<td>Phân loại ABC theo số lượng hoặc lượt xuất</td>
+<td>Phân loại ABC theo lượt soạn hàng (nhóm tính được, nhóm ghi đè)</td>
 <td><code>REPORT_VIEW</code></td>
 <td>RPT-03</td>
 </tr>
 <tr>
 <td>GET</td>
 <td><code>/reports/expiring</code></td>
-<td>Hàng sắp hết hạn (<code>days</code>)</td>
+<td>Hàng sắp hết hạn (<code>days</code>, mặc định 30)</td>
 <td><code>REPORT_VIEW</code></td>
 <td>RPT-03</td>
 </tr>
 <tr>
 <td>GET</td>
 <td><code>/reports/slow-moving</code></td>
-<td>Hàng không xuất trong <code>days</code> ngày</td>
+<td>Hàng không soạn trong <code>days</code> ngày (mặc định 90)</td>
 <td><code>REPORT_VIEW</code></td>
 <td>RPT-03</td>
 </tr>
 <tr>
 <td>GET</td>
 <td><code>/reports/inventory-accuracy</code></td>
-<td>Độ chính xác tồn kho sau kiểm kê</td>
+<td>Độ chính xác tồn kho theo phiếu kiểm kê hoàn tất trong kỳ</td>
 <td><code>REPORT_VIEW</code></td>
 <td>RPT-04</td>
 </tr>
 <tr>
 <td>GET</td>
 <td><code>/reports/on-time-shipping</code></td>
-<td>Tỷ lệ giao đúng hạn</td>
+<td>Tỷ lệ giao đúng hạn và tỷ lệ đáp ứng theo khách hàng</td>
 <td><code>REPORT_VIEW</code></td>
 <td>RPT-04</td>
 </tr>
@@ -2236,7 +2243,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <td>SYS-07</td>
 </tr>
 </tbody></table></div>
-<p>Mọi endpoint báo cáo nhận thêm <code>format=xlsx|pdf</code> để xuất file (RPT-05).</p>
+<p>Mọi báo cáo nhận <code>warehouseId</code> (bắt buộc), <code>fromDate</code> / <code>toDate</code> (mặc định 30 ngày gần nhất, tính theo giờ Việt Nam, cả hai ngày đều được tính) và <code>format=json|xlsx|pdf</code> (RPT-05). Kết quả JSON có dạng bảng chung: <code>title</code>, <code>subtitle</code>, <code>columns[]</code> (<code>key</code>, <code>label</code>, <code>type</code> = <code>TEXT</code> / <code>CODE</code> / <code>QTY</code> / <code>INT</code> / <code>PERCENT</code> / <code>DATE</code> / <code>DATETIME</code> / <code>DECIMAL</code>), <code>rows[][]</code> và <code>summary[]</code>; nhãn đã dịch theo <code>Accept-Language</code>. File trả về với <code>Content-Disposition: attachment</code>, tên <code>&lt;mã báo cáo&gt;-&lt;mã kho&gt;-&lt;yyyymmdd&gt;.xlsx|pdf</code>. Kỳ sai (từ ngày sau đến ngày) → 409 <code>INVALID_STATE</code>; mã báo cáo không có → 404.</p>
 <h4 id="748-realtime-websocket-stomp">7.4.8. Realtime (WebSocket / STOMP)</h4>
 <p>Kết nối <code>wss://&lt;host&gt;/ws</code> (STOMP), xác thực bằng access token trong header <code>CONNECT</code>.</p>
 <div class="tw"><table class="stack"><thead><tr>
@@ -3753,6 +3760,47 @@ RETURNING last_value;</code></pre>
 <blockquote>
 <p>Hủy bỏ và trả nhà cung cấp trừ tồn ngay khi đóng phiếu, không qua phiếu điều chỉnh có duyệt (mục 8.10): quyền <code>RETURN_EDIT</code> đã là người chịu trách nhiệm kiểm tra hàng trả. Việc lập phiếu xuất trả nhà cung cấp và chứng từ hủy hàng thuộc ERP.</p>
 </blockquote>
+<h3 id="818-bao-cao-va-dashboard">8.18. Báo cáo và dashboard</h3>
+<p>Mọi báo cáo chạy trên một kho và một kỳ <code>[fromDate, toDate]</code>; ranh giới ngày theo giờ Việt Nam (Asia/Ho_Chi_Minh). Số lượng luôn theo đơn vị cơ sở. Báo cáo đọc trực tiếp sổ giao dịch và chứng từ, không có bảng tổng hợp riêng.</p>
+<div class="tw"><table class="stack"><thead><tr>
+<th>Báo cáo</th>
+<th>Cách tính</th>
+</tr>
+</thead><tbody><tr>
+<td>Nhập – xuất – tồn (RPT-02)</td>
+<td>Chỉ tính các dòng sổ <strong>đi qua ranh giới kho</strong>: không có vị trí nguồn là nhập (+), không có vị trí đích là xuất (−). Chuyển vị trí, soạn hàng, đổi trạng thái không làm đổi tồn của kho. Tồn đầu kỳ = tổng trước <code>fromDate</code>; các cột trong kỳ: nhận hàng (<code>RECEIPT</code>), khách trả (<code>RETURN</code>), điều chỉnh tăng / giảm (<code>ADJUST_IN</code> / <code>ADJUST_OUT</code>), xuất giao (<code>SHIP</code>); tồn cuối kỳ = đầu kỳ + nhập − xuất. Nhóm theo sản phẩm hoặc danh mục</td>
+</tr>
+<tr>
+<td>ABC (RPT-03)</td>
+<td>Đọc kết quả phân loại gần nhất (<code>product_abc</code>, mục 8.6): lượt soạn, số lượng soạn, tỷ trọng cộng dồn, nhóm tính được, nhóm ghi đè, nhóm áp dụng</td>
+</tr>
+<tr>
+<td>Sắp hết hạn, chậm luân chuyển (RPT-03)</td>
+<td>Dùng cùng quy tắc với cảnh báo tồn (INV-08): lô còn tồn hết hạn trong <code>days</code> ngày (mặc định 30, gồm cả lô đã hết hạn); sản phẩm còn tồn không được soạn trong <code>days</code> ngày (mặc định 90)</td>
+</tr>
+<tr>
+<td>Độ chính xác tồn kho (RPT-04)</td>
+<td>Theo phiếu kiểm kê <code>COMPLETED</code> trong kỳ: tỷ lệ dòng khớp = dòng lệch 0 / tổng dòng; độ chính xác số lượng = 1 − Σ</td>
+</tr>
+<tr>
+<td>Giao hàng đúng hạn (RPT-04)</td>
+<td>Đơn <code>SHIPPED</code> có ngày giao (lần giao cuối của các kiện) trong kỳ, theo khách hàng. Đúng hạn khi ngày giao ≤ <code>required_date</code>; đơn không có ngày yêu cầu không tính vào tỷ lệ. Tỷ lệ đáp ứng = SL giao / SL đặt, SL đặt quy về đơn vị cơ sở</td>
+</tr>
+<tr>
+<td>Năng suất nhân viên (RPT-04)</td>
+<td>Tác vụ <code>DONE</code> hoàn tất trong kỳ, theo người và loại tác vụ: số tác vụ, số lượng, thời gian trung bình (bắt đầu → hoàn tất), số giờ làm, tác vụ mỗi giờ</td>
+</tr>
+</tbody></table></div>
+<p><strong>Dashboard (RPT-01)</strong> của kho đang làm việc, tự làm mới mỗi phút:</p>
+<ul>
+<li>Tồn: số mã hàng có tồn, tổng tồn, tồn khả dụng (<code>AVAILABLE</code> trừ phần đã giữ).</li>
+<li>Lấp đầy vị trí: số vị trí lưu trữ có hàng / tổng vị trí lưu trữ (không tính khu nhận, khu tập kết, khu giao và vị trí <code>DOCK</code>).</li>
+<li>Nhập: phiếu nhập đang mở, dự kiến hôm nay, phiên nhận đang làm, dòng chờ QC, số lượng nhận hôm nay.</li>
+<li>Xuất: số đơn theo trạng thái đang xử lý, hạn hôm nay, quá hạn, số đơn đã giao hôm nay.</li>
+<li>Tác vụ mở theo loại; cảnh báo sắp hết hàng, sắp hết hạn (30 ngày), đã hết hạn; việc chờ xử lý (kiểm kê đang làm, điều chỉnh chờ duyệt, phiếu trả hàng đang mở).</li>
+<li>Biểu đồ cột 14 ngày: nhập (<code>RECEIPT</code> + <code>RETURN</code>) và xuất (<code>SHIP</code>) theo ngày, kèm bảng số liệu.</li>
+</ul>
+<p><strong>Xuất file (RPT-05)</strong>: Excel giữ số và ngày thật (định dạng số, dòng tiêu đề cố định, bộ lọc) để phân tích tiếp; PDF khổ A4 ngang, tiêu đề bảng lặp lại mỗi trang, chân trang ghi người lập và thời điểm lập.</p>
 
 <h2 id="9-thiet-ke-giao-dien">9. Thiết kế giao diện</h2>
 <h3 id="91-nguyen-tac">9.1. Nguyên tắc</h3>
@@ -4471,6 +4519,11 @@ RETURNING last_value;</code></pre>
 <td>Trả hàng (RMA): lập phiếu theo đơn đã giao (số còn được trả theo dòng và lô) hoặc không có đơn gốc; nhận trên PDA vào khu nhận / cách ly với trạng thái <code>QUARANTINE</code>, hàng ngoài yêu cầu, hủy lần nhận; kiểm tra tách từng dòng theo tình trạng và cách xử lý (bảng mới <code>return_line_results</code>); đóng phiếu nhập lại kho kèm tác vụ cất hàng, hủy bỏ, trả NCC. Lỗi <code>RETURN_EXCEEDS_SHIPPED</code>. Flyway V8. Giao diện web và PDA (mục 8.17)</td>
 </tr>
 <tr>
+<td>0.16</td>
+<td>12/12/2026</td>
+<td>Báo cáo: dashboard kho (tồn, lấp đầy vị trí, việc chờ, xu hướng nhập / xuất 14 ngày); nhập – xuất – tồn theo sản phẩm hoặc danh mục, ABC, sắp hết hạn, chậm luân chuyển, độ chính xác tồn kho, giao hàng đúng hạn, năng suất nhân viên; xuất Excel và PDF; endpoint <code>GET /reports</code> (mục 8.18, 7.4.7)</td>
+</tr>
+<tr>
 <td>0.14</td>
 <td>12/12/2026</td>
 <td>Tồn kho, kiểm kê và điều chỉnh: tra cứu tồn theo sản phẩm / vị trí, sổ giao dịch, cảnh báo sắp hết hàng / sắp hết hạn / chậm luân chuyển; phiếu kiểm kê <code>FULL</code> / <code>CYCLE</code> (theo ABC, ưu tiên vị trí lâu chưa kiểm) / <code>SPOT</code>, kiểm mù, tác vụ <code>COUNT</code> theo vị trí, đếm trên PDA, chênh lệch tính cả biến động sau khi chụp số, đếm lại, tự duyệt chênh lệch nhỏ, khóa vị trí đang kiểm; phiếu điều chỉnh có duyệt hai người (<code>APPROVAL_SELF</code>); kiểm đột xuất tự động sau khi báo thiếu, nhả <code>HOLD</code> khi đếm thấy hàng. Flyway V7 (phạm vi kiểm kê, <code>started_at</code>, <code>recount_no</code>, <code>reject_reason</code>). Giao diện web và PDA (mục 8.7, 8.10, 8.13)</td>
@@ -4907,7 +4960,7 @@ for(const x of T)for(const c of x.c){const d=fkOf(c);if(!d||d===x.n)continue;con
 const nFk=T.reduce((a,x)=>a+x.c.filter(c=>fkOf(c)).length,0);
 const esc=s=>String(s).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const aid=n=>'t-'+n.replace(/_/g,'-');
-document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.15</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>147</b>dòng endpoint</span>`;
+document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.16</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>148</b>dòng endpoint</span>`;
 
 /* ---------- diagram ---------- */
 const CW=240,BW=190,BH=30,GAP=12,X0=20,Y0=58;const pos={};

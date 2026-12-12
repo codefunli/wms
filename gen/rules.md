@@ -583,3 +583,26 @@ stateDiagram-v2
 
 > Hủy bỏ và trả nhà cung cấp trừ tồn ngay khi đóng phiếu, không qua phiếu điều chỉnh có duyệt (mục 8.10): quyền `RETURN_EDIT` đã là người chịu trách nhiệm kiểm tra hàng trả. Việc lập phiếu xuất trả nhà cung cấp và chứng từ hủy hàng thuộc ERP.
 
+### 8.18. Báo cáo và dashboard
+
+Mọi báo cáo chạy trên một kho và một kỳ `[fromDate, toDate]`; ranh giới ngày theo giờ Việt Nam (Asia/Ho_Chi_Minh). Số lượng luôn theo đơn vị cơ sở. Báo cáo đọc trực tiếp sổ giao dịch và chứng từ, không có bảng tổng hợp riêng.
+
+| Báo cáo | Cách tính |
+|---|---|
+| Nhập – xuất – tồn (RPT-02) | Chỉ tính các dòng sổ **đi qua ranh giới kho**: không có vị trí nguồn là nhập (+), không có vị trí đích là xuất (−). Chuyển vị trí, soạn hàng, đổi trạng thái không làm đổi tồn của kho. Tồn đầu kỳ = tổng trước `fromDate`; các cột trong kỳ: nhận hàng (`RECEIPT`), khách trả (`RETURN`), điều chỉnh tăng / giảm (`ADJUST_IN` / `ADJUST_OUT`), xuất giao (`SHIP`); tồn cuối kỳ = đầu kỳ + nhập − xuất. Nhóm theo sản phẩm hoặc danh mục |
+| ABC (RPT-03) | Đọc kết quả phân loại gần nhất (`product_abc`, mục 8.6): lượt soạn, số lượng soạn, tỷ trọng cộng dồn, nhóm tính được, nhóm ghi đè, nhóm áp dụng |
+| Sắp hết hạn, chậm luân chuyển (RPT-03) | Dùng cùng quy tắc với cảnh báo tồn (INV-08): lô còn tồn hết hạn trong `days` ngày (mặc định 30, gồm cả lô đã hết hạn); sản phẩm còn tồn không được soạn trong `days` ngày (mặc định 90) |
+| Độ chính xác tồn kho (RPT-04) | Theo phiếu kiểm kê `COMPLETED` trong kỳ: tỷ lệ dòng khớp = dòng lệch 0 / tổng dòng; độ chính xác số lượng = 1 − Σ|lệch| / Σ số trên sổ |
+| Giao hàng đúng hạn (RPT-04) | Đơn `SHIPPED` có ngày giao (lần giao cuối của các kiện) trong kỳ, theo khách hàng. Đúng hạn khi ngày giao ≤ `required_date`; đơn không có ngày yêu cầu không tính vào tỷ lệ. Tỷ lệ đáp ứng = SL giao / SL đặt, SL đặt quy về đơn vị cơ sở |
+| Năng suất nhân viên (RPT-04) | Tác vụ `DONE` hoàn tất trong kỳ, theo người và loại tác vụ: số tác vụ, số lượng, thời gian trung bình (bắt đầu → hoàn tất), số giờ làm, tác vụ mỗi giờ |
+
+**Dashboard (RPT-01)** của kho đang làm việc, tự làm mới mỗi phút:
+
+- Tồn: số mã hàng có tồn, tổng tồn, tồn khả dụng (`AVAILABLE` trừ phần đã giữ).
+- Lấp đầy vị trí: số vị trí lưu trữ có hàng / tổng vị trí lưu trữ (không tính khu nhận, khu tập kết, khu giao và vị trí `DOCK`).
+- Nhập: phiếu nhập đang mở, dự kiến hôm nay, phiên nhận đang làm, dòng chờ QC, số lượng nhận hôm nay.
+- Xuất: số đơn theo trạng thái đang xử lý, hạn hôm nay, quá hạn, số đơn đã giao hôm nay.
+- Tác vụ mở theo loại; cảnh báo sắp hết hàng, sắp hết hạn (30 ngày), đã hết hạn; việc chờ xử lý (kiểm kê đang làm, điều chỉnh chờ duyệt, phiếu trả hàng đang mở).
+- Biểu đồ cột 14 ngày: nhập (`RECEIPT` + `RETURN`) và xuất (`SHIP`) theo ngày, kèm bảng số liệu.
+
+**Xuất file (RPT-05)**: Excel giữ số và ngày thật (định dạng số, dòng tiêu đề cố định, bộ lọc) để phân tích tiếp; PDF khổ A4 ngang, tiêu đề bảng lặp lại mỗi trang, chân trang ghi người lập và thời điểm lập.

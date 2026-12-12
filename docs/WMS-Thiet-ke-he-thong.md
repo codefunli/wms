@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Phiên bản** | 0.15 |
+| **Phiên bản** | 0.16 |
 | **Cập nhật** | 12/12/2026 |
 | **Công nghệ** | Backend Spring Boot 3 (Java 21) · Frontend Next.js 15 · PostgreSQL 15+ |
 | **Trạng thái** | Đang triển khai. Đã xong: thiết kế, khung dự án, dữ liệu gốc, InventoryService, nhập kho (API và giao diện web + PDA), phân loại ABC, in nhãn GS1-128, chống gửi trùng, xuất kho (phân bổ, đợt soạn, soạn hàng, đóng gói, giao hàng; giao diện web + PDA). Tiếp theo: tồn kho, kiểm kê và điều chỉnh |
@@ -1505,19 +1505,20 @@ Ký hiệu cột **Mã CN** là mã chức năng ở mục 3. Đường dẫn đ
 
 | Method | Path | Mô tả | Quyền | Mã CN |
 |---|---|---|---|---|
-| GET | `/dashboard/summary?warehouseId=` | Các chỉ số dashboard | `REPORT_VIEW` | RPT-01 |
+| GET | `/dashboard/summary?warehouseId=` | Các chỉ số dashboard: tồn, lấp đầy vị trí, nhập / xuất trong ngày, đơn theo trạng thái, tác vụ mở, cảnh báo, việc chờ duyệt, xu hướng 14 ngày (mục 8.18) | `REPORT_VIEW` | RPT-01 |
+| GET | `/reports` | Danh mục báo cáo (mã, tên, mô tả theo ngôn ngữ) | `REPORT_VIEW` | RPT-02 … 04 |
 | GET | `/reports/stock-movement` | Nhập – xuất – tồn theo kỳ (`fromDate`, `toDate`, `groupBy=product\|category`) | `REPORT_VIEW` | RPT-02 |
-| GET | `/reports/abc` | Phân loại ABC theo số lượng hoặc lượt xuất | `REPORT_VIEW` | RPT-03 |
-| GET | `/reports/expiring` | Hàng sắp hết hạn (`days`) | `REPORT_VIEW` | RPT-03 |
-| GET | `/reports/slow-moving` | Hàng không xuất trong `days` ngày | `REPORT_VIEW` | RPT-03 |
-| GET | `/reports/inventory-accuracy` | Độ chính xác tồn kho sau kiểm kê | `REPORT_VIEW` | RPT-04 |
-| GET | `/reports/on-time-shipping` | Tỷ lệ giao đúng hạn | `REPORT_VIEW` | RPT-04 |
+| GET | `/reports/abc` | Phân loại ABC theo lượt soạn hàng (nhóm tính được, nhóm ghi đè) | `REPORT_VIEW` | RPT-03 |
+| GET | `/reports/expiring` | Hàng sắp hết hạn (`days`, mặc định 30) | `REPORT_VIEW` | RPT-03 |
+| GET | `/reports/slow-moving` | Hàng không soạn trong `days` ngày (mặc định 90) | `REPORT_VIEW` | RPT-03 |
+| GET | `/reports/inventory-accuracy` | Độ chính xác tồn kho theo phiếu kiểm kê hoàn tất trong kỳ | `REPORT_VIEW` | RPT-04 |
+| GET | `/reports/on-time-shipping` | Tỷ lệ giao đúng hạn và tỷ lệ đáp ứng theo khách hàng | `REPORT_VIEW` | RPT-04 |
 | GET | `/reports/productivity` | Năng suất theo nhân viên, loại tác vụ | `REPORT_VIEW` | RPT-04, TSK-05 |
 | GET | `/audit-logs` | Nhật ký; lọc `userId`, `entityType`, `entityId`, `fromDate`, `toDate` | `AUDIT_VIEW` | SYS-03 |
 | GET / PUT | `/settings` | Cấu hình (chiến lược xuất mặc định, ngưỡng nhận vượt, ngày cảnh báo hết hạn…) | `SETTINGS_MANAGE` | SYS-04 |
 | GET | `/lookups/enums` | Toàn bộ danh sách giá trị trạng thái và loại, kèm nhãn theo `Accept-Language` | đã đăng nhập | SYS-07 |
 
-Mọi endpoint báo cáo nhận thêm `format=xlsx|pdf` để xuất file (RPT-05).
+Mọi báo cáo nhận `warehouseId` (bắt buộc), `fromDate` / `toDate` (mặc định 30 ngày gần nhất, tính theo giờ Việt Nam, cả hai ngày đều được tính) và `format=json|xlsx|pdf` (RPT-05). Kết quả JSON có dạng bảng chung: `title`, `subtitle`, `columns[]` (`key`, `label`, `type` = `TEXT` / `CODE` / `QTY` / `INT` / `PERCENT` / `DATE` / `DATETIME` / `DECIMAL`), `rows[][]` và `summary[]`; nhãn đã dịch theo `Accept-Language`. File trả về với `Content-Disposition: attachment`, tên `<mã báo cáo>-<mã kho>-<yyyymmdd>.xlsx|pdf`. Kỳ sai (từ ngày sau đến ngày) → 409 `INVALID_STATE`; mã báo cáo không có → 404.
 
 #### 7.4.8. Realtime (WebSocket / STOMP)
 
@@ -2367,6 +2368,29 @@ stateDiagram-v2
 
 > Hủy bỏ và trả nhà cung cấp trừ tồn ngay khi đóng phiếu, không qua phiếu điều chỉnh có duyệt (mục 8.10): quyền `RETURN_EDIT` đã là người chịu trách nhiệm kiểm tra hàng trả. Việc lập phiếu xuất trả nhà cung cấp và chứng từ hủy hàng thuộc ERP.
 
+### 8.18. Báo cáo và dashboard
+
+Mọi báo cáo chạy trên một kho và một kỳ `[fromDate, toDate]`; ranh giới ngày theo giờ Việt Nam (Asia/Ho_Chi_Minh). Số lượng luôn theo đơn vị cơ sở. Báo cáo đọc trực tiếp sổ giao dịch và chứng từ, không có bảng tổng hợp riêng.
+
+| Báo cáo | Cách tính |
+|---|---|
+| Nhập – xuất – tồn (RPT-02) | Chỉ tính các dòng sổ **đi qua ranh giới kho**: không có vị trí nguồn là nhập (+), không có vị trí đích là xuất (−). Chuyển vị trí, soạn hàng, đổi trạng thái không làm đổi tồn của kho. Tồn đầu kỳ = tổng trước `fromDate`; các cột trong kỳ: nhận hàng (`RECEIPT`), khách trả (`RETURN`), điều chỉnh tăng / giảm (`ADJUST_IN` / `ADJUST_OUT`), xuất giao (`SHIP`); tồn cuối kỳ = đầu kỳ + nhập − xuất. Nhóm theo sản phẩm hoặc danh mục |
+| ABC (RPT-03) | Đọc kết quả phân loại gần nhất (`product_abc`, mục 8.6): lượt soạn, số lượng soạn, tỷ trọng cộng dồn, nhóm tính được, nhóm ghi đè, nhóm áp dụng |
+| Sắp hết hạn, chậm luân chuyển (RPT-03) | Dùng cùng quy tắc với cảnh báo tồn (INV-08): lô còn tồn hết hạn trong `days` ngày (mặc định 30, gồm cả lô đã hết hạn); sản phẩm còn tồn không được soạn trong `days` ngày (mặc định 90) |
+| Độ chính xác tồn kho (RPT-04) | Theo phiếu kiểm kê `COMPLETED` trong kỳ: tỷ lệ dòng khớp = dòng lệch 0 / tổng dòng; độ chính xác số lượng = 1 − Σ|lệch| / Σ số trên sổ |
+| Giao hàng đúng hạn (RPT-04) | Đơn `SHIPPED` có ngày giao (lần giao cuối của các kiện) trong kỳ, theo khách hàng. Đúng hạn khi ngày giao ≤ `required_date`; đơn không có ngày yêu cầu không tính vào tỷ lệ. Tỷ lệ đáp ứng = SL giao / SL đặt, SL đặt quy về đơn vị cơ sở |
+| Năng suất nhân viên (RPT-04) | Tác vụ `DONE` hoàn tất trong kỳ, theo người và loại tác vụ: số tác vụ, số lượng, thời gian trung bình (bắt đầu → hoàn tất), số giờ làm, tác vụ mỗi giờ |
+
+**Dashboard (RPT-01)** của kho đang làm việc, tự làm mới mỗi phút:
+
+- Tồn: số mã hàng có tồn, tổng tồn, tồn khả dụng (`AVAILABLE` trừ phần đã giữ).
+- Lấp đầy vị trí: số vị trí lưu trữ có hàng / tổng vị trí lưu trữ (không tính khu nhận, khu tập kết, khu giao và vị trí `DOCK`).
+- Nhập: phiếu nhập đang mở, dự kiến hôm nay, phiên nhận đang làm, dòng chờ QC, số lượng nhận hôm nay.
+- Xuất: số đơn theo trạng thái đang xử lý, hạn hôm nay, quá hạn, số đơn đã giao hôm nay.
+- Tác vụ mở theo loại; cảnh báo sắp hết hàng, sắp hết hạn (30 ngày), đã hết hạn; việc chờ xử lý (kiểm kê đang làm, điều chỉnh chờ duyệt, phiếu trả hàng đang mở).
+- Biểu đồ cột 14 ngày: nhập (`RECEIPT` + `RETURN`) và xuất (`SHIP`) theo ngày, kèm bảng số liệu.
+
+**Xuất file (RPT-05)**: Excel giữ số và ngày thật (định dạng số, dòng tiêu đề cố định, bộ lọc) để phân tích tiếp; PDF khổ A4 ngang, tiêu đề bảng lặp lại mỗi trang, chân trang ghi người lập và thời điểm lập.
 ---
 
 ## 9. Thiết kế giao diện
@@ -3562,6 +3586,7 @@ create index ix_audit_logs_user_id on audit_logs (user_id);
 | 0.10 | 11/12/2026 | Triển khai module nhập kho (phiếu nhập, quét nhận, tạo lô, QC, hoàn tất lần nhận) và hàng đợi tác vụ với xác nhận cất hàng; gợi ý vị trí cất hàng theo mục 8.4. Lược đồ: thêm cột `version` (khóa lạc quan) cho các bảng chứng từ và `tasks`, thêm `tasks.stock_status` (Flyway V3); phụ lục B nay là lược đồ đầy đủ `docs/schema.sql`. Bổ sung mã lỗi dùng thật: `WRONG_PRODUCT`, `OVER_RECEIPT`, `EXPIRY_REQUIRED`, `LOT_EXPIRY_MISMATCH`, `LOCATION_FULL` |
 | 0.11 | 12/12/2026 | Xếp chỗ theo phân loại ABC: bảng `product_abc` (Flyway V4), job đêm 01:30, màn hình xem / tính lại / ghi đè; gợi ý vị trí trả kèm lý do (mục 8.4). Nhãn và mã vạch GS1-128: giải mã khi quét, nhãn hàng và nhãn vị trí PDF / ZPL (mục 8.16). Chống gửi trùng bằng `Idempotency-Key` lưu Redis (mục 8.15), thêm mã lỗi `IDEMPOTENCY_KEY_INVALID`. API mới: `/barcodes/resolve`, `/abc-classifications`, `/inbound/docks`, `/inbound-orders/{id}/tasks`, `/receipts/{id}/labels`, `/locations/labels`. Giao diện web nhập kho, điều phối tác vụ và giao diện PDA nhận hàng, cất hàng |
 | 0.15 | 12/12/2026 | Trả hàng (RMA): lập phiếu theo đơn đã giao (số còn được trả theo dòng và lô) hoặc không có đơn gốc; nhận trên PDA vào khu nhận / cách ly với trạng thái `QUARANTINE`, hàng ngoài yêu cầu, hủy lần nhận; kiểm tra tách từng dòng theo tình trạng và cách xử lý (bảng mới `return_line_results`); đóng phiếu nhập lại kho kèm tác vụ cất hàng, hủy bỏ, trả NCC. Lỗi `RETURN_EXCEEDS_SHIPPED`. Flyway V8. Giao diện web và PDA (mục 8.17) |
+| 0.16 | 12/12/2026 | Báo cáo: dashboard kho (tồn, lấp đầy vị trí, việc chờ, xu hướng nhập / xuất 14 ngày); nhập – xuất – tồn theo sản phẩm hoặc danh mục, ABC, sắp hết hạn, chậm luân chuyển, độ chính xác tồn kho, giao hàng đúng hạn, năng suất nhân viên; xuất Excel và PDF; endpoint `GET /reports` (mục 8.18, 7.4.7) |
 | 0.14 | 12/12/2026 | Tồn kho, kiểm kê và điều chỉnh: tra cứu tồn theo sản phẩm / vị trí, sổ giao dịch, cảnh báo sắp hết hàng / sắp hết hạn / chậm luân chuyển; phiếu kiểm kê `FULL` / `CYCLE` (theo ABC, ưu tiên vị trí lâu chưa kiểm) / `SPOT`, kiểm mù, tác vụ `COUNT` theo vị trí, đếm trên PDA, chênh lệch tính cả biến động sau khi chụp số, đếm lại, tự duyệt chênh lệch nhỏ, khóa vị trí đang kiểm; phiếu điều chỉnh có duyệt hai người (`APPROVAL_SELF`); kiểm đột xuất tự động sau khi báo thiếu, nhả `HOLD` khi đếm thấy hàng. Flyway V7 (phạm vi kiểm kê, `started_at`, `recount_no`, `reject_reason`). Giao diện web và PDA (mục 8.7, 8.10, 8.13) |
 | 0.13 | 12/12/2026 | Chiến lược cất hàng và phân bổ cấu hình được, như các WMS thương mại: bảng `putaway_rules` (5 phương pháp, điều kiện theo SP / danh mục / ABC / trạng thái, giới hạn khu và % lấp đầy, tràn sang luật sau), `pick_faces` (vị trí cố định), `allocation_rules` (theo khách / SP / danh mục / loại đơn; FEFO / FIFO / LIFO, 4 thứ tự vị trí, khu lấy hàng, hạn dùng còn lại theo ngày và %, một lô mỗi dòng). Thử luật cất hàng và xem trước phân bổ. Flyway V6. Giao diện *Chiến lược kho* (mục 8.4, 8.5, 8.11) |
 | 0.12 | 12/12/2026 | Xuất kho: đơn xuất, phân bổ FEFO / FIFO / LIFO có khóa `SKIP LOCKED` và ngưỡng hạn dùng, phân bổ nhiều đơn, đợt soạn và lộ trình rắn bò, tác vụ `PICK` kiểm tra vị trí / sản phẩm / lô, đổi lô, báo thiếu hàng (khóa `HOLD` và phân bổ lại), giữ hàng đi theo hàng, đóng gói theo thùng, chuyến giao và xác nhận xuất, hủy đơn sinh tác vụ `MOVE` (mục 8.5–8.9). Flyway V5: `outbound_orders.note`, `outbound_order_lines.short_qty`, `version` cho `waves` và `shipments`. In danh sách soạn và nhãn giao hàng PDF / ZPL. Giao diện web: đơn xuất, đợt soạn, bàn đóng gói, chuyến giao; PDA soạn hàng |

@@ -252,19 +252,20 @@ Ký hiệu cột **Mã CN** là mã chức năng ở mục 3. Đường dẫn đ
 
 | Method | Path | Mô tả | Quyền | Mã CN |
 |---|---|---|---|---|
-| GET | `/dashboard/summary?warehouseId=` | Các chỉ số dashboard | `REPORT_VIEW` | RPT-01 |
+| GET | `/dashboard/summary?warehouseId=` | Các chỉ số dashboard: tồn, lấp đầy vị trí, nhập / xuất trong ngày, đơn theo trạng thái, tác vụ mở, cảnh báo, việc chờ duyệt, xu hướng 14 ngày (mục 8.18) | `REPORT_VIEW` | RPT-01 |
+| GET | `/reports` | Danh mục báo cáo (mã, tên, mô tả theo ngôn ngữ) | `REPORT_VIEW` | RPT-02 … 04 |
 | GET | `/reports/stock-movement` | Nhập – xuất – tồn theo kỳ (`fromDate`, `toDate`, `groupBy=product\|category`) | `REPORT_VIEW` | RPT-02 |
-| GET | `/reports/abc` | Phân loại ABC theo số lượng hoặc lượt xuất | `REPORT_VIEW` | RPT-03 |
-| GET | `/reports/expiring` | Hàng sắp hết hạn (`days`) | `REPORT_VIEW` | RPT-03 |
-| GET | `/reports/slow-moving` | Hàng không xuất trong `days` ngày | `REPORT_VIEW` | RPT-03 |
-| GET | `/reports/inventory-accuracy` | Độ chính xác tồn kho sau kiểm kê | `REPORT_VIEW` | RPT-04 |
-| GET | `/reports/on-time-shipping` | Tỷ lệ giao đúng hạn | `REPORT_VIEW` | RPT-04 |
+| GET | `/reports/abc` | Phân loại ABC theo lượt soạn hàng (nhóm tính được, nhóm ghi đè) | `REPORT_VIEW` | RPT-03 |
+| GET | `/reports/expiring` | Hàng sắp hết hạn (`days`, mặc định 30) | `REPORT_VIEW` | RPT-03 |
+| GET | `/reports/slow-moving` | Hàng không soạn trong `days` ngày (mặc định 90) | `REPORT_VIEW` | RPT-03 |
+| GET | `/reports/inventory-accuracy` | Độ chính xác tồn kho theo phiếu kiểm kê hoàn tất trong kỳ | `REPORT_VIEW` | RPT-04 |
+| GET | `/reports/on-time-shipping` | Tỷ lệ giao đúng hạn và tỷ lệ đáp ứng theo khách hàng | `REPORT_VIEW` | RPT-04 |
 | GET | `/reports/productivity` | Năng suất theo nhân viên, loại tác vụ | `REPORT_VIEW` | RPT-04, TSK-05 |
 | GET | `/audit-logs` | Nhật ký; lọc `userId`, `entityType`, `entityId`, `fromDate`, `toDate` | `AUDIT_VIEW` | SYS-03 |
 | GET / PUT | `/settings` | Cấu hình (chiến lược xuất mặc định, ngưỡng nhận vượt, ngày cảnh báo hết hạn…) | `SETTINGS_MANAGE` | SYS-04 |
 | GET | `/lookups/enums` | Toàn bộ danh sách giá trị trạng thái và loại, kèm nhãn theo `Accept-Language` | đã đăng nhập | SYS-07 |
 
-Mọi endpoint báo cáo nhận thêm `format=xlsx|pdf` để xuất file (RPT-05).
+Mọi báo cáo nhận `warehouseId` (bắt buộc), `fromDate` / `toDate` (mặc định 30 ngày gần nhất, tính theo giờ Việt Nam, cả hai ngày đều được tính) và `format=json|xlsx|pdf` (RPT-05). Kết quả JSON có dạng bảng chung: `title`, `subtitle`, `columns[]` (`key`, `label`, `type` = `TEXT` / `CODE` / `QTY` / `INT` / `PERCENT` / `DATE` / `DATETIME` / `DECIMAL`), `rows[][]` và `summary[]`; nhãn đã dịch theo `Accept-Language`. File trả về với `Content-Disposition: attachment`, tên `<mã báo cáo>-<mã kho>-<yyyymmdd>.xlsx|pdf`. Kỳ sai (từ ngày sau đến ngày) → 409 `INVALID_STATE`; mã báo cáo không có → 404.
 
 #### 7.4.8. Realtime (WebSocket / STOMP)
 

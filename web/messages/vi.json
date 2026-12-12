@@ -57,7 +57,9 @@
     "warehouse": "Kho đang làm việc",
     "pda": "Màn hình PDA",
     "abc": "Phân loại ABC",
-    "strategies": "Chiến lược kho"
+    "strategies": "Chiến lược kho",
+    "reportsGroup": "Báo cáo",
+    "reports": "Danh sách báo cáo"
   },
   "login": {
     "title": "Đăng nhập",
@@ -69,9 +71,42 @@
   "dashboard": {
     "title": "Tổng quan",
     "welcome": "Xin chào, {name}",
-    "warehouses": "{count, plural, other {Bạn được làm việc ở # kho}}",
-    "placeholder": "Các ô số liệu (đơn chờ xử lý, tác vụ đang chờ, cảnh báo tồn) sẽ hiện ở đây khi có API /dashboard/summary.",
-    "today": "Hôm nay: {date}"
+    "today": "Hôm nay: {date}",
+    "stock": "Tồn kho",
+    "skus": "{count} mã hàng có tồn",
+    "onHand": "Tổng số lượng tồn",
+    "available": "khả dụng {qty}",
+    "occupancy": "Lấp đầy vị trí",
+    "occupancyDetail": "{used} / {total} vị trí lưu trữ có hàng",
+    "inbound": "Nhập kho",
+    "openInbound": "Phiếu nhập đang mở",
+    "expectedToday": "{count} dự kiến hôm nay",
+    "openReceipts": "Đang nhận",
+    "qcPending": "Chờ QC",
+    "receivedToday": "Nhận hôm nay",
+    "outbound": "Xuất kho",
+    "openOutbound": "Đơn đang xử lý",
+    "dueToday": "Hạn hôm nay",
+    "overdue": "Quá hạn",
+    "shippedToday": "Đã giao hôm nay",
+    "tasks": "Tác vụ đang mở",
+    "alerts": "Cảnh báo",
+    "lowStock": "Sắp hết hàng",
+    "expiring": "Sắp hết hạn (30 ngày)",
+    "expired": "Đã hết hạn",
+    "control": "Chờ xử lý",
+    "countsOpen": "Phiếu kiểm kê đang làm",
+    "adjustmentsPending": "Điều chỉnh chờ duyệt",
+    "returnsOpen": "Phiếu trả hàng đang mở",
+    "trendTitle": "Nhập và xuất 14 ngày gần nhất",
+    "trendNote": "Số lượng theo đơn vị cơ sở; nhập gồm nhận hàng và khách trả, xuất là hàng đã giao.",
+    "in": "Nhập",
+    "out": "Xuất",
+    "date": "Ngày",
+    "showTable": "Xem bảng số liệu",
+    "hideTable": "Ẩn bảng số liệu",
+    "noPermission": "Bạn không có quyền xem số liệu tổng quan.",
+    "chooseWarehouse": "Chọn kho làm việc để xem số liệu."
   },
   "products": {
     "title": "Sản phẩm",
@@ -652,5 +687,27 @@
     "total": "Tổng {sum} / {qty}",
     "receiveOnPda": "Nhận hàng trả bằng PDA: chọn phiếu, quét vị trí nhận rồi quét hàng.",
     "quarantineNote": "Hàng trả được ghi vào tồn ở trạng thái Chờ QC tại vị trí nhận, chưa thể phân bổ cho đơn xuất cho đến khi đóng phiếu."
+  },
+  "reports": {
+    "title": "Báo cáo",
+    "open": "Xem báo cáo",
+    "fromDate": "Từ ngày",
+    "toDate": "Đến ngày",
+    "groupBy": "Nhóm theo",
+    "byProduct": "Sản phẩm",
+    "byCategory": "Danh mục",
+    "days": "Số ngày",
+    "run": "Xem",
+    "excel": "Xuất Excel",
+    "pdf": "Xuất PDF",
+    "empty": "Không có dữ liệu trong kỳ này.",
+    "rows": "{count} dòng",
+    "back": "Báo cáo",
+    "quick": {
+      "last7": "7 ngày",
+      "last30": "30 ngày",
+      "thisMonth": "Tháng này",
+      "lastMonth": "Tháng trước"
+    }
   }
 }

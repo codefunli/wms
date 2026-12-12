@@ -241,6 +241,66 @@ public class LabelRenderer {
         return out.toByteArray();
     }
 
+    /**
+     * A4 landscape report: title, subtitle, summary lines, then a table whose header repeats on every page. Columns
+     * flagged in right are right-aligned (numbers). Pages are numbered "n / total" in the footer.
+     */
+    public byte[] reportPdf(String title, String subtitle, List<String> summary, List<String> header, float[] widths,
+                            boolean[] right, List<List<String>> rows, String footer) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        Document doc = new Document(com.lowagie.text.PageSize.A4.rotate(), 28, 28, 28, 36);
+        PdfWriter writer = PdfWriter.getInstance(doc, out);
+        com.lowagie.text.Font small = new com.lowagie.text.Font(regular(), 8);
+        writer.setPageEvent(new com.lowagie.text.pdf.PdfPageEventHelper() {
+            @Override
+            public void onEndPage(PdfWriter w, Document d) {
+                PdfContentByte cb = w.getDirectContent();
+                cb.beginText();
+                cb.setFontAndSize(regular(), 8);
+                cb.showTextAligned(com.lowagie.text.Element.ALIGN_LEFT, nz(footer), d.left(), d.bottom() - 18, 0);
+                cb.showTextAligned(com.lowagie.text.Element.ALIGN_RIGHT, String.valueOf(w.getPageNumber()), d.right(), d.bottom() - 18, 0);
+                cb.endText();
+            }
+        });
+        doc.open();
+        doc.add(new com.lowagie.text.Paragraph(title, new com.lowagie.text.Font(bold(), 15)));
+        doc.add(new com.lowagie.text.Paragraph(nz(subtitle), new com.lowagie.text.Font(regular(), 9)));
+        if (summary != null && !summary.isEmpty()) {
+            com.lowagie.text.Paragraph sp = new com.lowagie.text.Paragraph(String.join("     ", summary), new com.lowagie.text.Font(bold(), 9));
+            sp.setSpacingBefore(4);
+            doc.add(sp);
+        }
+        com.lowagie.text.Font th = new com.lowagie.text.Font(bold(), 8);
+        com.lowagie.text.pdf.PdfPTable t = new com.lowagie.text.pdf.PdfPTable(widths);
+        t.setWidthPercentage(100);
+        t.setSpacingBefore(8);
+        t.setHeaderRows(1);
+        for (int i = 0; i < header.size(); i++) {
+            com.lowagie.text.pdf.PdfPCell cell = new com.lowagie.text.pdf.PdfPCell(new com.lowagie.text.Phrase(header.get(i), th));
+            cell.setBackgroundColor(new Color(0xE2, 0xE8, 0xF0));
+            cell.setPadding(3);
+            cell.setHorizontalAlignment(right[i] ? com.lowagie.text.Element.ALIGN_RIGHT : com.lowagie.text.Element.ALIGN_LEFT);
+            t.addCell(cell);
+        }
+        for (List<String> r : rows) {
+            for (int i = 0; i < r.size(); i++) {
+                com.lowagie.text.pdf.PdfPCell cell = new com.lowagie.text.pdf.PdfPCell(new com.lowagie.text.Phrase(nz(r.get(i)), small));
+                cell.setPadding(3);
+                cell.setHorizontalAlignment(right[i] ? com.lowagie.text.Element.ALIGN_RIGHT : com.lowagie.text.Element.ALIGN_LEFT);
+                t.addCell(cell);
+            }
+        }
+        if (rows.isEmpty()) {
+            com.lowagie.text.pdf.PdfPCell cell = new com.lowagie.text.pdf.PdfPCell(new com.lowagie.text.Phrase("—", small));
+            cell.setColspan(header.size());
+            cell.setPadding(6);
+            t.addCell(cell);
+        }
+        doc.add(t);
+        doc.close();
+        return out.toByteArray();
+    }
+
     private static void line(PdfContentByte cb, float x1, float y, float x2) {
         cb.setLineWidth(1f);
         cb.moveTo(x1, y);
