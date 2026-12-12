@@ -36,6 +36,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
@@ -50,6 +51,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @Transactional
 public class InboundOrderService {
+
+    private final ApplicationEventPublisher events;
 
     private final InboundOrderRepository orders;
     private final InboundOrderLineRepository lines;
@@ -66,7 +69,9 @@ public class InboundOrderService {
     public InboundOrderService(InboundOrderRepository orders, InboundOrderLineRepository lines, ReceiptRepository receipts,
                                WarehouseRepository warehouses, PartnerRepository partners, ProductRepository products,
                                UomRepository uoms, UomConversionService conversion, DocumentNumberService numbers,
-                               EntityManager em, Messages messages) {
+                               EntityManager em, Messages messages,
+            ApplicationEventPublisher events) {
+        this.events = events;
         this.orders = orders;
         this.lines = lines;
         this.receipts = receipts;
@@ -156,10 +161,13 @@ public class InboundOrderService {
         return o;
     }
 
-    /** Only before anything was received: afterwards the order is closed instead. */
+    /**
+     * Only before anything was received: afterwards the order is closed instead. Transfer orders are never cancelled
+     * here: the goods already left the source warehouse, so a shortage is recorded by closing.
+     */
     public InboundOrder cancel(Long id, Long version) {
         InboundOrder o = lockChecked(id, version, InboundOrderStatus.DRAFT, InboundOrderStatus.CONFIRMED);
-        if (receipts.exists(Specs.<Receipt>eq("inboundOrderId", o.getId()))) {
+        if (o.getOrderType() == InboundOrderType.TRANSFER || receipts.exists(Specs.<Receipt>eq("inboundOrderId", o.getId()))) {
             throw stateError(o);
         }
         o.setStatus(InboundOrderStatus.CANCELLED);
@@ -172,7 +180,11 @@ public class InboundOrderService {
         if (receipts.exists(Specs.<Receipt>eq("inboundOrderId", o.getId()).and(Specs.eq("status", ReceiptStatus.IN_PROGRESS)))) {
             throw stateError(o);
         }
+        boolean wasReceived = o.getStatus() == InboundOrderStatus.RECEIVED;
         o.setStatus(InboundOrderStatus.COMPLETED);
+        if (!wasReceived) {
+            events.publishEvent(new InboundReceivedEvent(o.getId()));
+        }
         return o;
     }
 
@@ -214,7 +226,9 @@ public class InboundOrderService {
         return new OrderView(o.getId(), o.getOrderNo(), o.getStatus(), o.getVersion(), o.getWarehouseId(),
                 warehouses.findById(o.getWarehouseId()).map(w -> w.getCode()).orElse(null), o.getSupplierId(),
                 o.getSupplierId() == null ? null : partners.findById(o.getSupplierId()).map(p -> p.getName()).orElse(null), o.getOrderType(), o.getExternalRef(), o.getExpectedDate(), o.getNote(),
-                o.getCreatedAt(), views, allowedActions(o.getStatus()));
+                o.getCreatedAt(), views, o.getOrderType() == InboundOrderType.TRANSFER
+                        ? allowedActions(o.getStatus()).stream().filter(a -> !a.equals("cancel")).toList()
+                        : allowedActions(o.getStatus()));
     }
 
     @Transactional(readOnly = true)

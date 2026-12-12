@@ -17,6 +17,7 @@ import java.math.BigDecimal;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -27,6 +28,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @Transactional
 public class OutboundCancelService {
+
+    private final ApplicationEventPublisher events;
 
     private final OutboundOrderService orders;
     private final AllocationService allocation;
@@ -39,7 +42,9 @@ public class OutboundCancelService {
 
     public OutboundCancelService(OutboundOrderService orders, AllocationService allocation, PackingService packing,
                                  WaveService waves, TaskService taskService, InventoryService inventory,
-                                 ShippingPackageRepository packages, ShippingPackageItemRepository items) {
+                                 ShippingPackageRepository packages, ShippingPackageItemRepository items,
+            ApplicationEventPublisher events) {
+        this.events = events;
         this.orders = orders;
         this.allocation = allocation;
         this.packing = packing;
@@ -84,6 +89,7 @@ public class OutboundCancelService {
             }
         }
         o.setStatus(OutboundOrderStatus.CANCELLED);
+        events.publishEvent(new OutboundOrderEvent(o.getId(), OutboundOrderEvent.Kind.CANCELLED));
         waves.completeIfDone(o.getWaveId());
         return moves;
     }

@@ -362,6 +362,46 @@ create table stock_adjustment_lines (
 );
 create index ix_stock_adjustment_lines_adjustment_id on stock_adjustment_lines (adjustment_id);
 
+-- Pick waves
+create table waves (
+  id bigint generated always as identity primary key,
+  wave_no varchar(30) not null unique,
+  warehouse_id bigint not null references warehouses(id),
+  status varchar(20) not null default 'PLANNED',
+  released_at timestamptz,
+  version bigint not null default 0,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+
+-- Outbound orders (SO)
+create table outbound_orders (
+  id bigint generated always as identity primary key,
+  order_no varchar(30) not null unique,
+  warehouse_id bigint not null references warehouses(id),
+  customer_id bigint references partners(id),
+  carrier_id bigint references partners(id),
+  wave_id bigint references waves(id),
+  order_type varchar(20) not null default 'SALES',
+  external_ref varchar(64),
+  priority smallint not null default 5,
+  required_date date,
+  ship_to_name varchar(150),
+  ship_to_phone varchar(20),
+  ship_to_address text,
+  note text,
+  status varchar(20) not null default 'DRAFT',
+  version bigint not null default 0,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_outbound_orders_status_required_date on outbound_orders (status, required_date);
+create index ix_outbound_orders_wave_id on outbound_orders (wave_id);
+
 -- Expected receipts (ASN / PO)
 create table inbound_orders (
   id bigint generated always as identity primary key,
@@ -380,6 +420,43 @@ create table inbound_orders (
   updated_by bigint
 );
 create index ix_inbound_orders_status_expected_date on inbound_orders (status, expected_date);
+
+-- Warehouse transfers between two warehouses
+create table transfer_orders (
+  id bigint generated always as identity primary key,
+  transfer_no varchar(30) not null unique,
+  from_warehouse_id bigint not null references warehouses(id),
+  to_warehouse_id bigint not null references warehouses(id),
+  outbound_order_id bigint references outbound_orders(id),
+  inbound_order_id bigint references inbound_orders(id),
+  status varchar(20) not null default 'DRAFT',
+  required_date date,
+  shipped_at timestamptz,
+  received_at timestamptz,
+  note text,
+  version bigint not null default 0,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_transfer_orders_from_warehouse_id_status on transfer_orders (from_warehouse_id, status);
+create index ix_transfer_orders_to_warehouse_id_status on transfer_orders (to_warehouse_id, status);
+
+-- Warehouse transfer lines
+create table transfer_order_lines (
+  id bigint generated always as identity primary key,
+  transfer_order_id bigint not null references transfer_orders(id),
+  line_no integer not null,
+  product_id bigint not null references products(id),
+  uom_id bigint not null references uoms(id),
+  qty numeric(18,3) not null check (qty > 0),
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint,
+  constraint uq_transfer_order_lines_transfer_order_line_no unique (transfer_order_id, line_no)
+);
 
 -- Expected receipt lines
 create table inbound_order_lines (
@@ -433,46 +510,6 @@ create table receipt_lines (
   updated_by bigint
 );
 create index ix_receipt_lines_receipt_id on receipt_lines (receipt_id);
-
--- Pick waves
-create table waves (
-  id bigint generated always as identity primary key,
-  wave_no varchar(30) not null unique,
-  warehouse_id bigint not null references warehouses(id),
-  status varchar(20) not null default 'PLANNED',
-  released_at timestamptz,
-  version bigint not null default 0,
-  created_at timestamptz not null default now(),
-  created_by bigint,
-  updated_at timestamptz,
-  updated_by bigint
-);
-
--- Outbound orders (SO)
-create table outbound_orders (
-  id bigint generated always as identity primary key,
-  order_no varchar(30) not null unique,
-  warehouse_id bigint not null references warehouses(id),
-  customer_id bigint references partners(id),
-  carrier_id bigint references partners(id),
-  wave_id bigint references waves(id),
-  order_type varchar(20) not null default 'SALES',
-  external_ref varchar(64),
-  priority smallint not null default 5,
-  required_date date,
-  ship_to_name varchar(150),
-  ship_to_phone varchar(20),
-  ship_to_address text,
-  note text,
-  status varchar(20) not null default 'DRAFT',
-  version bigint not null default 0,
-  created_at timestamptz not null default now(),
-  created_by bigint,
-  updated_at timestamptz,
-  updated_by bigint
-);
-create index ix_outbound_orders_status_required_date on outbound_orders (status, required_date);
-create index ix_outbound_orders_wave_id on outbound_orders (wave_id);
 
 -- Customer returns (RMA)
 create table return_orders (

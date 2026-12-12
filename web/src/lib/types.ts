@@ -277,3 +277,22 @@ export type ImportResult = {
   applied: boolean; rows: number; created: number; updated: number;
   errors: { row: number; column: string; message: string }[];
 };
+
+// ---- Warehouse transfers (INV-04)
+export type TransferSummary = {
+  id: number; transferNo: string; fromWarehouseId: number; fromWarehouseCode: string; toWarehouseId: number; toWarehouseCode: string;
+  status: string; requiredDate?: string | null; lineCount: number; outboundOrderNo?: string | null; inboundOrderNo?: string | null;
+  shippedAt?: string | null; receivedAt?: string | null; createdAt: string;
+};
+export type TransferLine = {
+  id: number; lineNo: number; productId: number; sku: string; productName: string; uomId: number; uomCode: string;
+  qty: number; baseQty: number; shippedQty: number; receivedQty: number; inTransitQty: number; lostQty: number;
+};
+export type TransferView = {
+  id: number; transferNo: string; fromWarehouseId: number; fromWarehouseCode: string; fromWarehouseName: string;
+  toWarehouseId: number; toWarehouseCode: string; toWarehouseName: string; status: string; requiredDate?: string | null; note?: string | null;
+  outboundOrderId?: number | null; outboundOrderNo?: string | null; outboundStatus?: string | null;
+  inboundOrderId?: number | null; inboundOrderNo?: string | null; inboundStatus?: string | null;
+  shippedAt?: string | null; receivedAt?: string | null; createdAt: string; version: number;
+  lines: TransferLine[]; allowedActions: string[];
+};

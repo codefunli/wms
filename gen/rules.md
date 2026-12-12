@@ -519,6 +519,7 @@ RETURNING last_value;
 | `TR` | Phiếu trả hàng |
 | `KK` | Phiếu kiểm kê |
 | `DC` | Phiếu điều chỉnh |
+| `CK` | Phiếu chuyển kho |
 | `TS` | Tác vụ kho |
 | `GD` | Giao dịch tồn |
 
@@ -676,3 +677,27 @@ Màn hình nhật ký (`/system/audit`) lọc theo thao tác, đối tượng, m
 - **Ô trống.** Cờ (Y / N, có / không, 1 / 0) để trống: sản phẩm mới lấy mặc định, sản phẩm có rồi giữ nguyên. Các cột còn lại để trống nghĩa là xóa giá trị.
 - **Kiểm tra cả file trước.** Mỗi lỗi có số dòng Excel, khóa cột và lời giải thích: thiếu, quá dài, không phải số, mã không tồn tại, mã lặp trong file, barcode đã dùng, tồn tối đa nhỏ hơn tối thiểu, đổi đơn vị cơ sở của sản phẩm đã có giao dịch kho. **Có một lỗi là không ghi dòng nào**, để file luôn là nguồn đúng và nhập lại được nhiều lần.
 - **Giới hạn.** Tối đa 5000 dòng và 10 MB mỗi file. Mỗi lần nhập thành công ghi một dòng nhật ký `IMPORT` (`PRODUCT` / `LOCATION`) với số dòng tạo, cập nhật.
+
+### 8.21. Chuyển kho
+
+Phiếu chuyển kho (`transfer_orders`, số `CK-…`) đưa hàng từ một kho sang kho khác trong hệ thống. Nó **không tự chuyển tồn**: hàng đi theo đúng luồng xuất ở kho đi và luồng nhập ở kho đến, nên vẫn có soạn, đóng gói, quét kiểm tra và sổ giao dịch `SHIP` / `RECEIPT` như mọi chứng từ khác.
+
+```mermaid
+stateDiagram-v2
+  [*] --> DRAFT
+  DRAFT --> CONFIRMED: confirm (creates outbound order)
+  DRAFT --> CANCELLED: cancel
+  CONFIRMED --> IN_TRANSIT: outbound order shipped (creates inbound order)
+  CONFIRMED --> CANCELLED: cancel (cancels outbound order)
+  IN_TRANSIT --> COMPLETED: inbound order received or closed
+  CONFIRMED --> COMPLETED: shipped with nothing picked
+```
+
+1. **Nháp.** Kho đi là kho người tạo được làm việc; kho đến là bất kỳ kho nào đang hoạt động, khác kho đi. Mỗi sản phẩm một dòng. Màn hình hiện tồn khả dụng ở kho đi bên cạnh từng dòng.
+2. **Xác nhận** → tạo đơn xuất loại `TRANSFER` ở kho đi, đã xác nhận, `external_ref` = số phiếu chuyển kho, người nhận = tên và địa chỉ kho đến. Đơn này phân bổ (luật phân bổ theo loại đơn `TRANSFER`, mục 8.5), soạn, đóng gói và giao như đơn bán.
+3. **Xuất giao** đơn xuất → phiếu chuyển kho sang `IN_TRANSIT` và hệ thống tạo **phiếu nhập loại `TRANSFER` ở kho đến**, đã xác nhận: mỗi dòng là một cặp sản phẩm + lô **thực tế đã xuất**, theo đơn vị cơ sở, kèm số lô và hạn dùng. Người giao không cần quyền ở kho đến.
+4. **Đang vận chuyển** = đã xuất − đã nhận. Tồn này không nằm trong kho nào (đã ghi `SHIP` ở kho đi, chưa ghi `RECEIPT` ở kho đến) và hiện trên màn hình chuyển kho.
+5. **Nhận ở kho đến** như phiếu nhập thường (mục 8.3). Khi phiếu nhập chỉ báo trước **một** lô cho sản phẩm, quét hàng không có lô thì hệ thống dùng lô đó (áp dụng cho mọi phiếu nhập có báo lô trước).
+6. Kho đến nhận đủ (`RECEIVED`) hoặc **đóng phiếu nhập khi thiếu** → phiếu chuyển kho `COMPLETED`. Phần đã xuất mà không nhận được ghi là **hao hụt vận chuyển** trên phiếu chuyển kho.
+7. **Hủy** chỉ được trước khi giao. Hủy phiếu chuyển kho thì hủy luôn đơn xuất (trả hàng giữ, hàng đã soạn có tác vụ cất trả lại, mục 8.9); hủy đơn xuất từ màn hình xuất kho thì phiếu chuyển kho cũng thành `CANCELLED`. Phiếu nhập loại `TRANSFER` **không hủy được** (hàng đã rời kho đi), chỉ đóng.
+8. **Quyền.** Xem: `INVENTORY_VIEW` và có quyền ở kho đi hoặc kho đến. Tạo, sửa, xác nhận, hủy: `TRANSFER_CREATE` và có quyền ở kho đi.

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Phiên bản** | 0.19 |
+| **Phiên bản** | 0.20 |
 | **Cập nhật** | 12/12/2026 |
 | **Công nghệ** | Backend Spring Boot 3 (Java 21) · Frontend Next.js 15 · PostgreSQL 15+ |
 | **Trạng thái** | Đang triển khai. Đã xong: thiết kế, khung dự án, dữ liệu gốc, InventoryService, nhập kho (API và giao diện web + PDA), phân loại ABC, in nhãn GS1-128, chống gửi trùng, xuất kho (phân bổ, đợt soạn, soạn hàng, đóng gói, giao hàng; giao diện web + PDA). Tiếp theo: tồn kho, kiểm kê và điều chỉnh |
@@ -108,7 +108,7 @@ Ngoài vai trò, người dùng còn bị giới hạn **theo kho** (bảng `use
 | INV-01 | Tra cứu tồn | Theo SKU, vị trí, lô, hạn dùng, trạng thái; hiển thị tồn thực tế, đã giữ và khả dụng |
 | INV-02 | Sổ giao dịch | Lịch sử mọi biến động; lọc theo SKU, vị trí, chứng từ, người thực hiện |
 | INV-03 | Chuyển vị trí | Chuyển hàng giữa các vị trí trong kho |
-| INV-04 | Chuyển kho | Tạo cặp phiếu xuất (kho đi) và nhập (kho đến) |
+| INV-04 | Chuyển kho | Phiếu chuyển kho sinh đơn xuất ở kho đi; khi giao sinh phiếu nhập ở kho đến theo đúng lô đã xuất; theo dõi hàng đang vận chuyển và hao hụt |
 | INV-05 | Đổi trạng thái tồn | Khả dụng ↔ cách ly / giữ / hỏng |
 | INV-06 | Kiểm kê | Toàn bộ, xoay vòng hoặc đột xuất; hỗ trợ kiểm mù; đếm lại khi lệch |
 | INV-07 | Điều chỉnh tồn | Tạo phiếu điều chỉnh theo lý do, cần duyệt trước khi ghi sổ |

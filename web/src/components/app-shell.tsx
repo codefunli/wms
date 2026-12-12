@@ -30,6 +30,7 @@ const MENU: Group[] = [
     { key: "ledger", href: "/inventory/transactions", perm: "INVENTORY_VIEW", ready: true },
     { key: "counts", href: "/inventory/counts", perm: "COUNT_VIEW", ready: true },
     { key: "adjustments", href: "/inventory/adjustments", perm: "INVENTORY_VIEW", ready: true },
+    { key: "transfers", href: "/inventory/transfers", perm: "INVENTORY_VIEW", ready: true },
   ] },
   { key: "tasks", items: [
     { key: "taskBoard", href: "/tasks", perm: "TASK_VIEW", ready: true },

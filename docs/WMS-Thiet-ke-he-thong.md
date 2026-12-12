@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Phiên bản** | 0.19 |
+| **Phiên bản** | 0.20 |
 | **Cập nhật** | 12/12/2026 |
 | **Công nghệ** | Backend Spring Boot 3 (Java 21) · Frontend Next.js 15 · PostgreSQL 15+ |
 | **Trạng thái** | Đang triển khai. Đã xong: thiết kế, khung dự án, dữ liệu gốc, InventoryService, nhập kho (API và giao diện web + PDA), phân loại ABC, in nhãn GS1-128, chống gửi trùng, xuất kho (phân bổ, đợt soạn, soạn hàng, đóng gói, giao hàng; giao diện web + PDA). Tiếp theo: tồn kho, kiểm kê và điều chỉnh |
@@ -108,7 +108,7 @@ Ngoài vai trò, người dùng còn bị giới hạn **theo kho** (bảng `use
 | INV-01 | Tra cứu tồn | Theo SKU, vị trí, lô, hạn dùng, trạng thái; hiển thị tồn thực tế, đã giữ và khả dụng |
 | INV-02 | Sổ giao dịch | Lịch sử mọi biến động; lọc theo SKU, vị trí, chứng từ, người thực hiện |
 | INV-03 | Chuyển vị trí | Chuyển hàng giữa các vị trí trong kho |
-| INV-04 | Chuyển kho | Tạo cặp phiếu xuất (kho đi) và nhập (kho đến) |
+| INV-04 | Chuyển kho | Phiếu chuyển kho sinh đơn xuất ở kho đi; khi giao sinh phiếu nhập ở kho đến theo đúng lô đã xuất; theo dõi hàng đang vận chuyển và hao hụt |
 | INV-05 | Đổi trạng thái tồn | Khả dụng ↔ cách ly / giữ / hỏng |
 | INV-06 | Kiểm kê | Toàn bộ, xoay vòng hoặc đột xuất; hỗ trợ kiểm mù; đếm lại khi lệch |
 | INV-07 | Điều chỉnh tồn | Tạo phiếu điều chỉnh theo lý do, cần duyệt trước khi ghi sổ |
@@ -780,7 +780,7 @@ Lô hàng với ngày sản xuất và hạn dùng.
 
 Duy nhất: `(product_id, lot_no)` · Index: `(expiry_date)`
 
-### 6.6. Tồn kho & kiểm kê (9 bảng)
+### 6.6. Tồn kho & kiểm kê (11 bảng)
 
 #### `inventory_balances`
 
@@ -964,6 +964,42 @@ Dòng điều chỉnh.
 | `qty_diff` | numeric(18,3) | NOT NULL | Dương: ADJUST_IN, âm: ADJUST_OUT |
 
 Index: `(adjustment_id)`
+
+#### `transfer_orders`
+
+Phiếu chuyển kho: xác nhận thì sinh đơn xuất ở kho đi; xuất giao thì sinh phiếu nhập ở kho đến theo đúng lô đã xuất.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `transfer_no` | varchar(30) | NOT NULL, UNIQUE |  |
+| `from_warehouse_id` | bigint | NOT NULL, FK → `warehouses` | Kho đi |
+| `to_warehouse_id` | bigint | NOT NULL, FK → `warehouses` | Kho đến, khác kho đi |
+| `outbound_order_id` | bigint | FK → `outbound_orders` | Đơn xuất (loại TRANSFER) ở kho đi, sinh khi xác nhận |
+| `inbound_order_id` | bigint | FK → `inbound_orders` | Phiếu nhập (loại TRANSFER) ở kho đến, sinh khi xuất giao |
+| `status` | varchar(20) | NOT NULL; `default 'DRAFT'` | DRAFT, CONFIRMED, IN_TRANSIT, COMPLETED, CANCELLED |
+| `required_date` | date |  | Ngày cần hàng ở kho đến |
+| `shipped_at` | timestamptz |  |  |
+| `received_at` | timestamptz |  |  |
+| `note` | text |  |  |
+| `version` | bigint | NOT NULL; `default 0` | @Version (optimistic lock) |
+
+Index: `(from_warehouse_id, status)` · Index: `(to_warehouse_id, status)`
+
+#### `transfer_order_lines`
+
+Dòng hàng chuyển kho.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `transfer_order_id` | bigint | NOT NULL, FK → `transfer_orders` |  |
+| `line_no` | integer | NOT NULL |  |
+| `product_id` | bigint | NOT NULL, FK → `products` |  |
+| `uom_id` | bigint | NOT NULL, FK → `uoms` |  |
+| `qty` | numeric(18,3) | NOT NULL; `check (qty > 0)` | Số lượng theo đơn vị trên chứng từ |
+
+Duy nhất: `(transfer_order_id, line_no)`
 
 ### 6.7. Xuất kho (8 bảng)
 
@@ -1461,7 +1497,12 @@ Quy tắc phân quyền, khóa tài khoản và thu hồi phiên ở mục 8.19.
 | POST | `/stock-adjustments/{id}/submit` | Gửi duyệt | `INVENTORY_ADJUST` | INV-07 |
 | POST | `/stock-adjustments/{id}/approve` | Duyệt, **ghi sổ tồn** | `ADJUST_APPROVE` | INV-07 |
 | POST | `/stock-adjustments/{id}/reject` | Từ chối (bắt buộc lý do) | `ADJUST_APPROVE` | INV-07 |
-| POST | `/transfers` | Chuyển kho: tạo đồng thời đơn xuất ở kho đi và phiếu nhập ở kho đến | `TRANSFER_CREATE` | INV-04 |
+| GET | `/transfers?warehouseId=&status=&q=` | Phiếu chuyển kho đi hoặc đến kho này | `INVENTORY_VIEW` | INV-04 |
+| GET | `/transfers/destinations` | Các kho đang hoạt động có thể nhận hàng | `TRANSFER_CREATE` | INV-04 |
+| GET | `/transfers/{id}` | Chi tiết: đơn xuất, phiếu nhập sinh ra; từng dòng đã xuất, đang vận chuyển, đã nhận, hao hụt | `INVENTORY_VIEW` | INV-04 |
+| POST / PUT / DELETE | `/transfers`, `/transfers/{id}` | Tạo, sửa, xóa phiếu nháp | `TRANSFER_CREATE` | INV-04 |
+| POST | `/transfers/{id}/confirm` | Xác nhận, tạo đơn xuất `TRANSFER` ở kho đi; phiếu nhập ở kho đến sinh khi giao (mục 8.21) | `TRANSFER_CREATE` | INV-04 |
+| POST | `/transfers/{id}/cancel` | Hủy trước khi giao; hủy luôn đơn xuất | `TRANSFER_CREATE` | INV-04 |
 
 #### 7.4.5. Xuất kho
 
@@ -2319,6 +2360,7 @@ RETURNING last_value;
 | `TR` | Phiếu trả hàng |
 | `KK` | Phiếu kiểm kê |
 | `DC` | Phiếu điều chỉnh |
+| `CK` | Phiếu chuyển kho |
 | `TS` | Tác vụ kho |
 | `GD` | Giao dịch tồn |
 
@@ -2476,6 +2518,30 @@ Màn hình nhật ký (`/system/audit`) lọc theo thao tác, đối tượng, m
 - **Ô trống.** Cờ (Y / N, có / không, 1 / 0) để trống: sản phẩm mới lấy mặc định, sản phẩm có rồi giữ nguyên. Các cột còn lại để trống nghĩa là xóa giá trị.
 - **Kiểm tra cả file trước.** Mỗi lỗi có số dòng Excel, khóa cột và lời giải thích: thiếu, quá dài, không phải số, mã không tồn tại, mã lặp trong file, barcode đã dùng, tồn tối đa nhỏ hơn tối thiểu, đổi đơn vị cơ sở của sản phẩm đã có giao dịch kho. **Có một lỗi là không ghi dòng nào**, để file luôn là nguồn đúng và nhập lại được nhiều lần.
 - **Giới hạn.** Tối đa 5000 dòng và 10 MB mỗi file. Mỗi lần nhập thành công ghi một dòng nhật ký `IMPORT` (`PRODUCT` / `LOCATION`) với số dòng tạo, cập nhật.
+
+### 8.21. Chuyển kho
+
+Phiếu chuyển kho (`transfer_orders`, số `CK-…`) đưa hàng từ một kho sang kho khác trong hệ thống. Nó **không tự chuyển tồn**: hàng đi theo đúng luồng xuất ở kho đi và luồng nhập ở kho đến, nên vẫn có soạn, đóng gói, quét kiểm tra và sổ giao dịch `SHIP` / `RECEIPT` như mọi chứng từ khác.
+
+```mermaid
+stateDiagram-v2
+  [*] --> DRAFT
+  DRAFT --> CONFIRMED: confirm (creates outbound order)
+  DRAFT --> CANCELLED: cancel
+  CONFIRMED --> IN_TRANSIT: outbound order shipped (creates inbound order)
+  CONFIRMED --> CANCELLED: cancel (cancels outbound order)
+  IN_TRANSIT --> COMPLETED: inbound order received or closed
+  CONFIRMED --> COMPLETED: shipped with nothing picked
+```
+
+1. **Nháp.** Kho đi là kho người tạo được làm việc; kho đến là bất kỳ kho nào đang hoạt động, khác kho đi. Mỗi sản phẩm một dòng. Màn hình hiện tồn khả dụng ở kho đi bên cạnh từng dòng.
+2. **Xác nhận** → tạo đơn xuất loại `TRANSFER` ở kho đi, đã xác nhận, `external_ref` = số phiếu chuyển kho, người nhận = tên và địa chỉ kho đến. Đơn này phân bổ (luật phân bổ theo loại đơn `TRANSFER`, mục 8.5), soạn, đóng gói và giao như đơn bán.
+3. **Xuất giao** đơn xuất → phiếu chuyển kho sang `IN_TRANSIT` và hệ thống tạo **phiếu nhập loại `TRANSFER` ở kho đến**, đã xác nhận: mỗi dòng là một cặp sản phẩm + lô **thực tế đã xuất**, theo đơn vị cơ sở, kèm số lô và hạn dùng. Người giao không cần quyền ở kho đến.
+4. **Đang vận chuyển** = đã xuất − đã nhận. Tồn này không nằm trong kho nào (đã ghi `SHIP` ở kho đi, chưa ghi `RECEIPT` ở kho đến) và hiện trên màn hình chuyển kho.
+5. **Nhận ở kho đến** như phiếu nhập thường (mục 8.3). Khi phiếu nhập chỉ báo trước **một** lô cho sản phẩm, quét hàng không có lô thì hệ thống dùng lô đó (áp dụng cho mọi phiếu nhập có báo lô trước).
+6. Kho đến nhận đủ (`RECEIVED`) hoặc **đóng phiếu nhập khi thiếu** → phiếu chuyển kho `COMPLETED`. Phần đã xuất mà không nhận được ghi là **hao hụt vận chuyển** trên phiếu chuyển kho.
+7. **Hủy** chỉ được trước khi giao. Hủy phiếu chuyển kho thì hủy luôn đơn xuất (trả hàng giữ, hàng đã soạn có tác vụ cất trả lại, mục 8.9); hủy đơn xuất từ màn hình xuất kho thì phiếu chuyển kho cũng thành `CANCELLED`. Phiếu nhập loại `TRANSFER` **không hủy được** (hàng đã rời kho đi), chỉ đóng.
+8. **Quyền.** Xem: `INVENTORY_VIEW` và có quyền ở kho đi hoặc kho đến. Tạo, sửa, xác nhận, hủy: `TRANSFER_CREATE` và có quyền ở kho đi.
 ---
 
 ## 9. Thiết kế giao diện
@@ -2499,7 +2565,7 @@ flowchart LR
   LOGIN -- "other roles" --> DASH["/dashboard"]
   DASH --> IN["Inbound<br/>/inbound/orders<br/>/inbound/receipts<br/>/inbound/returns"]
   DASH --> OUT["Outbound<br/>/outbound/orders<br/>/outbound/waves<br/>/outbound/packing<br/>/outbound/shipments"]
-  DASH --> INV["Inventory<br/>/inventory/stock<br/>/inventory/transactions<br/>/inventory/counts<br/>/inventory/adjustments"]
+  DASH --> INV["Inventory<br/>/inventory/stock<br/>/inventory/transactions<br/>/inventory/counts<br/>/inventory/adjustments<br/>/inventory/transfers"]
   DASH --> TSK["Tasks<br/>/tasks"]
   DASH --> MD["Master data<br/>/master/products<br/>/master/locations<br/>/master/partners<br/>/master/warehouses"]
   DASH --> SYS["System and reports<br/>/system/users, roles<br/>/system/settings<br/>/system/audit-logs<br/>/reports/*"]
@@ -2529,6 +2595,7 @@ Sau khi đăng nhập, người dùng có vai trò `PICKER` được đưa thẳ
 | `/inventory/transactions` | Sổ giao dịch | `INVENTORY_VIEW` | `GET /inventory/transactions` | INV-02 |
 | `/inventory/counts`, `/[id]` | Kiểm kê: lập phiếu, theo dõi, duyệt chênh lệch | `COUNT_VIEW` | `/cycle-counts` | INV-06 |
 | `/inventory/adjustments`, `/[id]` | Phiếu điều chỉnh, duyệt | `INVENTORY_VIEW` | `/stock-adjustments` | INV-07 |
+| `/inventory/transfers`, `/new`, `/[id]` | Chuyển kho: danh sách chuyển đi / chuyển đến, form có tồn khả dụng ở kho đi, chi tiết 4 bước với liên kết đơn xuất và phiếu nhập, số đang vận chuyển và hao hụt | `INVENTORY_VIEW` (tạo: `TRANSFER_CREATE`) | `/transfers` | INV-04 |
 | `/tasks` | Điều phối tác vụ (bảng theo khu và nhân viên, cập nhật realtime) | `TASK_VIEW` | `GET /tasks`, WebSocket `/topic/warehouses/{id}/tasks` | TSK-01, TSK-02 |
 | `/tasks/replenishment` | Bổ sung hàng: thanh mức tồn từng vị trí cố định (khả dụng, đang mang tới, vạch tối thiểu), lọc vị trí dưới mức, nút kiểm tra ngay kèm danh sách tác vụ vừa tạo và vị trí thiếu hàng | `TASK_VIEW` (tạo: `TASK_ASSIGN`) | `/tasks/replenishment` | TSK-04 |
 | `/pda/replenish`, `/pda/replenish/[id]` | PDA: hàng đợi bổ sung (gấp trước), 4 bước quét nguồn → hàng → vị trí cố định → số lượng | `TASK_EXECUTE` | `/tasks/{id}/confirm` | TSK-03, TSK-04 |
@@ -2804,6 +2871,13 @@ erDiagram
   locations ||--o{ stock_adjustment_lines : "location_id"
   products ||--o{ stock_adjustment_lines : "product_id"
   lots ||--o{ stock_adjustment_lines : "lot_id"
+  warehouses ||--o{ transfer_orders : "from_warehouse_id"
+  warehouses ||--o{ transfer_orders : "to_warehouse_id"
+  outbound_orders ||--o{ transfer_orders : "outbound_order_id"
+  inbound_orders ||--o{ transfer_orders : "inbound_order_id"
+  transfer_orders ||--o{ transfer_order_lines : "transfer_order_id"
+  products ||--o{ transfer_order_lines : "product_id"
+  uoms ||--o{ transfer_order_lines : "uom_id"
   warehouses ||--o{ inbound_orders : "warehouse_id"
   partners ||--o{ inbound_orders : "supplier_id"
   inbound_orders ||--o{ inbound_order_lines : "inbound_order_id"
@@ -3247,6 +3321,46 @@ create table stock_adjustment_lines (
 );
 create index ix_stock_adjustment_lines_adjustment_id on stock_adjustment_lines (adjustment_id);
 
+-- Pick waves
+create table waves (
+  id bigint generated always as identity primary key,
+  wave_no varchar(30) not null unique,
+  warehouse_id bigint not null references warehouses(id),
+  status varchar(20) not null default 'PLANNED',
+  released_at timestamptz,
+  version bigint not null default 0,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+
+-- Outbound orders (SO)
+create table outbound_orders (
+  id bigint generated always as identity primary key,
+  order_no varchar(30) not null unique,
+  warehouse_id bigint not null references warehouses(id),
+  customer_id bigint references partners(id),
+  carrier_id bigint references partners(id),
+  wave_id bigint references waves(id),
+  order_type varchar(20) not null default 'SALES',
+  external_ref varchar(64),
+  priority smallint not null default 5,
+  required_date date,
+  ship_to_name varchar(150),
+  ship_to_phone varchar(20),
+  ship_to_address text,
+  note text,
+  status varchar(20) not null default 'DRAFT',
+  version bigint not null default 0,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_outbound_orders_status_required_date on outbound_orders (status, required_date);
+create index ix_outbound_orders_wave_id on outbound_orders (wave_id);
+
 -- Expected receipts (ASN / PO)
 create table inbound_orders (
   id bigint generated always as identity primary key,
@@ -3265,6 +3379,43 @@ create table inbound_orders (
   updated_by bigint
 );
 create index ix_inbound_orders_status_expected_date on inbound_orders (status, expected_date);
+
+-- Warehouse transfers between two warehouses
+create table transfer_orders (
+  id bigint generated always as identity primary key,
+  transfer_no varchar(30) not null unique,
+  from_warehouse_id bigint not null references warehouses(id),
+  to_warehouse_id bigint not null references warehouses(id),
+  outbound_order_id bigint references outbound_orders(id),
+  inbound_order_id bigint references inbound_orders(id),
+  status varchar(20) not null default 'DRAFT',
+  required_date date,
+  shipped_at timestamptz,
+  received_at timestamptz,
+  note text,
+  version bigint not null default 0,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_transfer_orders_from_warehouse_id_status on transfer_orders (from_warehouse_id, status);
+create index ix_transfer_orders_to_warehouse_id_status on transfer_orders (to_warehouse_id, status);
+
+-- Warehouse transfer lines
+create table transfer_order_lines (
+  id bigint generated always as identity primary key,
+  transfer_order_id bigint not null references transfer_orders(id),
+  line_no integer not null,
+  product_id bigint not null references products(id),
+  uom_id bigint not null references uoms(id),
+  qty numeric(18,3) not null check (qty > 0),
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint,
+  constraint uq_transfer_order_lines_transfer_order_line_no unique (transfer_order_id, line_no)
+);
 
 -- Expected receipt lines
 create table inbound_order_lines (
@@ -3318,46 +3469,6 @@ create table receipt_lines (
   updated_by bigint
 );
 create index ix_receipt_lines_receipt_id on receipt_lines (receipt_id);
-
--- Pick waves
-create table waves (
-  id bigint generated always as identity primary key,
-  wave_no varchar(30) not null unique,
-  warehouse_id bigint not null references warehouses(id),
-  status varchar(20) not null default 'PLANNED',
-  released_at timestamptz,
-  version bigint not null default 0,
-  created_at timestamptz not null default now(),
-  created_by bigint,
-  updated_at timestamptz,
-  updated_by bigint
-);
-
--- Outbound orders (SO)
-create table outbound_orders (
-  id bigint generated always as identity primary key,
-  order_no varchar(30) not null unique,
-  warehouse_id bigint not null references warehouses(id),
-  customer_id bigint references partners(id),
-  carrier_id bigint references partners(id),
-  wave_id bigint references waves(id),
-  order_type varchar(20) not null default 'SALES',
-  external_ref varchar(64),
-  priority smallint not null default 5,
-  required_date date,
-  ship_to_name varchar(150),
-  ship_to_phone varchar(20),
-  ship_to_address text,
-  note text,
-  status varchar(20) not null default 'DRAFT',
-  version bigint not null default 0,
-  created_at timestamptz not null default now(),
-  created_by bigint,
-  updated_at timestamptz,
-  updated_by bigint
-);
-create index ix_outbound_orders_status_required_date on outbound_orders (status, required_date);
-create index ix_outbound_orders_wave_id on outbound_orders (wave_id);
 
 -- Customer returns (RMA)
 create table return_orders (
@@ -3688,6 +3799,7 @@ create index ix_audit_logs_created_at_desc on audit_logs (created_at desc);
 | 0.17 | 12/12/2026 | Hệ thống: quản trị người dùng (mật khẩu tạm, bắt đổi mật khẩu, khóa / mở khóa, đặt lại mật khẩu), tự khóa khi sai mật khẩu nhiều lần, thu hồi phiên ngay khi khóa hoặc đổi quyền (`tokens_revoked_at`), vai trò và ma trận quyền, quy tắc không trao quyền vượt quyền mình; màn hình cấu hình theo phạm vi chung / kho; nhật ký thao tác có so sánh trước / sau. Lỗi `WEAK_PASSWORD`, `WRONG_PASSWORD`, `LAST_ADMIN`. Khóa cấu hình `auth.*`; cảnh báo hết hạn / chậm luân chuyển đọc từ cấu hình. Flyway V9 (mục 8.19, 8.13, 7.4.1, 7.4.7) |
 | 0.18 | 12/12/2026 | Dữ liệu gốc: màn hình danh mục và đơn vị tính, đối tác, kho và khu, vị trí (sinh hàng loạt, khóa, in nhãn), lô hàng (tạm giữ, sửa ngày); sản phẩm thêm kích thước, ảnh, tồn tối đa, đơn vị quy đổi trên cùng hộp sửa; barcode không trùng giữa sản phẩm và đơn vị quy đổi. Nhập sản phẩm và vị trí từ Excel có chạy thử và báo lỗi từng dòng (mục 8.20, 7.4.2, 9.2) |
 | 0.19 | 12/12/2026 | Bổ sung hàng (TSK-04): kiểm tra định kỳ, sau phát hành đợt / đơn, sau mỗi lần soạn từ vị trí cố định và bấm tay; tính cả hàng đang mang tới; làm tròn theo thùng; nguồn FEFO ở khu lưu trữ; giữ hàng nguồn khi sinh tác vụ, trả lại khi hủy; báo thiếu khi kho không đủ; màn hình mức tồn và PDA 4 bước. Khóa cấu hình `replenish.intervalMinutes`, `replenish.roundToCase` (mục 8.11, 8.12, 8.13, 7.4.6, 9.2) |
+| 0.20 | 12/12/2026 | Chuyển kho (INV-04): bảng `transfer_orders`, `transfer_order_lines`; xác nhận sinh đơn xuất `TRANSFER`, giao sinh phiếu nhập `TRANSFER` theo lô thực xuất; trạng thái đang vận chuyển, hao hụt khi đóng phiếu nhập thiếu; hủy theo đơn xuất; phiếu nhập chuyển kho không hủy được; nhận hàng tự lấy lô khi phiếu nhập chỉ báo một lô. Tiền tố `CK` (mục 8.14, 8.21, 7.4.4, 9.2) |
 | 0.14 | 12/12/2026 | Tồn kho, kiểm kê và điều chỉnh: tra cứu tồn theo sản phẩm / vị trí, sổ giao dịch, cảnh báo sắp hết hàng / sắp hết hạn / chậm luân chuyển; phiếu kiểm kê `FULL` / `CYCLE` (theo ABC, ưu tiên vị trí lâu chưa kiểm) / `SPOT`, kiểm mù, tác vụ `COUNT` theo vị trí, đếm trên PDA, chênh lệch tính cả biến động sau khi chụp số, đếm lại, tự duyệt chênh lệch nhỏ, khóa vị trí đang kiểm; phiếu điều chỉnh có duyệt hai người (`APPROVAL_SELF`); kiểm đột xuất tự động sau khi báo thiếu, nhả `HOLD` khi đếm thấy hàng. Flyway V7 (phạm vi kiểm kê, `started_at`, `recount_no`, `reject_reason`). Giao diện web và PDA (mục 8.7, 8.10, 8.13) |
 | 0.13 | 12/12/2026 | Chiến lược cất hàng và phân bổ cấu hình được, như các WMS thương mại: bảng `putaway_rules` (5 phương pháp, điều kiện theo SP / danh mục / ABC / trạng thái, giới hạn khu và % lấp đầy, tràn sang luật sau), `pick_faces` (vị trí cố định), `allocation_rules` (theo khách / SP / danh mục / loại đơn; FEFO / FIFO / LIFO, 4 thứ tự vị trí, khu lấy hàng, hạn dùng còn lại theo ngày và %, một lô mỗi dòng). Thử luật cất hàng và xem trước phân bổ. Flyway V6. Giao diện *Chiến lược kho* (mục 8.4, 8.5, 8.11) |
 | 0.12 | 12/12/2026 | Xuất kho: đơn xuất, phân bổ FEFO / FIFO / LIFO có khóa `SKIP LOCKED` và ngưỡng hạn dùng, phân bổ nhiều đơn, đợt soạn và lộ trình rắn bò, tác vụ `PICK` kiểm tra vị trí / sản phẩm / lô, đổi lô, báo thiếu hàng (khóa `HOLD` và phân bổ lại), giữ hàng đi theo hàng, đóng gói theo thùng, chuyến giao và xác nhận xuất, hủy đơn sinh tác vụ `MOVE` (mục 8.5–8.9). Flyway V5: `outbound_orders.note`, `outbound_order_lines.short_qty`, `version` cho `waves` và `shipments`. In danh sách soạn và nhãn giao hàng PDF / ZPL. Giao diện web: đơn xuất, đợt soạn, bàn đóng gói, chuyến giao; PDA soạn hàng |

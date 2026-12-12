@@ -201,7 +201,12 @@ Quy tắc phân quyền, khóa tài khoản và thu hồi phiên ở mục 8.19.
 | POST | `/stock-adjustments/{id}/submit` | Gửi duyệt | `INVENTORY_ADJUST` | INV-07 |
 | POST | `/stock-adjustments/{id}/approve` | Duyệt, **ghi sổ tồn** | `ADJUST_APPROVE` | INV-07 |
 | POST | `/stock-adjustments/{id}/reject` | Từ chối (bắt buộc lý do) | `ADJUST_APPROVE` | INV-07 |
-| POST | `/transfers` | Chuyển kho: tạo đồng thời đơn xuất ở kho đi và phiếu nhập ở kho đến | `TRANSFER_CREATE` | INV-04 |
+| GET | `/transfers?warehouseId=&status=&q=` | Phiếu chuyển kho đi hoặc đến kho này | `INVENTORY_VIEW` | INV-04 |
+| GET | `/transfers/destinations` | Các kho đang hoạt động có thể nhận hàng | `TRANSFER_CREATE` | INV-04 |
+| GET | `/transfers/{id}` | Chi tiết: đơn xuất, phiếu nhập sinh ra; từng dòng đã xuất, đang vận chuyển, đã nhận, hao hụt | `INVENTORY_VIEW` | INV-04 |
+| POST / PUT / DELETE | `/transfers`, `/transfers/{id}` | Tạo, sửa, xóa phiếu nháp | `TRANSFER_CREATE` | INV-04 |
+| POST | `/transfers/{id}/confirm` | Xác nhận, tạo đơn xuất `TRANSFER` ở kho đi; phiếu nhập ở kho đến sinh khi giao (mục 8.21) | `TRANSFER_CREATE` | INV-04 |
+| POST | `/transfers/{id}/cancel` | Hủy trước khi giao; hủy luôn đơn xuất | `TRANSFER_CREATE` | INV-04 |
 
 #### 7.4.5. Xuất kho
 

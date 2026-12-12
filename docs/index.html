@@ -104,7 +104,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </tr>
 </thead><tbody><tr>
 <td><strong>Phiên bản</strong></td>
-<td>0.19</td>
+<td>0.20</td>
 </tr>
 <tr>
 <td><strong>Cập nhật</strong></td>
@@ -337,7 +337,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <tr>
 <td>INV-04</td>
 <td>Chuyển kho</td>
-<td>Tạo cặp phiếu xuất (kho đi) và nhập (kho đến)</td>
+<td>Phiếu chuyển kho sinh đơn xuất ở kho đi; khi giao sinh phiếu nhập ở kho đến theo đúng lô đã xuất; theo dõi hàng đang vận chuyển và hao hụt</td>
 </tr>
 <tr>
 <td>INV-05</td>
@@ -1861,9 +1861,44 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <td>INV-07</td>
 </tr>
 <tr>
+<td>GET</td>
+<td><code>/transfers?warehouseId=&amp;status=&amp;q=</code></td>
+<td>Phiếu chuyển kho đi hoặc đến kho này</td>
+<td><code>INVENTORY_VIEW</code></td>
+<td>INV-04</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/transfers/destinations</code></td>
+<td>Các kho đang hoạt động có thể nhận hàng</td>
+<td><code>TRANSFER_CREATE</code></td>
+<td>INV-04</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/transfers/{id}</code></td>
+<td>Chi tiết: đơn xuất, phiếu nhập sinh ra; từng dòng đã xuất, đang vận chuyển, đã nhận, hao hụt</td>
+<td><code>INVENTORY_VIEW</code></td>
+<td>INV-04</td>
+</tr>
+<tr>
+<td>POST / PUT / DELETE</td>
+<td><code>/transfers</code>, <code>/transfers/{id}</code></td>
+<td>Tạo, sửa, xóa phiếu nháp</td>
+<td><code>TRANSFER_CREATE</code></td>
+<td>INV-04</td>
+</tr>
+<tr>
 <td>POST</td>
-<td><code>/transfers</code></td>
-<td>Chuyển kho: tạo đồng thời đơn xuất ở kho đi và phiếu nhập ở kho đến</td>
+<td><code>/transfers/{id}/confirm</code></td>
+<td>Xác nhận, tạo đơn xuất <code>TRANSFER</code> ở kho đi; phiếu nhập ở kho đến sinh khi giao (mục 8.21)</td>
+<td><code>TRANSFER_CREATE</code></td>
+<td>INV-04</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/transfers/{id}/cancel</code></td>
+<td>Hủy trước khi giao; hủy luôn đơn xuất</td>
 <td><code>TRANSFER_CREATE</code></td>
 <td>INV-04</td>
 </tr>
@@ -3675,6 +3710,10 @@ RETURNING last_value;</code></pre>
 <td>Phiếu điều chỉnh</td>
 </tr>
 <tr>
+<td><code>CK</code></td>
+<td>Phiếu chuyển kho</td>
+</tr>
+<tr>
 <td><code>TS</code></td>
 <td>Tác vụ kho</td>
 </tr>
@@ -3936,6 +3975,26 @@ RETURNING last_value;</code></pre>
 <li><strong>Kiểm tra cả file trước.</strong> Mỗi lỗi có số dòng Excel, khóa cột và lời giải thích: thiếu, quá dài, không phải số, mã không tồn tại, mã lặp trong file, barcode đã dùng, tồn tối đa nhỏ hơn tối thiểu, đổi đơn vị cơ sở của sản phẩm đã có giao dịch kho. <strong>Có một lỗi là không ghi dòng nào</strong>, để file luôn là nguồn đúng và nhập lại được nhiều lần.</li>
 <li><strong>Giới hạn.</strong> Tối đa 5000 dòng và 10 MB mỗi file. Mỗi lần nhập thành công ghi một dòng nhật ký <code>IMPORT</code> (<code>PRODUCT</code> / <code>LOCATION</code>) với số dòng tạo, cập nhật.</li>
 </ul>
+<h3 id="821-chuyen-kho">8.21. Chuyển kho</h3>
+<p>Phiếu chuyển kho (<code>transfer_orders</code>, số <code>CK-…</code>) đưa hàng từ một kho sang kho khác trong hệ thống. Nó <strong>không tự chuyển tồn</strong>: hàng đi theo đúng luồng xuất ở kho đi và luồng nhập ở kho đến, nên vẫn có soạn, đóng gói, quét kiểm tra và sổ giao dịch <code>SHIP</code> / <code>RECEIPT</code> như mọi chứng từ khác.</p>
+<pre class="mermaid">stateDiagram-v2
+  [*] --&gt; DRAFT
+  DRAFT --&gt; CONFIRMED: confirm (creates outbound order)
+  DRAFT --&gt; CANCELLED: cancel
+  CONFIRMED --&gt; IN_TRANSIT: outbound order shipped (creates inbound order)
+  CONFIRMED --&gt; CANCELLED: cancel (cancels outbound order)
+  IN_TRANSIT --&gt; COMPLETED: inbound order received or closed
+  CONFIRMED --&gt; COMPLETED: shipped with nothing picked</pre>
+<ol>
+<li><strong>Nháp.</strong> Kho đi là kho người tạo được làm việc; kho đến là bất kỳ kho nào đang hoạt động, khác kho đi. Mỗi sản phẩm một dòng. Màn hình hiện tồn khả dụng ở kho đi bên cạnh từng dòng.</li>
+<li><strong>Xác nhận</strong> → tạo đơn xuất loại <code>TRANSFER</code> ở kho đi, đã xác nhận, <code>external_ref</code> = số phiếu chuyển kho, người nhận = tên và địa chỉ kho đến. Đơn này phân bổ (luật phân bổ theo loại đơn <code>TRANSFER</code>, mục 8.5), soạn, đóng gói và giao như đơn bán.</li>
+<li><strong>Xuất giao</strong> đơn xuất → phiếu chuyển kho sang <code>IN_TRANSIT</code> và hệ thống tạo <strong>phiếu nhập loại <code>TRANSFER</code> ở kho đến</strong>, đã xác nhận: mỗi dòng là một cặp sản phẩm + lô <strong>thực tế đã xuất</strong>, theo đơn vị cơ sở, kèm số lô và hạn dùng. Người giao không cần quyền ở kho đến.</li>
+<li><strong>Đang vận chuyển</strong> = đã xuất − đã nhận. Tồn này không nằm trong kho nào (đã ghi <code>SHIP</code> ở kho đi, chưa ghi <code>RECEIPT</code> ở kho đến) và hiện trên màn hình chuyển kho.</li>
+<li><strong>Nhận ở kho đến</strong> như phiếu nhập thường (mục 8.3). Khi phiếu nhập chỉ báo trước <strong>một</strong> lô cho sản phẩm, quét hàng không có lô thì hệ thống dùng lô đó (áp dụng cho mọi phiếu nhập có báo lô trước).</li>
+<li>Kho đến nhận đủ (<code>RECEIVED</code>) hoặc <strong>đóng phiếu nhập khi thiếu</strong> → phiếu chuyển kho <code>COMPLETED</code>. Phần đã xuất mà không nhận được ghi là <strong>hao hụt vận chuyển</strong> trên phiếu chuyển kho.</li>
+<li><strong>Hủy</strong> chỉ được trước khi giao. Hủy phiếu chuyển kho thì hủy luôn đơn xuất (trả hàng giữ, hàng đã soạn có tác vụ cất trả lại, mục 8.9); hủy đơn xuất từ màn hình xuất kho thì phiếu chuyển kho cũng thành <code>CANCELLED</code>. Phiếu nhập loại <code>TRANSFER</code> <strong>không hủy được</strong> (hàng đã rời kho đi), chỉ đóng.</li>
+<li><strong>Quyền.</strong> Xem: <code>INVENTORY_VIEW</code> và có quyền ở kho đi hoặc kho đến. Tạo, sửa, xác nhận, hủy: <code>TRANSFER_CREATE</code> và có quyền ở kho đi.</li>
+</ol>
 
 <h2 id="9-thiet-ke-giao-dien">9. Thiết kế giao diện</h2>
 <h3 id="91-nguyen-tac">9.1. Nguyên tắc</h3>
@@ -3974,7 +4033,7 @@ RETURNING last_value;</code></pre>
   LOGIN -- "other roles" --&gt; DASH["/dashboard"]
   DASH --&gt; IN["Inbound&lt;br/&gt;/inbound/orders&lt;br/&gt;/inbound/receipts&lt;br/&gt;/inbound/returns"]
   DASH --&gt; OUT["Outbound&lt;br/&gt;/outbound/orders&lt;br/&gt;/outbound/waves&lt;br/&gt;/outbound/packing&lt;br/&gt;/outbound/shipments"]
-  DASH --&gt; INV["Inventory&lt;br/&gt;/inventory/stock&lt;br/&gt;/inventory/transactions&lt;br/&gt;/inventory/counts&lt;br/&gt;/inventory/adjustments"]
+  DASH --&gt; INV["Inventory&lt;br/&gt;/inventory/stock&lt;br/&gt;/inventory/transactions&lt;br/&gt;/inventory/counts&lt;br/&gt;/inventory/adjustments&lt;br/&gt;/inventory/transfers"]
   DASH --&gt; TSK["Tasks&lt;br/&gt;/tasks"]
   DASH --&gt; MD["Master data&lt;br/&gt;/master/products&lt;br/&gt;/master/locations&lt;br/&gt;/master/partners&lt;br/&gt;/master/warehouses"]
   DASH --&gt; SYS["System and reports&lt;br/&gt;/system/users, roles&lt;br/&gt;/system/settings&lt;br/&gt;/system/audit-logs&lt;br/&gt;/reports/*"]
@@ -4094,6 +4153,13 @@ RETURNING last_value;</code></pre>
 <td><code>INVENTORY_VIEW</code></td>
 <td><code>/stock-adjustments</code></td>
 <td>INV-07</td>
+</tr>
+<tr>
+<td><code>/inventory/transfers</code>, <code>/new</code>, <code>/[id]</code></td>
+<td>Chuyển kho: danh sách chuyển đi / chuyển đến, form có tồn khả dụng ở kho đi, chi tiết 4 bước với liên kết đơn xuất và phiếu nhập, số đang vận chuyển và hao hụt</td>
+<td><code>INVENTORY_VIEW</code> (tạo: <code>TRANSFER_CREATE</code>)</td>
+<td><code>/transfers</code></td>
+<td>INV-04</td>
 </tr>
 <tr>
 <td><code>/tasks</code></td>
@@ -4709,6 +4775,11 @@ RETURNING last_value;</code></pre>
 <td>Bổ sung hàng (TSK-04): kiểm tra định kỳ, sau phát hành đợt / đơn, sau mỗi lần soạn từ vị trí cố định và bấm tay; tính cả hàng đang mang tới; làm tròn theo thùng; nguồn FEFO ở khu lưu trữ; giữ hàng nguồn khi sinh tác vụ, trả lại khi hủy; báo thiếu khi kho không đủ; màn hình mức tồn và PDA 4 bước. Khóa cấu hình <code>replenish.intervalMinutes</code>, <code>replenish.roundToCase</code> (mục 8.11, 8.12, 8.13, 7.4.6, 9.2)</td>
 </tr>
 <tr>
+<td>0.20</td>
+<td>12/12/2026</td>
+<td>Chuyển kho (INV-04): bảng <code>transfer_orders</code>, <code>transfer_order_lines</code>; xác nhận sinh đơn xuất <code>TRANSFER</code>, giao sinh phiếu nhập <code>TRANSFER</code> theo lô thực xuất; trạng thái đang vận chuyển, hao hụt khi đóng phiếu nhập thiếu; hủy theo đơn xuất; phiếu nhập chuyển kho không hủy được; nhận hàng tự lấy lô khi phiếu nhập chỉ báo một lô. Tiền tố <code>CK</code> (mục 8.14, 8.21, 7.4.4, 9.2)</td>
+</tr>
+<tr>
 <td>0.14</td>
 <td>12/12/2026</td>
 <td>Tồn kho, kiểm kê và điều chỉnh: tra cứu tồn theo sản phẩm / vị trí, sổ giao dịch, cảnh báo sắp hết hàng / sắp hết hạn / chậm luân chuyển; phiếu kiểm kê <code>FULL</code> / <code>CYCLE</code> (theo ABC, ưu tiên vị trí lâu chưa kiểm) / <code>SPOT</code>, kiểm mù, tác vụ <code>COUNT</code> theo vị trí, đếm trên PDA, chênh lệch tính cả biến động sau khi chụp số, đếm lại, tự duyệt chênh lệch nhỏ, khóa vị trí đang kiểm; phiếu điều chỉnh có duyệt hai người (<code>APPROVAL_SELF</code>); kiểm đột xuất tự động sau khi báo thiếu, nhả <code>HOLD</code> khi đếm thấy hàng. Flyway V7 (phạm vi kiểm kê, <code>started_at</code>, <code>recount_no</code>, <code>reject_reason</code>). Giao diện web và PDA (mục 8.7, 8.10, 8.13)</td>
@@ -4921,6 +4992,24 @@ status|varchar(20)|NN|Trạng thái tồn bị điều chỉnh|default 'AVAILABL
 qty_before|numeric(18,3)|NN|
 qty_after|numeric(18,3)|NN|
 qty_diff|numeric(18,3)|NN|Dương: ADJUST_IN, âm: ADJUST_OUT`,{i:['adjustment_id']});
+t('transfer_orders','inv','Phiếu chuyển kho: xác nhận thì sinh đơn xuất ở kho đi; xuất giao thì sinh phiếu nhập ở kho đến theo đúng lô đã xuất.',`
+transfer_no|varchar(30)|NN UQ|
+from_warehouse_id|bigint|NN FK:warehouses|Kho đi
+to_warehouse_id|bigint|NN FK:warehouses|Kho đến, khác kho đi
+outbound_order_id|bigint|FK:outbound_orders|Đơn xuất (loại TRANSFER) ở kho đi, sinh khi xác nhận
+inbound_order_id|bigint|FK:inbound_orders|Phiếu nhập (loại TRANSFER) ở kho đến, sinh khi xuất giao
+status|varchar(20)|NN|DRAFT, CONFIRMED, IN_TRANSIT, COMPLETED, CANCELLED|default 'DRAFT'
+required_date|date||Ngày cần hàng ở kho đến
+shipped_at|timestamptz||
+received_at|timestamptz||
+note|text||
+version|bigint|NN|@Version (optimistic lock)|default 0`,{i:['from_warehouse_id, status','to_warehouse_id, status']});
+t('transfer_order_lines','inv','Dòng hàng chuyển kho.',`
+transfer_order_id|bigint|NN FK:transfer_orders|
+line_no|integer|NN|
+product_id|bigint|NN FK:products|
+uom_id|bigint|NN FK:uoms|
+qty|numeric(18,3)|NN|Số lượng theo đơn vị trên chứng từ|check (qty > 0)`,{u:[['transfer_order_id','line_no']]});
 
 /* ---------- Inbound ---------- */
 t('inbound_orders','in','Phiếu dự kiến nhập (ASN / PO).',`
@@ -5143,7 +5232,7 @@ new_value|jsonb||
 ip_address|varchar(45)||`,{i:['entity_type, entity_id','user_id','created_at desc']});
 
 /* English table comments, used in the generated DDL */
-const EN={"categories":"Product categories (tree)","uoms":"Units of measure","products":"Products (SKU) and tracking flags","product_uoms":"Unit conversions per product","partners":"Suppliers, customers and carriers","warehouses":"Physical warehouses","zones":"Zones inside a warehouse","locations":"Storage locations (bins)","lots":"Lots with manufacturing and expiry dates","inventory_balances":"Current stock per location, product, lot and status (hot table)","inventory_transactions":"Append-only stock ledger","product_abc":"ABC classification per warehouse by pick velocity","pick_faces":"Fixed pick locations per product with min / max","putaway_rules":"Putaway strategy rules evaluated in sequence","cycle_counts":"Stock count headers","cycle_count_lines":"Stock count lines","stock_adjustments":"Stock adjustment headers (require approval)","stock_adjustment_lines":"Stock adjustment lines","inbound_orders":"Expected receipts (ASN / PO)","inbound_order_lines":"Expected receipt lines","receipts":"Physical receiving sessions","receipt_lines":"Scanned received goods with QC result","return_orders":"Customer returns (RMA)","return_order_lines":"Customer return lines (requested and received)","return_line_results":"Inspection result and disposition per part of a return line","waves":"Pick waves","outbound_orders":"Outbound orders (SO)","outbound_order_lines":"Outbound order lines","reservations":"Stock reserved for outbound order lines","allocation_rules":"Allocation strategy rules per customer / product / order type","shipments":"Shipments handed to carriers","packages":"Packed cartons","package_items":"Items inside each carton","tasks":"Warehouse task queue (putaway, pick, move, replenish, count)","users":"User accounts","roles":"Roles","permissions":"Fine-grained permissions","role_permissions":"Role to permission mapping","user_roles":"User to role mapping","user_warehouses":"Warehouses a user may operate in","settings":"System settings with optional per-warehouse override","document_sequences":"Document number counters per prefix and day","audit_logs":"User action audit log"};
+const EN={"categories":"Product categories (tree)","uoms":"Units of measure","products":"Products (SKU) and tracking flags","product_uoms":"Unit conversions per product","partners":"Suppliers, customers and carriers","warehouses":"Physical warehouses","zones":"Zones inside a warehouse","locations":"Storage locations (bins)","lots":"Lots with manufacturing and expiry dates","inventory_balances":"Current stock per location, product, lot and status (hot table)","inventory_transactions":"Append-only stock ledger","product_abc":"ABC classification per warehouse by pick velocity","pick_faces":"Fixed pick locations per product with min / max","putaway_rules":"Putaway strategy rules evaluated in sequence","cycle_counts":"Stock count headers","cycle_count_lines":"Stock count lines","stock_adjustments":"Stock adjustment headers (require approval)","stock_adjustment_lines":"Stock adjustment lines","transfer_orders":"Warehouse transfers between two warehouses","transfer_order_lines":"Warehouse transfer lines","inbound_orders":"Expected receipts (ASN / PO)","inbound_order_lines":"Expected receipt lines","receipts":"Physical receiving sessions","receipt_lines":"Scanned received goods with QC result","return_orders":"Customer returns (RMA)","return_order_lines":"Customer return lines (requested and received)","return_line_results":"Inspection result and disposition per part of a return line","waves":"Pick waves","outbound_orders":"Outbound orders (SO)","outbound_order_lines":"Outbound order lines","reservations":"Stock reserved for outbound order lines","allocation_rules":"Allocation strategy rules per customer / product / order type","shipments":"Shipments handed to carriers","packages":"Packed cartons","package_items":"Items inside each carton","tasks":"Warehouse task queue (putaway, pick, move, replenish, count)","users":"User accounts","roles":"Roles","permissions":"Fine-grained permissions","role_permissions":"Role to permission mapping","user_roles":"User to role mapping","user_warehouses":"Warehouses a user may operate in","settings":"System settings with optional per-warehouse override","document_sequences":"Document number counters per prefix and day","audit_logs":"User action audit log"};
 
 /* ---------- derived ---------- */
 const by=Object.fromEntries(T.map(x=>[x.n,x]));
@@ -5152,7 +5241,7 @@ for(const x of T)for(const c of x.c){const d=fkOf(c);if(!d||d===x.n)continue;con
 const nFk=T.reduce((a,x)=>a+x.c.filter(c=>fkOf(c)).length,0);
 const esc=s=>String(s).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const aid=n=>'t-'+n.replace(/_/g,'-');
-document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.19</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>151</b>dòng endpoint</span>`;
+document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.20</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>156</b>dòng endpoint</span>`;
 
 /* ---------- diagram ---------- */
 const CW=240,BW=190,BH=30,GAP=12,X0=20,Y0=58;const pos={};

@@ -56,6 +56,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.event.EventListener;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -72,6 +73,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @Transactional
 public class ReceiptService {
+
+    private final ApplicationEventPublisher events;
 
     /** ref_type of the putaway tasks created by a receipt; ref_id is the receipt line. */
     public static final String TASK_REF = "RECEIPT_LINE";
@@ -98,7 +101,9 @@ public class ReceiptService {
                           InboundOrderLineRepository orderLines, InboundOrderService orders, ProductRepository products,
                           LocationRepository locations, ZoneRepository zones, LotRepository lots,
                           UomConversionService conversion, InventoryService inventory, TaskService tasks,
-                          SettingsService settings, DocumentNumberService numbers, JdbcTemplate jdbc, Messages messages) {
+                          SettingsService settings, DocumentNumberService numbers, JdbcTemplate jdbc, Messages messages,
+            ApplicationEventPublisher events) {
+        this.events = events;
         this.receipts = receipts;
         this.receiptLines = receiptLines;
         this.orderLines = orderLines;
@@ -191,6 +196,13 @@ public class ReceiptService {
         }
         String lotNo = Specs.trimToNull(req.lotNo() != null ? req.lotNo() : gs1 == null ? null : gs1.lot());
         LocalDate expiryIn = req.expiryDate() != null ? req.expiryDate() : gs1 == null ? null : gs1.expiry();
+        // When the order announces exactly one lot for the product (transfers, ASN with lots), that lot is the default
+        List<InboundOrderLine> announced = candidates.stream().filter(l -> l.getLotNo() != null).toList();
+        if (lotNo == null && expiryIn == null && announced.size() == candidates.size()
+                && announced.stream().map(InboundOrderLine::getLotNo).distinct().count() == 1) {
+            lotNo = announced.get(0).getLotNo();
+            expiryIn = announced.get(0).getExpiryDate();
+        }
         LocalDate mfgIn = req.mfgDate() != null ? req.mfgDate() : gs1 == null ? null : gs1.productionDate();
         InboundOrderLine line = pickLine(candidates, p, lotNo);
         List<String> warnings = new ArrayList<>();
@@ -324,6 +336,7 @@ public class ReceiptService {
         receipts.flush();
         if (o.getStatus() == InboundOrderStatus.RECEIVING && orders.fullyReceived(o.getId())) {
             o.setStatus(InboundOrderStatus.RECEIVED);
+            events.publishEvent(new InboundReceivedEvent(o.getId()));
         }
         return taskIds;
     }

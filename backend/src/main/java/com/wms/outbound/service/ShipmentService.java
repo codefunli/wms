@@ -34,6 +34,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeSet;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
@@ -48,6 +49,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @Transactional
 public class ShipmentService {
+
+    private final ApplicationEventPublisher events;
 
     private final ShipmentRepository shipments;
     private final ShippingPackageRepository packages;
@@ -64,7 +67,9 @@ public class ShipmentService {
     public ShipmentService(ShipmentRepository shipments, ShippingPackageRepository packages, OutboundOrderService orders,
                            AllocationService allocation, PackingService packing, InventoryService inventory,
                            PartnerRepository partners, SettingsService settings, DocumentNumberService numbers,
-                           JdbcTemplate jdbc, Messages messages) {
+                           JdbcTemplate jdbc, Messages messages,
+            ApplicationEventPublisher events) {
+        this.events = events;
         this.shipments = shipments;
         this.packages = packages;
         this.orders = orders;
@@ -208,6 +213,7 @@ public class ShipmentService {
                 l.setShortQty(orders.orderedBase(l).subtract(l.getShippedQty()).max(BigDecimal.ZERO));
             }
             o.setStatus(OutboundOrderStatus.SHIPPED);
+            events.publishEvent(new OutboundOrderEvent(o.getId(), OutboundOrderEvent.Kind.SHIPPED));
         }
         s.setStatus(ShipmentStatus.SHIPPED);
         s.setShippedAt(Instant.now());
