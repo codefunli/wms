@@ -29,6 +29,9 @@ const errors = {
   WRONG_PRODUCT: ['Sai sản phẩm', 'SKU {0} không có trong phiếu {1}.', 'Wrong product', 'SKU {0} is not on order {1}.'],
   OVER_RECEIPT: ['Nhận vượt số dự kiến', 'SKU {0}: tối đa còn nhận được {1}, vừa quét {2}.', 'Over-receipt', 'SKU {0}: at most {1} more can be received; scanned {2}.'],
   LOCATION_FULL: ['Vị trí không đủ chỗ', 'Vị trí {0} không đủ sức chứa (khối lượng hoặc thể tích).', 'Location full', 'Location {0} does not have enough capacity (weight or volume).'],
+  REQUEST_IN_PROGRESS: ['Yêu cầu đang được xử lý', 'Yêu cầu với Idempotency-Key này đang được xử lý, hãy thử lại sau ít giây.', 'Request in progress', 'A request with this Idempotency-Key is still being processed; retry in a few seconds.'],
+  IDEMPOTENCY_KEY_REUSED: ['Idempotency-Key đã dùng', 'Idempotency-Key này đã dùng cho một yêu cầu khác (khác đường dẫn hoặc nội dung).', 'Idempotency-Key reused', 'This Idempotency-Key was already used for a different request (other path or body).'],
+  IDEMPOTENCY_KEY_INVALID: ['Idempotency-Key không hợp lệ', 'Idempotency-Key phải dài 8–64 ký tự, chỉ gồm chữ, số, dấu gạch ngang hoặc gạch dưới.', 'Invalid Idempotency-Key', 'Idempotency-Key must be 8–64 letters, digits, hyphens or underscores.'],
   INTERNAL_ERROR: ['Lỗi hệ thống', 'Đã có lỗi xảy ra, vui lòng thử lại sau.', 'System error', 'Something went wrong. Please try again later.'],
 };
 // Entity names used in NOT_FOUND details
@@ -37,7 +40,7 @@ const entities = {
   partner: ['đối tác', 'Partner'], warehouse: ['kho', 'Warehouse'], zone: ['khu', 'Zone'], location: ['vị trí', 'Location'],
   lot: ['lô', 'Lot'], balance: ['dòng tồn', 'Stock row'],
   inboundOrder: ['phiếu nhập', 'Inbound order'], receipt: ['lần nhận', 'Receipt'], receiptLine: ['dòng nhận', 'Receipt line'],
-  task: ['tác vụ', 'Task'], user: ['người dùng', 'User'],
+  task: ['tác vụ', 'Task'], abc: ['phân loại ABC', 'ABC classification'], user: ['người dùng', 'User'],
 };
 // Texts used inside INVALID_STATE details
 const states = {
@@ -60,6 +63,9 @@ const states = {
   'state.taskQtyExceeded': ['Tác vụ chỉ còn {0}, không xác nhận được {1}.', 'Only {0} remains on the task; cannot confirm {1}.'],
   'state.wrongZoneForStatus': ['Hàng trạng thái {0} không được cất vào vị trí {1} (khu {2}).', 'Stock with status {0} cannot be put away to {1} (zone {2}).'],
   'state.noLines': ['Phiếu phải có ít nhất một dòng.', 'The order needs at least one line.'],
+  'label.lot': ['LÔ', 'LOT'], 'label.expiry': ['HẠN DÙNG', 'EXPIRY'], 'label.qty': ['SỐ LƯỢNG', 'QTY'],
+  'label.putawayTo': ['CẤT VÀO VỊ TRÍ', 'PUT AWAY TO'], 'label.qcHold': ['CHỜ QC – KHÔNG XUẤT', 'QC HOLD – DO NOT SHIP'],
+  'label.damaged': ['HÀNG HỎNG', 'DAMAGED'],
   'state.baseUomFactor': ['Đơn vị cơ sở phải có hệ số 1.', 'The base unit must have factor 1.'],
 };
 // Bean Validation messages; {1}, {2} are constraint attributes in alphabetical order
@@ -76,6 +82,7 @@ const validation = {
   DecimalMin: ['Phải lớn hơn hoặc bằng {2}', 'Must be at least {2}'],
 };
 const vi = {
+  A: 'Nhóm A', B: 'Nhóm B', C: 'Nhóm C',
   ACTIVE: 'Đang hoạt động', ADJUST_IN: 'Điều chỉnh tăng', ADJUST_OUT: 'Điều chỉnh giảm', ALLOCATED: 'Đã phân bổ', APPROVED: 'Đã duyệt',
   ASSIGNED: 'Đã giao việc', AVAILABLE: 'Khả dụng', BIN: 'Ô kệ', BLOCKED: 'Bị khóa', CANCELLED: 'Đã hủy', CARRIER: 'Đơn vị vận chuyển',
   CLOSED: 'Đã đóng', COMPLETED: 'Hoàn tất', CONFIRMED: 'Đã xác nhận', COUNT: 'Kiểm kê', COUNTED: 'Đã đếm', CUSTOMER: 'Khách hàng',
@@ -91,6 +98,7 @@ const vi = {
   LOCKED: 'Bị khóa',
 };
 const en = {
+  A: 'Class A', B: 'Class B', C: 'Class C',
   BIN: 'Bin', DOCK: 'Dock', FULL: 'Full count', CYCLE: 'Cycle count', SPOT: 'Spot count', QUARANTINE: 'QC pending',
   ADJUST_IN: 'Adjustment in', ADJUST_OUT: 'Adjustment out', RETURN_TO_VENDOR: 'Return to vendor', IN_PROGRESS: 'In progress',
   PENDING_APPROVAL: 'Pending approval', STATUS_CHANGE: 'Status change', CUSTOMER_RETURN: 'Customer return', RELEASED: 'Released',

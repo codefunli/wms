@@ -18,6 +18,10 @@ public class SettingsService {
     public static final String MIN_SHELF_LIFE_PERCENT = "inbound.minShelfLifePercent";
     public static final String ALLOW_MIXED_LOTS = "putaway.allowMixedLots";
     public static final String ALLOW_MIXED_PRODUCTS = "putaway.allowMixedProducts";
+    public static final String ABC_PERIOD_DAYS = "abc.periodDays";
+    public static final String ABC_A_PERCENT = "abc.aPercent";
+    public static final String ABC_B_PERCENT = "abc.bPercent";
+    public static final String ABC_BASIS = "abc.basis";
 
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
@@ -35,6 +39,11 @@ public class SettingsService {
     public boolean flag(String key, Long warehouseId, boolean defaultValue) {
         JsonNode v = raw(key, warehouseId);
         return v != null && v.isBoolean() ? v.booleanValue() : defaultValue;
+    }
+
+    public String text(String key, Long warehouseId, String defaultValue) {
+        JsonNode v = raw(key, warehouseId);
+        return v != null && v.isTextual() ? v.textValue() : defaultValue;
     }
 
     private JsonNode raw(String key, Long warehouseId) {

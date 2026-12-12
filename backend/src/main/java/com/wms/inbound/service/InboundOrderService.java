@@ -212,8 +212,27 @@ public class InboundOrderService {
                     expected.subtract(l.getReceivedQty()).max(BigDecimal.ZERO), l.getLotNo(), l.getExpiryDate()));
         }
         return new OrderView(o.getId(), o.getOrderNo(), o.getStatus(), o.getVersion(), o.getWarehouseId(),
-                o.getSupplierId(), o.getOrderType(), o.getExternalRef(), o.getExpectedDate(), o.getNote(),
+                warehouses.findById(o.getWarehouseId()).map(w -> w.getCode()).orElse(null), o.getSupplierId(),
+                o.getSupplierId() == null ? null : partners.findById(o.getSupplierId()).map(p -> p.getName()).orElse(null), o.getOrderType(), o.getExternalRef(), o.getExpectedDate(), o.getNote(),
                 o.getCreatedAt(), views, allowedActions(o.getStatus()));
+    }
+
+    @Transactional(readOnly = true)
+    public com.wms.inbound.web.InboundDtos.OrderSummary summary(InboundOrder o) {
+        List<InboundOrderLine> ls = lines(o.getId());
+        BigDecimal expected = BigDecimal.ZERO, received = BigDecimal.ZERO;
+        for (InboundOrderLine l : ls) {
+            Product p = products.findById(l.getProductId()).orElseThrow();
+            BigDecimal e = expectedBase(l, p);
+            expected = expected.add(e);
+            received = received.add(l.getReceivedQty().min(e));
+        }
+        int pct = expected.signum() == 0 ? 0
+                : received.multiply(BigDecimal.valueOf(100)).divide(expected, 0, java.math.RoundingMode.DOWN).intValue();
+        return new com.wms.inbound.web.InboundDtos.OrderSummary(o.getId(), o.getOrderNo(), o.getStatus(), o.getOrderType(),
+                o.getWarehouseId(), warehouses.findById(o.getWarehouseId()).map(w -> w.getCode()).orElse(null),
+                o.getSupplierId(), o.getSupplierId() == null ? null : partners.findById(o.getSupplierId()).map(p -> p.getName()).orElse(null),
+                o.getExternalRef(), o.getExpectedDate(), o.getCreatedAt(), ls.size(), pct);
     }
 
     /** Actions the UI may offer for a status; the server still checks each one. */

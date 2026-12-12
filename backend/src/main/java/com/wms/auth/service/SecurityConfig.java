@@ -3,6 +3,7 @@ package com.wms.auth.service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.wms.common.error.ErrorCode;
 import com.wms.common.error.GlobalExceptionHandler;
+import com.wms.common.idempotency.IdempotencyFilter;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.MediaType;
@@ -21,7 +22,7 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 public class SecurityConfig {
 
     @Bean
-    public SecurityFilterChain filterChain(HttpSecurity http, JwtAuthFilter jwtFilter,
+    public SecurityFilterChain filterChain(HttpSecurity http, JwtAuthFilter jwtFilter, IdempotencyFilter idempotencyFilter,
                                            GlobalExceptionHandler errors, ObjectMapper mapper) throws Exception {
         return http
                 .csrf(AbstractHttpConfigurer::disable)
@@ -44,6 +45,7 @@ public class SecurityConfig {
                             mapper.writeValue(res.getOutputStream(), errors.problem(ErrorCode.FORBIDDEN));
                         }))
                 .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class)
+                .addFilterAfter(idempotencyFilter, JwtAuthFilter.class)
                 .build();
     }
 

@@ -1,4 +1,8 @@
 wms:
+  scheduling:
+    enabled: false
+  idempotency:
+    store: memory
   auth:
     admin-username: admin
     admin-password: admin-test-pass

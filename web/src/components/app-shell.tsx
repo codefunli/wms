@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { LanguageSwitcher } from "./language-switcher";
 import { clearSession, getUser, type Me } from "@/lib/session";
+import { setWarehouseId, useWarehouseId } from "@/lib/warehouse";
 
 type Item = { key: string; href: string; perm?: string; ready?: boolean };
 type Group = { key: string; items: Item[] };
@@ -14,8 +15,8 @@ type Group = { key: string; items: Item[] };
 const MENU: Group[] = [
   { key: "overview", items: [{ key: "dashboard", href: "/dashboard", ready: true }] },
   { key: "inbound", items: [
-    { key: "inboundOrders", href: "/inbound/orders", perm: "INBOUND_VIEW" },
-    { key: "receipts", href: "/inbound/receipts", perm: "INBOUND_VIEW" },
+    { key: "inboundOrders", href: "/inbound/orders", perm: "INBOUND_VIEW", ready: true },
+    { key: "receipts", href: "/inbound/receipts", perm: "INBOUND_VIEW", ready: true },
     { key: "returns", href: "/inbound/returns", perm: "RETURN_VIEW" },
   ] },
   { key: "outbound", items: [
@@ -30,11 +31,12 @@ const MENU: Group[] = [
     { key: "counts", href: "/inventory/counts", perm: "COUNT_VIEW" },
     { key: "adjustments", href: "/inventory/adjustments", perm: "INVENTORY_VIEW" },
   ] },
-  { key: "tasks", items: [{ key: "taskBoard", href: "/tasks", perm: "TASK_VIEW" }] },
+  { key: "tasks", items: [{ key: "taskBoard", href: "/tasks", perm: "TASK_VIEW", ready: true }] },
   { key: "master", items: [
     { key: "products", href: "/master/products", perm: "MASTER_VIEW", ready: true },
     { key: "locations", href: "/master/locations", perm: "MASTER_VIEW" },
     { key: "partners", href: "/master/partners", perm: "MASTER_VIEW" },
+    { key: "abc", href: "/master/abc", perm: "MASTER_VIEW", ready: true },
   ] },
   { key: "system", items: [
     { key: "users", href: "/system/users", perm: "USER_MANAGE" },
@@ -47,6 +49,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const [user, setUser] = useState<Me | null>(null);
+  const warehouseId = useWarehouseId();
 
   useEffect(() => {
     const u = getUser();
@@ -71,7 +74,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   <Link
                     key={i.key}
                     href={i.href}
-                    className={`mt-1 block rounded px-2 py-1.5 text-sm ${pathname.startsWith(i.href) ? "bg-slate-900 text-white" : "text-slate-700 hover:bg-slate-100"}`}
+                    className={`mt-1 block rounded px-2 py-1.5 text-sm ${pathname === i.href || pathname.startsWith(i.href + "/") ? "bg-slate-900 text-white" : "text-slate-700 hover:bg-slate-100"}`}
                   >
                     {t(`nav.${i.key}`)}
                   </Link>
@@ -88,10 +91,23 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-14 items-center justify-between bg-slate-900 px-5 text-white">
-          <span className="font-semibold">
-            {t("app.name")} <span className="font-normal text-slate-400">· {user.warehouses[0]?.name ?? t("app.title")}</span>
-          </span>
+          <div className="flex items-center gap-3">
+            <span className="font-semibold">{t("app.name")}</span>
+            {user.warehouses.length > 0 && (
+              <select
+                aria-label={t("nav.warehouse")}
+                value={warehouseId ?? ""}
+                onChange={(e) => setWarehouseId(Number(e.target.value))}
+                className="rounded bg-slate-800 px-2 py-1 text-sm text-white"
+              >
+                {user.warehouses.map((w) => (
+                  <option key={w.id} value={w.id}>{w.name} ({w.code})</option>
+                ))}
+              </select>
+            )}
+          </div>
           <div className="flex items-center gap-4">
+            <Link href="/pda" className="rounded border border-slate-600 px-2 py-1 text-xs text-slate-200 hover:bg-slate-800">{t("nav.pda")}</Link>
             <LanguageSwitcher dark />
             <span className="text-sm">{user.fullName}</span>
             <button

@@ -17,15 +17,56 @@ export class ApiError extends Error {
   }
 }
 
-export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+export type ApiInit = RequestInit & {
+  /**
+   * Sent as Idempotency-Key (design doc 8.15). With a key, network failures are retried with the same key,
+   * so a scan that reached the server but lost its response is never recorded twice.
+   */
+  idempotencyKey?: string;
+};
+
+/** A fresh key for one user action; keep it until the action succeeds or fails with a 4xx. */
+export function newIdempotencyKey(): string {
+  return crypto.randomUUID();
+}
+
+const RETRY_DELAYS = [500, 1500, 3000];
+
+function headersFor(init: ApiInit): Headers {
   const headers = new Headers(init.headers);
   headers.set("Accept-Language", document.documentElement.lang || "vi");
   if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+  if (init.idempotencyKey) headers.set("Idempotency-Key", init.idempotencyKey);
   const token = getAccessToken();
   if (token) headers.set("Authorization", `Bearer ${token}`);
+  return headers;
+}
 
-  const res = await fetch(`/api/v1${path}`, { ...init, headers });
-  if (res.status === 401 && token) {
+async function send(path: string, init: ApiInit): Promise<Response> {
+  const { idempotencyKey, ...rest } = init;
+  const headers = headersFor(init);
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const res = await fetch(`/api/v1${path}`, { ...rest, headers });
+      // 409 REQUEST_IN_PROGRESS: the first attempt is still running on the server; wait and ask again
+      if (idempotencyKey && res.status === 409 && attempt < RETRY_DELAYS.length) {
+        const body = await res.clone().json().catch(() => null);
+        if (body?.code === "REQUEST_IN_PROGRESS") {
+          await new Promise((r) => setTimeout(r, RETRY_DELAYS[attempt]));
+          continue;
+        }
+      }
+      return res;
+    } catch (e) {
+      // Network error: only safe to retry when the server can recognise the repeat
+      if (!idempotencyKey || attempt >= RETRY_DELAYS.length) throw e;
+      await new Promise((r) => setTimeout(r, RETRY_DELAYS[attempt]));
+    }
+  }
+}
+
+async function check(res: Response): Promise<Response> {
+  if (res.status === 401 && getAccessToken()) {
     clearSession();
     window.location.href = "/login";
   }
@@ -33,7 +74,36 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     const body = await res.json().catch(() => ({ code: "INTERNAL_ERROR" }));
     throw new ApiError({ status: res.status, ...body });
   }
+  return res;
+}
+
+export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
+  const res = await check(await send(path, init));
   return (res.status === 204 ? undefined : await res.json()) as T;
+}
+
+/** Opens a server-generated PDF in a new tab (labels, pick lists); auth needs a header, so no plain link. */
+export async function openPdf(path: string) {
+  const tab = window.open("", "_blank");
+  const res = await check(await send(path, {}));
+  const url = URL.createObjectURL(await res.blob());
+  if (tab) tab.location.href = url;
+  else window.location.href = url;
+}
+
+/** Downloads a file (for example ZPL to send to a thermal printer). */
+export async function download(path: string, fileName: string) {
+  const res = await check(await send(path, {}));
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = fileName;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+export function errorText(e: unknown, fallback: string): string {
+  return e instanceof ApiError ? (e.problem.detail ?? e.problem.title ?? e.problem.code) : fallback;
 }
 
 export type PageResponse<T> = { content: T[]; page: number; size: number; totalElements: number; totalPages: number };

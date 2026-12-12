@@ -237,6 +237,15 @@ ref_line_id|bigint||
 reason_code|varchar(50)||
 performed_by|bigint|NN FK:users|
 performed_at|timestamptz|NN||default now()`,{i:['product_id, performed_at','ref_type, ref_id','from_location_id','to_location_id']});
+t('product_abc','inv','Phân loại ABC theo tần suất soạn hàng của từng sản phẩm trong từng kho; job hằng đêm tính lại, quản lý được ghi đè.',`
+warehouse_id|bigint|NN FK:warehouses|
+product_id|bigint|NN FK:products|
+abc_class|char(1)|NN|A, B, C — kết quả tính gần nhất
+override_class|char(1)||A, B, C — quản lý ghi đè, ưu tiên hơn abc_class
+pick_lines|integer|NN|Số dòng soạn trong kỳ|default 0
+pick_qty|numeric(18,3)|NN|Tổng số lượng soạn trong kỳ (đơn vị gốc)|default 0
+cumulative_percent|numeric(7,3)|NN|Tỷ trọng cộng dồn khi xếp hạng giảm dần|default 0
+calculated_at|timestamptz|NN|`,{u:[['warehouse_id','product_id']]});
 t('cycle_counts','inv','Phiếu kiểm kê: toàn bộ, xoay vòng hoặc đột xuất.',`
 count_no|varchar(30)|NN UQ|
 warehouse_id|bigint|NN FK:warehouses|
@@ -455,7 +464,7 @@ new_value|jsonb||
 ip_address|varchar(45)||`,{i:['entity_type, entity_id','user_id']});
 
 /* English table comments, used in the generated DDL */
-const EN={"categories":"Product categories (tree)","uoms":"Units of measure","products":"Products (SKU) and tracking flags","product_uoms":"Unit conversions per product","partners":"Suppliers, customers and carriers","warehouses":"Physical warehouses","zones":"Zones inside a warehouse","locations":"Storage locations (bins)","lots":"Lots with manufacturing and expiry dates","inventory_balances":"Current stock per location, product, lot and status (hot table)","inventory_transactions":"Append-only stock ledger","cycle_counts":"Stock count headers","cycle_count_lines":"Stock count lines","stock_adjustments":"Stock adjustment headers (require approval)","stock_adjustment_lines":"Stock adjustment lines","inbound_orders":"Expected receipts (ASN / PO)","inbound_order_lines":"Expected receipt lines","receipts":"Physical receiving sessions","receipt_lines":"Scanned received goods with QC result","return_orders":"Customer returns (RMA)","return_order_lines":"Customer return lines","waves":"Pick waves","outbound_orders":"Outbound orders (SO)","outbound_order_lines":"Outbound order lines","reservations":"Stock reserved for outbound order lines","shipments":"Shipments handed to carriers","packages":"Packed cartons","package_items":"Items inside each carton","tasks":"Warehouse task queue (putaway, pick, move, replenish, count)","users":"User accounts","roles":"Roles","permissions":"Fine-grained permissions","role_permissions":"Role to permission mapping","user_roles":"User to role mapping","user_warehouses":"Warehouses a user may operate in","settings":"System settings with optional per-warehouse override","document_sequences":"Document number counters per prefix and day","audit_logs":"User action audit log"};
+const EN={"categories":"Product categories (tree)","uoms":"Units of measure","products":"Products (SKU) and tracking flags","product_uoms":"Unit conversions per product","partners":"Suppliers, customers and carriers","warehouses":"Physical warehouses","zones":"Zones inside a warehouse","locations":"Storage locations (bins)","lots":"Lots with manufacturing and expiry dates","inventory_balances":"Current stock per location, product, lot and status (hot table)","inventory_transactions":"Append-only stock ledger","product_abc":"ABC classification per warehouse by pick velocity","cycle_counts":"Stock count headers","cycle_count_lines":"Stock count lines","stock_adjustments":"Stock adjustment headers (require approval)","stock_adjustment_lines":"Stock adjustment lines","inbound_orders":"Expected receipts (ASN / PO)","inbound_order_lines":"Expected receipt lines","receipts":"Physical receiving sessions","receipt_lines":"Scanned received goods with QC result","return_orders":"Customer returns (RMA)","return_order_lines":"Customer return lines","waves":"Pick waves","outbound_orders":"Outbound orders (SO)","outbound_order_lines":"Outbound order lines","reservations":"Stock reserved for outbound order lines","shipments":"Shipments handed to carriers","packages":"Packed cartons","package_items":"Items inside each carton","tasks":"Warehouse task queue (putaway, pick, move, replenish, count)","users":"User accounts","roles":"Roles","permissions":"Fine-grained permissions","role_permissions":"Role to permission mapping","user_roles":"User to role mapping","user_warehouses":"Warehouses a user may operate in","settings":"System settings with optional per-warehouse override","document_sequences":"Document number counters per prefix and day","audit_logs":"User action audit log"};
 
 /* ---------- derived ---------- */
 const by=Object.fromEntries(T.map(x=>[x.n,x]));

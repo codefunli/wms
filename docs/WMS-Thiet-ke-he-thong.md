@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Phiên bản** | 0.10 |
-| **Cập nhật** | 10/12/2026 |
+| **Phiên bản** | 0.11 |
+| **Cập nhật** | 12/12/2026 |
 | **Công nghệ** | Backend Spring Boot 3 (Java 21) · Frontend Next.js 15 · PostgreSQL 15+ |
-| **Trạng thái** | Đang thiết kế. Đã xong: phạm vi chức năng, kiến trúc, ERD, API, quy tắc nghiệp vụ, giao diện, đa ngôn ngữ, khung dự án, dữ liệu gốc, InventoryService. Đang làm: nhập kho |
+| **Trạng thái** | Đang triển khai. Đã xong: thiết kế, khung dự án, dữ liệu gốc, InventoryService, nhập kho (API và giao diện web + PDA), phân loại ABC, in nhãn GS1-128, chống gửi trùng. Tiếp theo: xuất kho |
 
 ## Mục lục
 
@@ -353,10 +353,14 @@ Khi khởi động, Hibernate kiểm tra từng entity khớp với bảng do Fl
 | Đăng nhập, phân quyền, phạm vi kho | `/auth/login`, `/auth/me`, `/auth/me/preferences`; quyền trong JWT; kiểm tra kho được gán | Có |
 | Dữ liệu gốc | Sản phẩm, đơn vị quy đổi, đơn vị tính, danh mục (cây, chặn vòng lặp), đối tác, kho, khu, vị trí (sinh hàng loạt, quét mã, khóa/mở) | Có |
 | Tồn kho | `InventoryService` (nhận, xuất, chuyển, đổi trạng thái, giữ, nhả); tra cứu tồn, tồn theo sản phẩm, theo vị trí, sổ giao dịch; chuyển vị trí và đổi trạng thái qua API | Có, gồm chạy song song |
-| Nhập kho | Phiếu nhập (tạo, sửa, xóa khi `DRAFT`, xác nhận, hủy, đóng khi thiếu hàng); lần nhận tại cửa nhận; quét nhận theo mã sản phẩm, mã đơn vị hoặc SKU, tự quy đổi về đơn vị gốc; tạo lô, kiểm tra hạn dùng, ngưỡng nhận vượt, hàng hỏng; xóa dòng quét nhầm; QC; hoàn tất sinh tác vụ cất hàng; gợi ý vị trí cất hàng (mục 8.4, chưa dùng phân loại ABC) | Có, cả luồng qua API |
+| Nhập kho | Phiếu nhập (tạo, sửa, xóa khi `DRAFT`, xác nhận, hủy, đóng khi thiếu hàng); lần nhận tại cửa nhận; quét nhận theo mã sản phẩm, mã đơn vị hoặc SKU, tự quy đổi về đơn vị gốc; tạo lô, kiểm tra hạn dùng, ngưỡng nhận vượt, hàng hỏng; xóa dòng quét nhầm; QC; hoàn tất sinh tác vụ cất hàng; gợi ý vị trí cất hàng theo phân loại ABC (mục 8.4); quét nhãn GS1-128 tự điền lô, hạn dùng, số lượng; in nhãn hàng PDF/ZPL (mục 8.16) | Có, cả luồng qua API |
 | Tác vụ | Hàng đợi tác vụ: danh sách, của tôi, nhận tác vụ tiếp theo (`SKIP LOCKED`), tự nhận, giao, bắt đầu, trả lại, hủy; xác nhận cất hàng hoặc chuyển vị trí (làm từng phần, kiểm tra khu theo trạng thái tồn, sức chứa, quản lý được bỏ qua bằng `force`) | Có |
+| Phân loại ABC | Job đêm 01:30 tính theo lượt soạn 90 ngày; xem, tính lại, ghi đè từng sản phẩm (mục 8.4) | Có |
+| Nhãn và mã vạch | Nhãn hàng 100×150 mm theo lần nhận, nhãn vị trí 100×50 mm; PDF (font có dấu tiếng Việt) và ZPL cho máy in Zebra; giải mã GS1-128 (mục 8.16) | Có |
+| Chống gửi trùng | Header `Idempotency-Key` cho mọi `POST`/`PUT`/`DELETE`, lưu Redis (mục 8.15) | Có |
 | Xuất kho, kiểm kê, điều chỉnh tồn | Chưa | — |
-| Giao diện web | Đăng nhập, dashboard tạm, danh sách sản phẩm | Build + lint |
+| Giao diện web | Đăng nhập, dashboard tạm, sản phẩm; nhập kho: danh sách phiếu (lọc theo trạng thái, tiến độ), tạo/sửa phiếu, chi tiết phiếu (dòng, lần nhận, QC, tác vụ cất, in nhãn), hàng chờ QC; điều phối tác vụ; phân loại ABC; chọn kho làm việc | Build + lint + chạy thử trình duyệt |
+| Giao diện PDA (`/pda`) | Trang chính dạng ô lớn, nhận tác vụ tiếp theo; nhận hàng (chọn phiếu, cửa nhận, quét, sửa số lượng/lô/hạn, xóa lần quét, hoàn tất, in nhãn); cất hàng theo 3 bước quét hàng → quét vị trí → xác nhận số lượng | Build + lint + chạy thử trình duyệt |
 
 **Chạy ở máy dev**
 
@@ -367,6 +371,7 @@ Khi khởi động, Hibernate kiểm tra từng entity khớp với bảng do Fl
 | Frontend | `cd web && npm run dev`; `/api` được chuyển tiếp sang backend theo `API_URL` |
 | Test backend | `mvn test`: chạy trên PostgreSQL 16 nhúng (không cần Docker), gồm Flyway + kiểm tra entity |
 | Kiểm tra bản dịch | `npm run i18n:check`: `vi.json` và `en.json` phải có cùng bộ khóa |
+| Dữ liệu mẫu | `node scripts/seed-demo.mjs`: tạo kho `HN01`, các khu, vị trí, sản phẩm có mã thùng, một phiếu nhập đã xác nhận (chạy lại được) |
 
 ## 6. Thiết kế cơ sở dữ liệu
 
@@ -746,7 +751,7 @@ Lô hàng với ngày sản xuất và hạn dùng.
 
 Duy nhất: `(product_id, lot_no)` · Index: `(expiry_date)`
 
-### 6.6. Tồn kho & kiểm kê (6 bảng)
+### 6.6. Tồn kho & kiểm kê (7 bảng)
 
 #### `inventory_balances`
 
@@ -792,6 +797,24 @@ Sổ ghi chép mọi biến động tồn kho; chỉ INSERT.
 | `performed_at` | timestamptz | NOT NULL; `default now()` |  |
 
 Index: `(product_id, performed_at)` · Index: `(ref_type, ref_id)` · Index: `(from_location_id)` · Index: `(to_location_id)`
+
+#### `product_abc`
+
+Phân loại ABC theo tần suất soạn hàng của từng sản phẩm trong từng kho; job hằng đêm tính lại, quản lý được ghi đè.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `warehouse_id` | bigint | NOT NULL, FK → `warehouses` |  |
+| `product_id` | bigint | NOT NULL, FK → `products` |  |
+| `abc_class` | char(1) | NOT NULL | A, B, C — kết quả tính gần nhất |
+| `override_class` | char(1) |  | A, B, C — quản lý ghi đè, ưu tiên hơn abc_class |
+| `pick_lines` | integer | NOT NULL; `default 0` | Số dòng soạn trong kỳ |
+| `pick_qty` | numeric(18,3) | NOT NULL; `default 0` | Tổng số lượng soạn trong kỳ (đơn vị gốc) |
+| `cumulative_percent` | numeric(7,3) | NOT NULL; `default 0` | Tỷ trọng cộng dồn khi xếp hạng giảm dần |
+| `calculated_at` | timestamptz | NOT NULL |  |
+
+Duy nhất: `(warehouse_id, product_id)`
 
 #### `cycle_counts`
 
@@ -1175,6 +1198,7 @@ API REST, tài liệu hóa bằng OpenAPI 3 (springdoc-openapi). Swagger UI tạ
 | 422 | `LOT_EXPIRY_MISMATCH` | Lô đã tồn tại với hạn dùng khác hạn vừa nhập |
 | 409 | `REQUEST_IN_PROGRESS` | Request cùng `Idempotency-Key` đang được xử lý |
 | 422 | `IDEMPOTENCY_KEY_REUSED` | Dùng lại `Idempotency-Key` cho một request có nội dung khác |
+| 400 | `IDEMPOTENCY_KEY_INVALID` | `Idempotency-Key` sai định dạng (8–64 ký tự chữ, số, `-`, `_`) |
 | 422 | `APPROVAL_SELF` | Người tạo phiếu điều chỉnh tự duyệt phiếu của mình |
 
 Ví dụ:
@@ -1245,6 +1269,11 @@ Ký hiệu cột **Mã CN** là mã chức năng ở mục 3. Đường dẫn đ
 | CRUD | `/locations` | Vị trí; lọc `warehouseId`, `zoneId`, `status`, `q` | `MASTER_VIEW` / `WAREHOUSE_MANAGE` | MD-05 |
 | POST | `/locations/bulk` | Sinh hàng loạt theo dải: dãy A–C, kệ 01–10, tầng 1–4, ô 01–05. Mã dạng `A-01-02-03`; mã đã có thì bỏ qua; trả `{created, skipped}` | `WAREHOUSE_MANAGE` | MD-05 |
 | GET | `/locations/lookup?warehouseId=&code=` | **Quét mã** vị trí | `MASTER_VIEW` | MD-05 |
+| GET | `/locations/labels?ids=&format=pdf\|zpl` | In nhãn vị trí 100 × 50 mm | `MASTER_VIEW` | MD-05 |
+| GET | `/barcodes/resolve?code=` | **Giải mã một lần quét**: mã sản phẩm, mã đơn vị, SKU hoặc GS1-128; trả sản phẩm, đơn vị, hệ số quy đổi, cờ lô/hạn/QC và lô, hạn dùng, ngày sản xuất, số lượng đọc từ GS1 (mục 8.16) | `MASTER_VIEW` | MD-01 |
+| GET | `/abc-classifications?warehouseId=&abcClass=` | Kết quả phân loại ABC: lượt soạn, tỷ lệ cộng dồn, nhóm tính được, nhóm ghi đè, nhóm áp dụng | `REPORT_VIEW` hoặc `MASTER_VIEW` | RPT-03 |
+| POST | `/abc-classifications/recalculate?warehouseId=` | Tính lại ngay (job đêm cũng gọi) | `MASTER_EDIT` | RPT-03 |
+| PUT | `/abc-classifications/{warehouseId}/{productId}` | Ghi đè nhóm `{overrideClass: "A"\|"B"\|"C"\|null}` | `MASTER_EDIT` | RPT-03 |
 | POST | `/locations/{id}/block`, `/unblock` | Khóa / mở vị trí | `WAREHOUSE_MANAGE` | MD-05 |
 | GET | `/lots` | Lô; lọc `productId`, `expiryBefore`, `status` | `MASTER_VIEW` | IN-03 |
 | PUT | `/lots/{id}` | Sửa ngày sản xuất, hạn dùng, trạng thái (`HOLD`) | `INVENTORY_ADJUST` | IN-03 |
@@ -1259,13 +1288,15 @@ Ký hiệu cột **Mã CN** là mã chức năng ở mục 3. Đường dẫn đ
 | POST | `/inbound-orders/{id}/cancel` | Hủy (khi chưa nhận hàng) | `INBOUND_EDIT` | IN-01 |
 | POST | `/inbound-orders/{id}/close` | Đóng phiếu dù còn thiếu hàng → `COMPLETED` | `INBOUND_EDIT` | IN-02 |
 | POST | `/inbound-orders/{id}/receipts` | Bắt đầu một lần nhận hàng (chọn cửa nhận) | `INBOUND_RECEIVE` | IN-02 |
+| GET | `/inbound-orders/{id}/tasks` | Tác vụ cất hàng sinh ra từ phiếu | `INBOUND_VIEW` | IN-05 |
+| GET | `/inbound/docks?warehouseId=` | Danh sách cửa nhận (vị trí thuộc khu `RECEIVING`) | `INBOUND_RECEIVE` | IN-02 |
 | GET | `/receipts`, `/receipts/{id}` | Danh sách / chi tiết lần nhận | `INBOUND_VIEW` | IN-02 |
-| POST | `/receipts/{id}/scan` | **Quét nhận một mặt hàng** (barcode, số lượng, lô, hạn dùng) | `INBOUND_RECEIVE` | IN-02, IN-03 |
+| POST | `/receipts/{id}/scan` | **Quét nhận một mặt hàng** (barcode, số lượng, lô, hạn dùng). Nhãn GS1-128 tự cung cấp lô, hạn dùng, số lượng nếu request không gửi | `INBOUND_RECEIVE` | IN-02, IN-03 |
 | DELETE | `/receipts/{id}/lines/{lineId}` | Xóa dòng quét nhầm (khi lần nhận chưa hoàn tất) | `INBOUND_RECEIVE` | IN-02 |
 | PUT | `/receipts/{id}/lines/{lineId}/qc` | Ghi kết quả QC: `PASSED`, `FAILED`, `QUARANTINE` | `INBOUND_QC` | IN-04 |
 | POST | `/receipts/{id}/complete` | Hoàn tất lần nhận, **sinh tác vụ cất hàng** | `INBOUND_RECEIVE` | IN-02, IN-05 |
-| GET | `/putaway/suggestions?warehouseId=&productId=&lotId=&qty=` | Gợi ý 3 vị trí cất hàng | `INBOUND_RECEIVE` | IN-05 |
-| GET | `/receipts/{id}/labels?format=pdf` | In nhãn hàng / pallet | `INBOUND_RECEIVE` | IN-07 |
+| GET | `/putaway/suggestions?warehouseId=&productId=&lotId=&status=&qty=` | Gợi ý 3 vị trí cất hàng, mỗi vị trí kèm điểm và lý do (mục 8.4) | `INBOUND_RECEIVE` | IN-05 |
+| GET | `/receipts/{id}/labels?format=pdf\|zpl&lineId=&copies=` | In nhãn hàng 100 × 150 mm cho cả lần nhận hoặc một dòng (mục 8.16) | `INBOUND_VIEW` | IN-07 |
 | CRUD | `/return-orders` | Phiếu trả hàng | `RETURN_VIEW` / `RETURN_EDIT` | IN-08 |
 | POST | `/return-orders/{id}/receive` | Nhận hàng trả về khu cách ly | `RETURN_EDIT` | IN-08 |
 | POST | `/return-orders/{id}/inspect` | Ghi tình trạng và cách xử lý từng dòng | `RETURN_EDIT` | IN-08 |
@@ -1713,7 +1744,7 @@ flowchart LR
 | Vị trí đang chứa **sản phẩm khác** | loại, trừ khi `{putaway.allowMixedProducts}` = true (khi đó +10) |
 | Vị trí thuộc khu `PICKING` và tồn khả dụng ở khu soạn hàng của sản phẩm đang dưới `min_stock` | +30 |
 | Sau khi cất, vị trí được lấp đầy ≥ 80% (dùng chỗ hiệu quả) | +10 |
-| Thứ tự đi (`pick_sequence`) càng nhỏ | +0…10 (sản phẩm nhóm A theo phân loại ABC ưu tiên gần, nhóm C ưu tiên xa) |
+| Vị trí hợp nhóm ABC của sản phẩm (xem dưới) | +0…10 |
 
 **Kiểm tra sức chứa:**
 
@@ -1729,6 +1760,34 @@ fits = (location.maxWeightKg == null || currentWeight + incomingWeight <= locati
 ```
 
 Cất vào vị trí không đủ sức chứa → `422 LOCATION_FULL`. Quản lý kho được phép bỏ qua cảnh báo này (cờ `force=true`, ghi vào audit log).
+
+**Xếp chỗ theo phân loại ABC (slotting).** Giống các WMS thương mại, hàng bán chạy được để gần cửa xuất để giảm quãng đường soạn hàng.
+
+1. **Tính nhóm** (bảng `product_abc`, job 01:30 hằng đêm hoặc nút *Tính lại ngay*): đếm lượt soạn của từng sản phẩm trong kho trong `{abc.periodDays}` ngày (mặc định 90), theo số dòng giao dịch `PICK` (`{abc.basis}` = `LINES`) hoặc theo số lượng (`QTY`). Xếp giảm dần, cộng dồn tỷ lệ. Tỷ lệ cộng dồn **trước** sản phẩm đó < `{abc.aPercent}` (80) → **A**; < `{abc.bPercent}` (95) → **B**; còn lại và sản phẩm không có lượt soạn → **C**.
+2. **Ghi đè**: quản lý chọn nhóm cố định cho từng sản phẩm (`override_class`), ví dụ hàng mới ra mắt chưa có lịch sử. Nhóm áp dụng = nhóm ghi đè nếu có, không thì nhóm tính được.
+3. **Chấm điểm vị trí**: vị trí của tuyến đi được quy về `p` từ 0 (đầu tuyến, `pick_sequence` nhỏ nhất) đến 1 (cuối tuyến).
+
+```mermaid
+flowchart LR
+  P["PICK ledger lines<br/>last 90 days"] --> R["Rank products,<br/>cumulative share"]
+  R --> A["A: first 80%"]
+  R --> B["B: up to 95%"]
+  R --> C["C: rest / no picks"]
+  O["Manager override"] --> E["Effective class"]
+  A --> E
+  B --> E
+  C --> E
+  E --> S["Slot score<br/>A: 1-p · B: 1-abs(2p-1) · C: p"]
+```
+
+| Nhóm áp dụng | Vị trí được ưu tiên | Điểm (0…10) |
+|---|---|---|
+| A | Đầu tuyến đi | `round(10 × (1 − p))` |
+| B | Giữa tuyến | `round(10 × (1 − abs(2p − 1)))` |
+| C | Cuối tuyến, tầng cao | `round(10 × p)` |
+| Chưa phân loại | Gần trước | `round(10 × (1 − p))` |
+
+Mỗi gợi ý trả về danh sách lý do để nhân viên hiểu vì sao vị trí được chọn: `SAME_LOT`, `SAME_PRODUCT`, `EMPTY`, `MIXED_PRODUCT`, `PICK_FACE_LOW`, `GOOD_FILL`, `SLOT_A` / `SLOT_B` / `SLOT_C` hoặc `NEAR`. Màn hình PDA hiển thị các lý do này khi nhân viên bấm *Xem vị trí khác*.
 
 ### 8.5. Phân bổ tồn cho đơn xuất (allocation)
 
@@ -1909,6 +1968,7 @@ sequenceDiagram
 | Hết hạn lô | 00:15 hằng ngày | Lô có `expiry_date < hôm nay` → `EXPIRED`; tồn của lô chuyển `AVAILABLE` → `HOLD` (giao dịch `STATUS_CHANGE`) |
 | Cảnh báo | 07:00 hằng ngày | Sắp hết hạn trong `{alert.expiringDays}` ngày; tồn dưới `min_stock`; không xuất trong `{alert.slowMovingDays}` ngày. Đẩy qua WebSocket và dashboard |
 | Bổ sung hàng | Mỗi 30 phút | Mục 8.11 |
+| Phân loại ABC | 01:30 hằng ngày (`wms.abc.cron`) | Tính lại nhóm A/B/C cho mọi kho đang hoạt động (mục 8.4) |
 | Dọn Idempotency-Key | Redis tự hết hạn sau 24 giờ | — |
 | Dọn dòng tồn bằng 0 | Hằng tháng | Xóa dòng `qty_on_hand = 0`, `qty_reserved = 0`, không reservation nào trỏ tới |
 
@@ -1961,6 +2021,10 @@ Giá trị chung có `warehouse_id = NULL`; dòng có `warehouse_id` ghi đè ch
 | `inbound.minShelfLifePercent` | number | 70 | % hạn dùng còn lại tối thiểu khi nhận; thấp hơn thì vào cách ly |
 | `putaway.allowMixedLots` | boolean | true | Cho cất nhiều lô cùng sản phẩm vào một vị trí |
 | `putaway.allowMixedProducts` | boolean | false | Cho cất nhiều sản phẩm vào một vị trí |
+| `abc.periodDays` | number | 90 | Số ngày lịch sử soạn hàng dùng để phân loại ABC |
+| `abc.basis` | string | `LINES` | Tính theo số dòng soạn (`LINES`) hay số lượng (`QTY`) |
+| `abc.aPercent` | number | 80 | Ngưỡng cộng dồn của nhóm A |
+| `abc.bPercent` | number | 95 | Ngưỡng cộng dồn của nhóm B |
 | `outbound.defaultStrategy` | string | `FIFO` | Chiến lược với sản phẩm không theo dõi hạn dùng |
 | `outbound.minRemainingShelfLifeDays` | number | 30 | Không xuất lô còn hạn ít hơn số ngày này |
 | `outbound.allowLotSubstitution` | boolean | true | Cho đổi lô khi soạn (mục 8.7) |
@@ -1994,10 +2058,57 @@ RETURNING last_value;
 
 ### 8.15. Chống gửi trùng (Idempotency-Key)
 
-1. Request có header `Idempotency-Key`: server tạo khóa Redis `idem:{userId}:{key}` bằng `SET NX` với giá trị `IN_PROGRESS`, hết hạn sau 60 giây.
-2. Tạo khóa thất bại vì đang `IN_PROGRESS` → trả `409 REQUEST_IN_PROGRESS`. Đã có kết quả → trả lại đúng response cũ (cùng HTTP status).
-3. Xử lý xong: lưu response vào khóa, hết hạn sau 24 giờ. Xử lý lỗi `4xx`: vẫn lưu. Lỗi `5xx`: xóa khóa để client thử lại được.
-4. Cùng key nhưng body khác (so sánh hash) → `422 IDEMPOTENCY_KEY_REUSED`.
+Mạng Wi-Fi trong kho chập chờn: PDA gửi xác nhận, không nhận được trả lời, gửi lại. Không có cơ chế này thì hàng bị nhận hai lần. Cách làm theo kiểu Stripe, áp dụng cho mọi `POST`, `PUT`, `PATCH`, `DELETE` có header `Idempotency-Key` (bộ lọc chạy sau bước xác thực JWT).
+
+```mermaid
+sequenceDiagram
+  participant PDA
+  participant API as API filter
+  participant R as Redis
+  participant S as Service
+  PDA->>API: POST /receipts/7/scan<br/>Idempotency-Key: K
+  API->>R: SET idem:user:K IN_PROGRESS NX EX 60
+  R-->>API: OK
+  API->>S: handle request
+  S-->>API: 200 body
+  API->>R: SET idem:user:K {fingerprint, status, body} EX 24h
+  API-->>PDA: 200 body (lost on Wi-Fi)
+  PDA->>API: retry, same key K
+  API->>R: GET idem:user:K
+  R-->>API: stored response
+  API-->>PDA: 200 same body<br/>Idempotency-Replayed: true
+```
+
+1. Key là chuỗi 8–64 ký tự `[A-Za-z0-9_-]` (thường là UUID do client sinh), sai định dạng → `400 IDEMPOTENCY_KEY_INVALID`. Khóa Redis gồm id người dùng nên hai người dùng trùng key không ảnh hưởng nhau.
+2. Tạo khóa bằng `SET NX` với giá trị `IN_PROGRESS`, hết hạn 60 giây (phòng server chết giữa chừng). Request thứ hai đến khi request đầu chưa xong → `409 REQUEST_IN_PROGRESS`; client đợi rồi thử lại.
+3. Xử lý xong: lưu dấu vân tay request (SHA-256 của method, path, query, body), HTTP status, content type và body, hết hạn sau `wms.idempotency.ttl` (application.yml, mặc định 24h). Lỗi `4xx` vẫn lưu (gửi lại cũng sẽ lỗi như vậy). Lỗi `5xx` thì xóa khóa để client thử lại được.
+4. Gửi lại cùng key và cùng nội dung → trả lại đúng response đã lưu, thêm header `Idempotency-Replayed: true`, không chạy lại nghiệp vụ.
+5. Cùng key nhưng nội dung khác → `422 IDEMPOTENCY_KEY_REUSED`.
+6. Phía web/PDA: hàm `api()` sinh key mới cho mỗi thao tác người dùng; lỗi mạng hoặc `409 REQUEST_IN_PROGRESS` thì tự thử lại sau 0,5 s, 1,5 s, 3 s **với cùng key**. Server từ chối (`4xx`) thì người dùng sửa dữ liệu và lần gửi sau dùng key mới.
+7. Môi trường test dùng kho lưu trong bộ nhớ (`wms.idempotency.store=memory`); production dùng Redis.
+
+### 8.16. Nhãn và mã vạch GS1
+
+**Đọc mã khi quét.** Màn hình quét chấp nhận: mã sản phẩm (EAN-13/UPC), mã đơn vị (ví dụ mã thùng ITF-14), SKU, và nhãn **GS1-128** của nhà cung cấp, ở cả dạng có ngoặc `(01)…(17)…` lẫn dạng máy quét gửi lên (`]C1` + ký tự phân tách GS). GTIN được so khớp cả khi có hoặc không có số 0 ở đầu.
+
+| AI | Ý nghĩa | Hệ thống dùng để |
+|---|---|---|
+| `01` | GTIN-14 | Tìm sản phẩm và đơn vị (chữ số đầu khác 0 thường là mã thùng) |
+| `10` | Số lô | Điền sẵn lô |
+| `17` | Hạn dùng YYMMDD (DD = 00 là ngày cuối tháng) | Điền sẵn hạn dùng |
+| `11` | Ngày sản xuất | Ghi vào lô |
+| `37` | Số lượng trong thùng | Điền sẵn số lượng |
+| `240` | Mã hàng nội bộ | Tìm theo SKU khi sản phẩm chưa có GTIN |
+| `00`, `21` | SSCC, serial | Đọc được, dùng ở giai đoạn sau (pallet, serial) |
+
+**In nhãn.** Sau khi hoàn tất lần nhận, mỗi dòng nhận được in một nhãn cho phần hàng tốt và một nhãn cho phần hàng hỏng (nếu có). Nhãn 100 × 150 mm gồm: SKU chữ lớn, tên hàng, ô lô / hạn dùng / số lượng, **vị trí cần cất** (lấy từ tác vụ cất hàng), dải cảnh báo nếu hàng đang cách ly (`CHỜ QC – KHÔNG XUẤT`) hoặc hỏng, và mã vạch GS1-128 theo thứ tự `(01)` GTIN hoặc `(240)` SKU, `(17)` hạn dùng, `(37)` số lượng, `(10)` lô (trường độ dài thay đổi đặt cuối). Nhân viên cất hàng quét chính nhãn này ở bước 1 trên PDA.
+
+Nhãn vị trí 100 × 50 mm: mã vị trí chữ lớn và mã vạch Code 128 của mã vị trí, dán ở thanh kệ.
+
+| Định dạng | Dùng khi | Ghi chú |
+|---|---|---|
+| PDF (`format=pdf`) | Máy in văn phòng hoặc máy in nhãn qua driver | Font Liberation Sans, hiển thị đầy đủ dấu tiếng Việt |
+| ZPL (`format=zpl`) | Máy in nhãn Zebra (203 dpi), gửi thẳng tới máy in | `^CI28` (UTF-8). Font có sẵn trong máy in (`wms.labels.zpl-font=0`) không có dấu nên chữ được bỏ dấu; nạp font TTF vào máy in rồi đổi cấu hình này để in có dấu |
 
 ---
 
@@ -2297,6 +2408,8 @@ erDiagram
   locations ||--o{ inventory_transactions : "from_location_id"
   locations ||--o{ inventory_transactions : "to_location_id"
   users ||--o{ inventory_transactions : "performed_by"
+  warehouses ||--o{ product_abc : "warehouse_id"
+  products ||--o{ product_abc : "product_id"
   warehouses ||--o{ cycle_counts : "warehouse_id"
   cycle_counts ||--o{ cycle_count_lines : "cycle_count_id"
   locations ||--o{ cycle_count_lines : "location_id"
@@ -2593,6 +2706,24 @@ create index ix_inventory_transactions_product_id_performed_at on inventory_tran
 create index ix_inventory_transactions_ref_type_ref_id on inventory_transactions (ref_type, ref_id);
 create index ix_inventory_transactions_from_location_id on inventory_transactions (from_location_id);
 create index ix_inventory_transactions_to_location_id on inventory_transactions (to_location_id);
+
+-- ABC classification per warehouse by pick velocity
+create table product_abc (
+  id bigint generated always as identity primary key,
+  warehouse_id bigint not null references warehouses(id),
+  product_id bigint not null references products(id),
+  abc_class char(1) not null,
+  override_class char(1),
+  pick_lines integer not null default 0,
+  pick_qty numeric(18,3) not null default 0,
+  cumulative_percent numeric(7,3) not null default 0,
+  calculated_at timestamptz not null,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint,
+  constraint uq_product_abc_warehouse_product unique (warehouse_id, product_id)
+);
 
 -- Stock count headers
 create table cycle_counts (
@@ -3019,11 +3150,13 @@ create index ix_audit_logs_user_id on audit_logs (user_id);
 | 3 | Cấu hình vị trí soạn hàng cố định | Bảng `pick_faces` (vị trí, sản phẩm, min, max), giai đoạn 3 (mục 8.11) |
 | 4 | Quản lý serial từng sản phẩm | Cờ `track_serial` đã có; bảng `serial_numbers` để giai đoạn sau |
 | 5 | Quản lý pallet / LPN | Chưa có bảng riêng |
-| 6 | Phân loại ABC dùng cho gợi ý vị trí | Cần job tính ABC định kỳ và nơi lưu kết quả (mục 8.4) |
+| 6 | Phân loại ABC dùng cho gợi ý vị trí | **Đã xong** ở bản 0.11: bảng `product_abc`, job đêm, ghi đè (mục 8.4) |
 | 7 | Chạy thử script DDL trên PostgreSQL 15+ | **Đã xong**: Flyway chạy V1 trên PostgreSQL 16.4, Hibernate kiểm tra khớp 38 bảng |
 | 8 | Wireframe các màn hình còn lại | Mục 9 có 4 màn hình web theo 3 mẫu trang và 3 màn hình PDA; các màn hình khác dựng theo mẫu khi code |
 | 9 | Mã PIN mở khóa PDA | Giai đoạn 3 (mục 9.6) |
 | 10 | Người duyệt bản dịch tiếng Anh | Cần chỉ định người chịu trách nhiệm thuật ngữ tiếng Anh (ví dụ "phiếu nhập" là *inbound order* hay *receipt*) |
+| 11 | Nhãn có dấu tiếng Việt trên máy in Zebra | Cần nạp font TTF có dấu vào máy in rồi đặt `wms.labels.zpl-font`; hiện ZPL in không dấu (mục 8.16) |
+| 12 | In thẳng ra máy in nhãn mạng | Hiện tải file ZPL; giai đoạn sau gửi qua cổng 9100 hoặc phần mềm in trung gian |
 
 ## 13. Lịch sử thay đổi
 
@@ -3039,3 +3172,4 @@ create index ix_audit_logs_user_id on audit_logs (user_id);
 | 0.8 | 10/12/2026 | Dựng khung dự án (mục 5.4): backend Spring Boot với entity sinh từ ERD, Flyway V1–V2, đăng nhập JWT, lỗi RFC 7807 song ngữ, API sản phẩm, `/lookups/enums`; frontend Next.js với next-intl vi/en, đăng nhập, danh sách sản phẩm; Docker Compose. Script DDL đã chạy thật trên PostgreSQL 16 |
 | 0.9 | 11/12/2026 | Triển khai API dữ liệu gốc (kho, khu, vị trí sinh hàng loạt, đối tác, đơn vị tính, danh mục, đơn vị quy đổi) và `InventoryService` với khóa theo thứ tự id, tự thử lại khi tranh chấp, phạm vi kho; API tra cứu tồn và sổ giao dịch. Bổ sung mã lỗi `IN_USE`, `INVALID_QUANTITY`, `BULK_LIMIT_EXCEEDED`, `INVALID_CREDENTIALS`, `ACCOUNT_LOCKED`, `UNSUPPORTED_LOCALE`, `MALFORMED_REQUEST`; thêm bảng tình trạng triển khai ở mục 5.4 |
 | 0.10 | 11/12/2026 | Triển khai module nhập kho (phiếu nhập, quét nhận, tạo lô, QC, hoàn tất lần nhận) và hàng đợi tác vụ với xác nhận cất hàng; gợi ý vị trí cất hàng theo mục 8.4. Lược đồ: thêm cột `version` (khóa lạc quan) cho các bảng chứng từ và `tasks`, thêm `tasks.stock_status` (Flyway V3); phụ lục B nay là lược đồ đầy đủ `docs/schema.sql`. Bổ sung mã lỗi dùng thật: `WRONG_PRODUCT`, `OVER_RECEIPT`, `EXPIRY_REQUIRED`, `LOT_EXPIRY_MISMATCH`, `LOCATION_FULL` |
+| 0.11 | 12/12/2026 | Xếp chỗ theo phân loại ABC: bảng `product_abc` (Flyway V4), job đêm 01:30, màn hình xem / tính lại / ghi đè; gợi ý vị trí trả kèm lý do (mục 8.4). Nhãn và mã vạch GS1-128: giải mã khi quét, nhãn hàng và nhãn vị trí PDF / ZPL (mục 8.16). Chống gửi trùng bằng `Idempotency-Key` lưu Redis (mục 8.15), thêm mã lỗi `IDEMPOTENCY_KEY_INVALID`. API mới: `/barcodes/resolve`, `/abc-classifications`, `/inbound/docks`, `/inbound-orders/{id}/tasks`, `/receipts/{id}/labels`, `/locations/labels`. Giao diện web nhập kho, điều phối tác vụ và giao diện PDA nhận hàng, cất hàng |

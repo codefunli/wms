@@ -1,6 +1,8 @@
 package com.wms.common.error;
 
 import com.wms.common.i18n.Messages;
+import jakarta.validation.ConstraintViolationException;
+import jakarta.validation.Path;
 import java.net.URI;
 import java.util.List;
 import java.util.Map;
@@ -15,8 +17,11 @@ import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authorization.AuthorizationDeniedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 /**
  * Maps every error to RFC 7807 with an extra stable "code" field.
@@ -59,6 +64,42 @@ public class GlobalExceptionHandler {
                 .toList();
         pd.setProperty("errors", errors);
         return pd;
+    }
+
+    /** Constraints on @RequestParam / @PathVariable (method validation), e.g. qty must be > 0. */
+    @ExceptionHandler(ConstraintViolationException.class)
+    public ProblemDetail handleConstraint(ConstraintViolationException ex) {
+        List<Map<String, String>> errors = ex.getConstraintViolations().stream()
+                .map(v -> Map.of("field", lastNode(v.getPropertyPath()), "message", v.getMessage()))
+                .toList();
+        ProblemDetail pd = problem(ErrorCode.VALIDATION_ERROR, errors.size());
+        pd.setProperty("errors", errors);
+        return pd;
+    }
+
+    @ExceptionHandler(HandlerMethodValidationException.class)
+    public ProblemDetail handleMethodValidation(HandlerMethodValidationException ex) {
+        List<Map<String, String>> errors = ex.getParameterValidationResults().stream()
+                .flatMap(r -> r.getResolvableErrors().stream().map(e -> Map.of(
+                        "field", String.valueOf(r.getMethodParameter().getParameterName()),
+                        "message", messageSource.getMessage(e, LocaleContextHolder.getLocale()))))
+                .toList();
+        ProblemDetail pd = problem(ErrorCode.VALIDATION_ERROR, errors.size());
+        pd.setProperty("errors", errors);
+        return pd;
+    }
+
+    @ExceptionHandler({MissingServletRequestParameterException.class, MethodArgumentTypeMismatchException.class})
+    public ProblemDetail handleBadParam(Exception ex) {
+        return problem(ErrorCode.MALFORMED_REQUEST);
+    }
+
+    private static String lastNode(Path path) {
+        String name = "";
+        for (Path.Node n : path) {
+            name = n.getName();
+        }
+        return name;
     }
 
     @ExceptionHandler(HttpMessageNotReadableException.class)

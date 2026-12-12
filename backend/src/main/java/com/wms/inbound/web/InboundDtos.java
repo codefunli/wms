@@ -49,21 +49,29 @@ public final class InboundDtos {
     }
 
     public record OrderView(Long id, String orderNo, InboundOrderStatus status, Long version, Long warehouseId,
-                            Long supplierId, InboundOrderType orderType, String externalRef, LocalDate expectedDate,
+                            String warehouseCode, Long supplierId, String supplierName, InboundOrderType orderType, String externalRef, LocalDate expectedDate,
                             String note, Instant createdAt, List<OrderLineView> lines, List<String> allowedActions) {
     }
 
+    /** progressPercent = received / expected over all lines, in base units. */
     public record OrderSummary(Long id, String orderNo, InboundOrderStatus status, InboundOrderType orderType,
-                               Long warehouseId, Long supplierId, String externalRef, LocalDate expectedDate,
-                               Instant createdAt) {
+                               Long warehouseId, String warehouseCode, Long supplierId, String supplierName,
+                               String externalRef, LocalDate expectedDate, Instant createdAt, int lineCount,
+                               int progressPercent) {
+    }
+
+    public record DockView(Long id, String code, String zoneCode) {
     }
 
     public record StartReceiptRequest(@NotNull Long dockLocationId) {
     }
 
-    /** One scan on the PDA: qty is in the scanned unit and includes damagedQty. */
-    public record ScanRequest(@NotBlank @Size(max = 64) String barcode,
-                              @NotNull @Positive BigDecimal qty,
+    /**
+     * One scan on the PDA: qty is in the scanned unit and includes damagedQty. With a GS1-128 barcode, lot, expiry
+     * and qty (AI 37) may be left out: they are taken from the barcode.
+     */
+    public record ScanRequest(@NotBlank @Size(max = 120) String barcode,
+                              @Positive BigDecimal qty,
                               @Size(max = 64) String lotNo,
                               LocalDate mfgDate,
                               LocalDate expiryDate,
@@ -72,7 +80,8 @@ public final class InboundDtos {
 
     public record ReceiptLineView(Long id, Long orderLineId, Long productId, String sku, String productName, Long lotId,
                                   String lotNo, LocalDate expiryDate, Long locationId, String locationCode,
-                                  BigDecimal qty, BigDecimal damagedQty, QcStatus qcStatus) {
+                                  BigDecimal qty, BigDecimal damagedQty, QcStatus qcStatus, Instant scannedAt,
+                                  String scannedBy) {
     }
 
     public record ReceiptView(Long id, String receiptNo, Long inboundOrderId, String orderNo, Long warehouseId,

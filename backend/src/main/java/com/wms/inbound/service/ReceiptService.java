@@ -166,12 +166,19 @@ public class ReceiptService {
         if (o.getStatus() != InboundOrderStatus.CONFIRMED && o.getStatus() != InboundOrderStatus.RECEIVING) {
             throw orders.stateError(o);
         }
-        Scanned scanned = conversion.resolve(req.barcode());
+        UomConversionService.ScanMatch match = conversion.resolveScan(req.barcode());
+        Scanned scanned = match.scanned();
         Product p = scanned.product();
-        BigDecimal qty = conversion.toBase(req.qty(), scanned.factor());
+        var gs1 = match.gs1();
+        BigDecimal scannedQty = req.qty() != null ? req.qty()
+                : gs1 != null && gs1.count() != null ? BigDecimal.valueOf(gs1.count()) : null;
+        if (scannedQty == null) {
+            throw new ApiException(ErrorCode.INVALID_QUANTITY, "—");
+        }
+        BigDecimal qty = conversion.toBase(scannedQty, scanned.factor());
         BigDecimal damaged = req.damagedQty() == null ? BigDecimal.ZERO : conversion.toBase(req.damagedQty(), scanned.factor());
         if (qty.signum() <= 0) {
-            throw new ApiException(ErrorCode.INVALID_QUANTITY, req.qty());
+            throw new ApiException(ErrorCode.INVALID_QUANTITY, scannedQty);
         }
         if (damaged.compareTo(qty) > 0) {
             throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.damagedExceedsQty"));
@@ -182,7 +189,9 @@ public class ReceiptService {
         if (candidates.isEmpty()) {
             throw new ApiException(ErrorCode.WRONG_PRODUCT, p.getSku(), o.getOrderNo());
         }
-        String lotNo = Specs.trimToNull(req.lotNo());
+        String lotNo = Specs.trimToNull(req.lotNo() != null ? req.lotNo() : gs1 == null ? null : gs1.lot());
+        LocalDate expiryIn = req.expiryDate() != null ? req.expiryDate() : gs1 == null ? null : gs1.expiry();
+        LocalDate mfgIn = req.mfgDate() != null ? req.mfgDate() : gs1 == null ? null : gs1.productionDate();
         InboundOrderLine line = pickLine(candidates, p, lotNo);
         List<String> warnings = new ArrayList<>();
 
@@ -200,7 +209,7 @@ public class ReceiptService {
             warnings.add("OVER_EXPECTED");
         }
 
-        Lot lot = resolveLot(p, lotNo, req.mfgDate(), req.expiryDate(), o.getSupplierId());
+        Lot lot = resolveLot(p, lotNo, mfgIn, expiryIn, o.getSupplierId());
         LocalDate expiry = lot == null ? null : lot.getExpiryDate();
         boolean lowShelfLife = lowShelfLife(p, expiry, o.getWarehouseId());
         if (lowShelfLife) {
@@ -233,7 +242,7 @@ public class ReceiptService {
         if (o.getStatus() == InboundOrderStatus.CONFIRMED) {
             o.setStatus(InboundOrderStatus.RECEIVING);
         }
-        return new ScanResult(lineView(rl, p, lot, locations.findById(rl.getLocationId()).orElseThrow()),
+        return new ScanResult(lineView(rl, p, lot, locations.findById(rl.getLocationId()).orElseThrow(), userName(rl.getCreatedBy())),
                 new OrderLineProgress(line.getId(), expected, line.getReceivedQty(),
                         expected.subtract(line.getReceivedQty()).max(BigDecimal.ZERO)),
                 warnings);
@@ -290,7 +299,7 @@ public class ReceiptService {
         rl.setQcStatus(req.result());
         Product p = products.findById(rl.getProductId()).orElseThrow();
         Lot lot = rl.getLotId() == null ? null : lots.findById(rl.getLotId()).orElseThrow();
-        return lineView(rl, p, lot, locations.findById(rl.getLocationId()).orElseThrow());
+        return lineView(rl, p, lot, locations.findById(rl.getLocationId()).orElseThrow(), userName(rl.getCreatedBy()));
     }
 
     /** Closes the session and creates one putaway task per stock status of each line. */
@@ -358,7 +367,7 @@ public class ReceiptService {
         return new ReceiptView(r.getId(), r.getReceiptNo(), r.getInboundOrderId(), orderNo, r.getWarehouseId(),
                 r.getDockLocationId(), r.getStatus(), r.getReceivedBy(), r.getReceivedAt(),
                 ls.stream().map(l -> lineView(l, ps.get(l.getProductId()), lotMap.get(l.getLotId()),
-                        locMap.get(l.getLocationId()))).toList());
+                        locMap.get(l.getLocationId()), userName(l.getCreatedBy()))).toList());
     }
 
     /** Stock status of the undamaged part of a line for each QC state. */
@@ -460,13 +469,44 @@ public class ReceiptService {
         return rl;
     }
 
+    @Transactional(readOnly = true)
+    public List<ReceiptLine> lineEntities(Long receiptId) {
+        return lines(receiptId);
+    }
+
     private List<ReceiptLine> lines(Long receiptId) {
         return receiptLines.findAll(Specs.<ReceiptLine>eq("receiptId", receiptId), Sort.by("id"));
     }
 
-    private static ReceiptLineView lineView(ReceiptLine l, Product p, Lot lot, Location loc) {
+    private String userName(Long userId) {
+        if (userId == null) {
+            return null;
+        }
+        List<String> r = jdbc.queryForList("select coalesce(full_name, username) from users where id = ?", String.class, userId);
+        return r.isEmpty() ? null : r.get(0);
+    }
+
+    /** Receiving docks of a warehouse: locations in its RECEIVING zones. */
+    @Transactional(readOnly = true)
+    public List<com.wms.inbound.web.InboundDtos.DockView> docks(Long warehouseId) {
+        CurrentUser.requireWarehouse(warehouseId);
+        return jdbc.query("""
+                select l.id, l.code, z.code from locations l join zones z on z.id = l.zone_id
+                where l.warehouse_id = ? and z.zone_type = 'RECEIVING' and l.status = 'AVAILABLE' order by l.code""",
+                (rs, i) -> new com.wms.inbound.web.InboundDtos.DockView(rs.getLong(1), rs.getString(2), rs.getString(3)), warehouseId);
+    }
+
+    /** Ids of every receipt line of an order (their putaway tasks reference them). */
+    @Transactional(readOnly = true)
+    public List<Long> lineIdsOfOrder(Long orderId) {
+        return jdbc.queryForList("""
+                select rl.id from receipt_lines rl join receipts r on r.id = rl.receipt_id where r.inbound_order_id = ?""",
+                Long.class, orderId);
+    }
+
+    private static ReceiptLineView lineView(ReceiptLine l, Product p, Lot lot, Location loc, String scannedBy) {
         return new ReceiptLineView(l.getId(), l.getInboundOrderLineId(), p.getId(), p.getSku(), p.getName(),
                 l.getLotId(), lot == null ? null : lot.getLotNo(), lot == null ? null : lot.getExpiryDate(),
-                loc.getId(), loc.getCode(), l.getQty(), l.getDamagedQty(), l.getQcStatus());
+                loc.getId(), loc.getCode(), l.getQty(), l.getDamagedQty(), l.getQcStatus(), l.getCreatedAt(), scannedBy);
     }
 }

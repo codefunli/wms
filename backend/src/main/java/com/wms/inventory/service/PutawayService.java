@@ -1,5 +1,6 @@
 package com.wms.inventory.service;
 
+import com.wms.inventory.domain.AbcClass;
 import com.wms.inventory.domain.StockStatus;
 import com.wms.masterdata.domain.Location;
 import com.wms.masterdata.domain.LocationStatus;
@@ -21,12 +22,16 @@ import java.util.Set;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Putaway location suggestions and capacity checks (design doc 8.4). ABC classification is not applied yet. */
+/**
+ * Putaway location suggestions and capacity checks (design doc 8.4). Walk-path scoring follows the product's ABC
+ * class (slotting): A items go to the first locations of the pick path, C items to the last, B to the middle.
+ */
 @Service
 @Transactional(readOnly = true)
 public class PutawayService {
 
-    public record Suggestion(Long locationId, String locationCode, ZoneType zoneType, int score) {
+    /** reasons: SAME_LOT, SAME_PRODUCT, EMPTY, MIXED_PRODUCT, PICK_FACE_LOW, GOOD_FILL, SLOT_A / SLOT_B / SLOT_C / NEAR. */
+    public record Suggestion(Long locationId, String locationCode, ZoneType zoneType, int score, List<String> reasons) {
     }
 
     /** Stock already sitting at a location, with the per-unit dimensions needed for capacity math. */
@@ -40,11 +45,13 @@ public class PutawayService {
     private final EntityManager em;
     private final ProductRepository products;
     private final SettingsService settings;
+    private final AbcService abc;
 
-    public PutawayService(EntityManager em, ProductRepository products, SettingsService settings) {
+    public PutawayService(EntityManager em, ProductRepository products, SettingsService settings, AbcService abc) {
         this.em = em;
         this.products = products;
         this.settings = settings;
+        this.abc = abc;
     }
 
     /** Zones that may hold stock of a given status. */
@@ -71,6 +78,7 @@ public class PutawayService {
                 .getResultList();
         Map<Long, List<Content>> contents = contents(warehouseId, null);
         boolean pickFaceShort = status == StockStatus.AVAILABLE && pickFaceBelowMin(warehouseId, product);
+        AbcClass abcClass = status == StockStatus.AVAILABLE ? abc.classOf(warehouseId, productId) : null;
 
         List<Suggestion> scored = new ArrayList<>();
         int n = rows.size();
@@ -88,25 +96,39 @@ public class PutawayService {
                 continue;
             }
             int score = 0;
+            List<String> reasons = new ArrayList<>();
             if (sameLot) {
                 score += 100;
+                reasons.add("SAME_LOT");
             } else if (sameProduct) {
                 score += 60;
+                reasons.add("SAME_PRODUCT");
             } else if (here.isEmpty()) {
                 score += 40;
+                reasons.add("EMPTY");
             }
             if (otherProduct) {
                 score += 10;
+                reasons.add("MIXED_PRODUCT");
             }
             if (pickFaceShort && zoneType == ZoneType.PICKING) {
                 score += 30;
+                reasons.add("PICK_FACE_LOW");
             }
             if (fillRatio(l, here, product, qty).compareTo(FILL_TARGET) >= 0) {
                 score += 10;
+                reasons.add("GOOD_FILL");
             }
-            // Walking order: the first location in pick sequence gets +10, the last +0
-            score += n <= 1 ? 10 : (int) Math.round(10.0 * (n - 1 - i) / (n - 1));
-            scored.add(new Suggestion(l.getId(), l.getCode(), zoneType, score));
+            // Position on the walk path: 0 = first location, 1 = last
+            double pos = n <= 1 ? 0 : (double) i / (n - 1);
+            double slot = abcClass == null ? 1 - pos : switch (abcClass) {
+                case A -> 1 - pos;
+                case B -> 1 - Math.abs(2 * pos - 1);
+                case C -> pos;
+            };
+            score += (int) Math.round(10 * slot);
+            reasons.add(abcClass == null ? "NEAR" : "SLOT_" + abcClass);
+            scored.add(new Suggestion(l.getId(), l.getCode(), zoneType, score, reasons));
         }
         return scored.stream().sorted(Comparator.comparingInt(Suggestion::score).reversed()).limit(limit).toList();
     }

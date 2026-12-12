@@ -105,7 +105,7 @@ flowchart LR
 | Vị trí đang chứa **sản phẩm khác** | loại, trừ khi `{putaway.allowMixedProducts}` = true (khi đó +10) |
 | Vị trí thuộc khu `PICKING` và tồn khả dụng ở khu soạn hàng của sản phẩm đang dưới `min_stock` | +30 |
 | Sau khi cất, vị trí được lấp đầy ≥ 80% (dùng chỗ hiệu quả) | +10 |
-| Thứ tự đi (`pick_sequence`) càng nhỏ | +0…10 (sản phẩm nhóm A theo phân loại ABC ưu tiên gần, nhóm C ưu tiên xa) |
+| Vị trí hợp nhóm ABC của sản phẩm (xem dưới) | +0…10 |
 
 **Kiểm tra sức chứa:**
 
@@ -121,6 +121,34 @@ fits = (location.maxWeightKg == null || currentWeight + incomingWeight <= locati
 ```
 
 Cất vào vị trí không đủ sức chứa → `422 LOCATION_FULL`. Quản lý kho được phép bỏ qua cảnh báo này (cờ `force=true`, ghi vào audit log).
+
+**Xếp chỗ theo phân loại ABC (slotting).** Giống các WMS thương mại, hàng bán chạy được để gần cửa xuất để giảm quãng đường soạn hàng.
+
+1. **Tính nhóm** (bảng `product_abc`, job 01:30 hằng đêm hoặc nút *Tính lại ngay*): đếm lượt soạn của từng sản phẩm trong kho trong `{abc.periodDays}` ngày (mặc định 90), theo số dòng giao dịch `PICK` (`{abc.basis}` = `LINES`) hoặc theo số lượng (`QTY`). Xếp giảm dần, cộng dồn tỷ lệ. Tỷ lệ cộng dồn **trước** sản phẩm đó < `{abc.aPercent}` (80) → **A**; < `{abc.bPercent}` (95) → **B**; còn lại và sản phẩm không có lượt soạn → **C**.
+2. **Ghi đè**: quản lý chọn nhóm cố định cho từng sản phẩm (`override_class`), ví dụ hàng mới ra mắt chưa có lịch sử. Nhóm áp dụng = nhóm ghi đè nếu có, không thì nhóm tính được.
+3. **Chấm điểm vị trí**: vị trí của tuyến đi được quy về `p` từ 0 (đầu tuyến, `pick_sequence` nhỏ nhất) đến 1 (cuối tuyến).
+
+```mermaid
+flowchart LR
+  P["PICK ledger lines<br/>last 90 days"] --> R["Rank products,<br/>cumulative share"]
+  R --> A["A: first 80%"]
+  R --> B["B: up to 95%"]
+  R --> C["C: rest / no picks"]
+  O["Manager override"] --> E["Effective class"]
+  A --> E
+  B --> E
+  C --> E
+  E --> S["Slot score<br/>A: 1-p · B: 1-abs(2p-1) · C: p"]
+```
+
+| Nhóm áp dụng | Vị trí được ưu tiên | Điểm (0…10) |
+|---|---|---|
+| A | Đầu tuyến đi | `round(10 × (1 − p))` |
+| B | Giữa tuyến | `round(10 × (1 − abs(2p − 1)))` |
+| C | Cuối tuyến, tầng cao | `round(10 × p)` |
+| Chưa phân loại | Gần trước | `round(10 × (1 − p))` |
+
+Mỗi gợi ý trả về danh sách lý do để nhân viên hiểu vì sao vị trí được chọn: `SAME_LOT`, `SAME_PRODUCT`, `EMPTY`, `MIXED_PRODUCT`, `PICK_FACE_LOW`, `GOOD_FILL`, `SLOT_A` / `SLOT_B` / `SLOT_C` hoặc `NEAR`. Màn hình PDA hiển thị các lý do này khi nhân viên bấm *Xem vị trí khác*.
 
 ### 8.5. Phân bổ tồn cho đơn xuất (allocation)
 
@@ -301,6 +329,7 @@ sequenceDiagram
 | Hết hạn lô | 00:15 hằng ngày | Lô có `expiry_date < hôm nay` → `EXPIRED`; tồn của lô chuyển `AVAILABLE` → `HOLD` (giao dịch `STATUS_CHANGE`) |
 | Cảnh báo | 07:00 hằng ngày | Sắp hết hạn trong `{alert.expiringDays}` ngày; tồn dưới `min_stock`; không xuất trong `{alert.slowMovingDays}` ngày. Đẩy qua WebSocket và dashboard |
 | Bổ sung hàng | Mỗi 30 phút | Mục 8.11 |
+| Phân loại ABC | 01:30 hằng ngày (`wms.abc.cron`) | Tính lại nhóm A/B/C cho mọi kho đang hoạt động (mục 8.4) |
 | Dọn Idempotency-Key | Redis tự hết hạn sau 24 giờ | — |
 | Dọn dòng tồn bằng 0 | Hằng tháng | Xóa dòng `qty_on_hand = 0`, `qty_reserved = 0`, không reservation nào trỏ tới |
 
@@ -353,6 +382,10 @@ Giá trị chung có `warehouse_id = NULL`; dòng có `warehouse_id` ghi đè ch
 | `inbound.minShelfLifePercent` | number | 70 | % hạn dùng còn lại tối thiểu khi nhận; thấp hơn thì vào cách ly |
 | `putaway.allowMixedLots` | boolean | true | Cho cất nhiều lô cùng sản phẩm vào một vị trí |
 | `putaway.allowMixedProducts` | boolean | false | Cho cất nhiều sản phẩm vào một vị trí |
+| `abc.periodDays` | number | 90 | Số ngày lịch sử soạn hàng dùng để phân loại ABC |
+| `abc.basis` | string | `LINES` | Tính theo số dòng soạn (`LINES`) hay số lượng (`QTY`) |
+| `abc.aPercent` | number | 80 | Ngưỡng cộng dồn của nhóm A |
+| `abc.bPercent` | number | 95 | Ngưỡng cộng dồn của nhóm B |
 | `outbound.defaultStrategy` | string | `FIFO` | Chiến lược với sản phẩm không theo dõi hạn dùng |
 | `outbound.minRemainingShelfLifeDays` | number | 30 | Không xuất lô còn hạn ít hơn số ngày này |
 | `outbound.allowLotSubstitution` | boolean | true | Cho đổi lô khi soạn (mục 8.7) |
@@ -386,8 +419,55 @@ RETURNING last_value;
 
 ### 8.15. Chống gửi trùng (Idempotency-Key)
 
-1. Request có header `Idempotency-Key`: server tạo khóa Redis `idem:{userId}:{key}` bằng `SET NX` với giá trị `IN_PROGRESS`, hết hạn sau 60 giây.
-2. Tạo khóa thất bại vì đang `IN_PROGRESS` → trả `409 REQUEST_IN_PROGRESS`. Đã có kết quả → trả lại đúng response cũ (cùng HTTP status).
-3. Xử lý xong: lưu response vào khóa, hết hạn sau 24 giờ. Xử lý lỗi `4xx`: vẫn lưu. Lỗi `5xx`: xóa khóa để client thử lại được.
-4. Cùng key nhưng body khác (so sánh hash) → `422 IDEMPOTENCY_KEY_REUSED`.
+Mạng Wi-Fi trong kho chập chờn: PDA gửi xác nhận, không nhận được trả lời, gửi lại. Không có cơ chế này thì hàng bị nhận hai lần. Cách làm theo kiểu Stripe, áp dụng cho mọi `POST`, `PUT`, `PATCH`, `DELETE` có header `Idempotency-Key` (bộ lọc chạy sau bước xác thực JWT).
+
+```mermaid
+sequenceDiagram
+  participant PDA
+  participant API as API filter
+  participant R as Redis
+  participant S as Service
+  PDA->>API: POST /receipts/7/scan<br/>Idempotency-Key: K
+  API->>R: SET idem:user:K IN_PROGRESS NX EX 60
+  R-->>API: OK
+  API->>S: handle request
+  S-->>API: 200 body
+  API->>R: SET idem:user:K {fingerprint, status, body} EX 24h
+  API-->>PDA: 200 body (lost on Wi-Fi)
+  PDA->>API: retry, same key K
+  API->>R: GET idem:user:K
+  R-->>API: stored response
+  API-->>PDA: 200 same body<br/>Idempotency-Replayed: true
+```
+
+1. Key là chuỗi 8–64 ký tự `[A-Za-z0-9_-]` (thường là UUID do client sinh), sai định dạng → `400 IDEMPOTENCY_KEY_INVALID`. Khóa Redis gồm id người dùng nên hai người dùng trùng key không ảnh hưởng nhau.
+2. Tạo khóa bằng `SET NX` với giá trị `IN_PROGRESS`, hết hạn 60 giây (phòng server chết giữa chừng). Request thứ hai đến khi request đầu chưa xong → `409 REQUEST_IN_PROGRESS`; client đợi rồi thử lại.
+3. Xử lý xong: lưu dấu vân tay request (SHA-256 của method, path, query, body), HTTP status, content type và body, hết hạn sau `wms.idempotency.ttl` (application.yml, mặc định 24h). Lỗi `4xx` vẫn lưu (gửi lại cũng sẽ lỗi như vậy). Lỗi `5xx` thì xóa khóa để client thử lại được.
+4. Gửi lại cùng key và cùng nội dung → trả lại đúng response đã lưu, thêm header `Idempotency-Replayed: true`, không chạy lại nghiệp vụ.
+5. Cùng key nhưng nội dung khác → `422 IDEMPOTENCY_KEY_REUSED`.
+6. Phía web/PDA: hàm `api()` sinh key mới cho mỗi thao tác người dùng; lỗi mạng hoặc `409 REQUEST_IN_PROGRESS` thì tự thử lại sau 0,5 s, 1,5 s, 3 s **với cùng key**. Server từ chối (`4xx`) thì người dùng sửa dữ liệu và lần gửi sau dùng key mới.
+7. Môi trường test dùng kho lưu trong bộ nhớ (`wms.idempotency.store=memory`); production dùng Redis.
+
+### 8.16. Nhãn và mã vạch GS1
+
+**Đọc mã khi quét.** Màn hình quét chấp nhận: mã sản phẩm (EAN-13/UPC), mã đơn vị (ví dụ mã thùng ITF-14), SKU, và nhãn **GS1-128** của nhà cung cấp, ở cả dạng có ngoặc `(01)…(17)…` lẫn dạng máy quét gửi lên (`]C1` + ký tự phân tách GS). GTIN được so khớp cả khi có hoặc không có số 0 ở đầu.
+
+| AI | Ý nghĩa | Hệ thống dùng để |
+|---|---|---|
+| `01` | GTIN-14 | Tìm sản phẩm và đơn vị (chữ số đầu khác 0 thường là mã thùng) |
+| `10` | Số lô | Điền sẵn lô |
+| `17` | Hạn dùng YYMMDD (DD = 00 là ngày cuối tháng) | Điền sẵn hạn dùng |
+| `11` | Ngày sản xuất | Ghi vào lô |
+| `37` | Số lượng trong thùng | Điền sẵn số lượng |
+| `240` | Mã hàng nội bộ | Tìm theo SKU khi sản phẩm chưa có GTIN |
+| `00`, `21` | SSCC, serial | Đọc được, dùng ở giai đoạn sau (pallet, serial) |
+
+**In nhãn.** Sau khi hoàn tất lần nhận, mỗi dòng nhận được in một nhãn cho phần hàng tốt và một nhãn cho phần hàng hỏng (nếu có). Nhãn 100 × 150 mm gồm: SKU chữ lớn, tên hàng, ô lô / hạn dùng / số lượng, **vị trí cần cất** (lấy từ tác vụ cất hàng), dải cảnh báo nếu hàng đang cách ly (`CHỜ QC – KHÔNG XUẤT`) hoặc hỏng, và mã vạch GS1-128 theo thứ tự `(01)` GTIN hoặc `(240)` SKU, `(17)` hạn dùng, `(37)` số lượng, `(10)` lô (trường độ dài thay đổi đặt cuối). Nhân viên cất hàng quét chính nhãn này ở bước 1 trên PDA.
+
+Nhãn vị trí 100 × 50 mm: mã vị trí chữ lớn và mã vạch Code 128 của mã vị trí, dán ở thanh kệ.
+
+| Định dạng | Dùng khi | Ghi chú |
+|---|---|---|
+| PDF (`format=pdf`) | Máy in văn phòng hoặc máy in nhãn qua driver | Font Liberation Sans, hiển thị đầy đủ dấu tiếng Việt |
+| ZPL (`format=zpl`) | Máy in nhãn Zebra (203 dpi), gửi thẳng tới máy in | `^CI28` (UTF-8). Font có sẵn trong máy in (`wms.labels.zpl-font=0`) không có dấu nên chữ được bỏ dấu; nạp font TTF vào máy in rồi đổi cấu hình này để in có dấu |
 

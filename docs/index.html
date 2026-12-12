@@ -104,11 +104,11 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </tr>
 </thead><tbody><tr>
 <td><strong>Phiên bản</strong></td>
-<td>0.10</td>
+<td>0.11</td>
 </tr>
 <tr>
 <td><strong>Cập nhật</strong></td>
-<td>10/12/2026</td>
+<td>12/12/2026</td>
 </tr>
 <tr>
 <td><strong>Công nghệ</strong></td>
@@ -116,7 +116,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </tr>
 <tr>
 <td><strong>Trạng thái</strong></td>
-<td>Đang thiết kế. Đã xong: phạm vi chức năng, kiến trúc, ERD, API, quy tắc nghiệp vụ, giao diện, đa ngôn ngữ, khung dự án, dữ liệu gốc, InventoryService. Đang làm: nhập kho</td>
+<td>Đang triển khai. Đã xong: thiết kế, khung dự án, dữ liệu gốc, InventoryService, nhập kho (API và giao diện web + PDA), phân loại ABC, in nhãn GS1-128, chống gửi trùng. Tiếp theo: xuất kho</td>
 </tr>
 </tbody></table></div>
 <h2 id="1-tong-quan">1. Tổng quan</h2>
@@ -730,12 +730,27 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </tr>
 <tr>
 <td>Nhập kho</td>
-<td>Phiếu nhập (tạo, sửa, xóa khi <code>DRAFT</code>, xác nhận, hủy, đóng khi thiếu hàng); lần nhận tại cửa nhận; quét nhận theo mã sản phẩm, mã đơn vị hoặc SKU, tự quy đổi về đơn vị gốc; tạo lô, kiểm tra hạn dùng, ngưỡng nhận vượt, hàng hỏng; xóa dòng quét nhầm; QC; hoàn tất sinh tác vụ cất hàng; gợi ý vị trí cất hàng (mục 8.4, chưa dùng phân loại ABC)</td>
+<td>Phiếu nhập (tạo, sửa, xóa khi <code>DRAFT</code>, xác nhận, hủy, đóng khi thiếu hàng); lần nhận tại cửa nhận; quét nhận theo mã sản phẩm, mã đơn vị hoặc SKU, tự quy đổi về đơn vị gốc; tạo lô, kiểm tra hạn dùng, ngưỡng nhận vượt, hàng hỏng; xóa dòng quét nhầm; QC; hoàn tất sinh tác vụ cất hàng; gợi ý vị trí cất hàng theo phân loại ABC (mục 8.4); quét nhãn GS1-128 tự điền lô, hạn dùng, số lượng; in nhãn hàng PDF/ZPL (mục 8.16)</td>
 <td>Có, cả luồng qua API</td>
 </tr>
 <tr>
 <td>Tác vụ</td>
 <td>Hàng đợi tác vụ: danh sách, của tôi, nhận tác vụ tiếp theo (<code>SKIP LOCKED</code>), tự nhận, giao, bắt đầu, trả lại, hủy; xác nhận cất hàng hoặc chuyển vị trí (làm từng phần, kiểm tra khu theo trạng thái tồn, sức chứa, quản lý được bỏ qua bằng <code>force</code>)</td>
+<td>Có</td>
+</tr>
+<tr>
+<td>Phân loại ABC</td>
+<td>Job đêm 01:30 tính theo lượt soạn 90 ngày; xem, tính lại, ghi đè từng sản phẩm (mục 8.4)</td>
+<td>Có</td>
+</tr>
+<tr>
+<td>Nhãn và mã vạch</td>
+<td>Nhãn hàng 100×150 mm theo lần nhận, nhãn vị trí 100×50 mm; PDF (font có dấu tiếng Việt) và ZPL cho máy in Zebra; giải mã GS1-128 (mục 8.16)</td>
+<td>Có</td>
+</tr>
+<tr>
+<td>Chống gửi trùng</td>
+<td>Header <code>Idempotency-Key</code> cho mọi <code>POST</code>/<code>PUT</code>/<code>DELETE</code>, lưu Redis (mục 8.15)</td>
 <td>Có</td>
 </tr>
 <tr>
@@ -745,8 +760,13 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </tr>
 <tr>
 <td>Giao diện web</td>
-<td>Đăng nhập, dashboard tạm, danh sách sản phẩm</td>
-<td>Build + lint</td>
+<td>Đăng nhập, dashboard tạm, sản phẩm; nhập kho: danh sách phiếu (lọc theo trạng thái, tiến độ), tạo/sửa phiếu, chi tiết phiếu (dòng, lần nhận, QC, tác vụ cất, in nhãn), hàng chờ QC; điều phối tác vụ; phân loại ABC; chọn kho làm việc</td>
+<td>Build + lint + chạy thử trình duyệt</td>
+</tr>
+<tr>
+<td>Giao diện PDA (<code>/pda</code>)</td>
+<td>Trang chính dạng ô lớn, nhận tác vụ tiếp theo; nhận hàng (chọn phiếu, cửa nhận, quét, sửa số lượng/lô/hạn, xóa lần quét, hoàn tất, in nhãn); cất hàng theo 3 bước quét hàng → quét vị trí → xác nhận số lượng</td>
+<td>Build + lint + chạy thử trình duyệt</td>
 </tr>
 </tbody></table></div>
 <p><strong>Chạy ở máy dev</strong></p>
@@ -773,6 +793,10 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <tr>
 <td>Kiểm tra bản dịch</td>
 <td><code>npm run i18n:check</code>: <code>vi.json</code> và <code>en.json</code> phải có cùng bộ khóa</td>
+</tr>
+<tr>
+<td>Dữ liệu mẫu</td>
+<td><code>node scripts/seed-demo.mjs</code>: tạo kho <code>HN01</code>, các khu, vị trí, sản phẩm có mã thùng, một phiếu nhập đã xác nhận (chạy lại được)</td>
 </tr>
 </tbody></table></div>
 <h2 id="6-thiet-ke-co-so-du-lieu">6. Thiết kế cơ sở dữ liệu</h2>
@@ -1118,6 +1142,11 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <td>Dùng lại <code>Idempotency-Key</code> cho một request có nội dung khác</td>
 </tr>
 <tr>
+<td>400</td>
+<td><code>IDEMPOTENCY_KEY_INVALID</code></td>
+<td><code>Idempotency-Key</code> sai định dạng (8–64 ký tự chữ, số, <code>-</code>, <code>_</code>)</td>
+</tr>
+<tr>
 <td>422</td>
 <td><code>APPROVAL_SELF</code></td>
 <td>Người tạo phiếu điều chỉnh tự duyệt phiếu của mình</td>
@@ -1357,6 +1386,41 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <td>MD-05</td>
 </tr>
 <tr>
+<td>GET</td>
+<td><code>/locations/labels?ids=&amp;format=pdf|zpl</code></td>
+<td>In nhãn vị trí 100 × 50 mm</td>
+<td><code>MASTER_VIEW</code></td>
+<td>MD-05</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/barcodes/resolve?code=</code></td>
+<td><strong>Giải mã một lần quét</strong>: mã sản phẩm, mã đơn vị, SKU hoặc GS1-128; trả sản phẩm, đơn vị, hệ số quy đổi, cờ lô/hạn/QC và lô, hạn dùng, ngày sản xuất, số lượng đọc từ GS1 (mục 8.16)</td>
+<td><code>MASTER_VIEW</code></td>
+<td>MD-01</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/abc-classifications?warehouseId=&amp;abcClass=</code></td>
+<td>Kết quả phân loại ABC: lượt soạn, tỷ lệ cộng dồn, nhóm tính được, nhóm ghi đè, nhóm áp dụng</td>
+<td><code>REPORT_VIEW</code> hoặc <code>MASTER_VIEW</code></td>
+<td>RPT-03</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/abc-classifications/recalculate?warehouseId=</code></td>
+<td>Tính lại ngay (job đêm cũng gọi)</td>
+<td><code>MASTER_EDIT</code></td>
+<td>RPT-03</td>
+</tr>
+<tr>
+<td>PUT</td>
+<td><code>/abc-classifications/{warehouseId}/{productId}</code></td>
+<td>Ghi đè nhóm <code>{overrideClass: &quot;A&quot;|&quot;B&quot;|&quot;C&quot;|null}</code></td>
+<td><code>MASTER_EDIT</code></td>
+<td>RPT-03</td>
+</tr>
+<tr>
 <td>POST</td>
 <td><code>/locations/{id}/block</code>, <code>/unblock</code></td>
 <td>Khóa / mở vị trí</td>
@@ -1430,6 +1494,20 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </tr>
 <tr>
 <td>GET</td>
+<td><code>/inbound-orders/{id}/tasks</code></td>
+<td>Tác vụ cất hàng sinh ra từ phiếu</td>
+<td><code>INBOUND_VIEW</code></td>
+<td>IN-05</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/inbound/docks?warehouseId=</code></td>
+<td>Danh sách cửa nhận (vị trí thuộc khu <code>RECEIVING</code>)</td>
+<td><code>INBOUND_RECEIVE</code></td>
+<td>IN-02</td>
+</tr>
+<tr>
+<td>GET</td>
 <td><code>/receipts</code>, <code>/receipts/{id}</code></td>
 <td>Danh sách / chi tiết lần nhận</td>
 <td><code>INBOUND_VIEW</code></td>
@@ -1438,7 +1516,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <tr>
 <td>POST</td>
 <td><code>/receipts/{id}/scan</code></td>
-<td><strong>Quét nhận một mặt hàng</strong> (barcode, số lượng, lô, hạn dùng)</td>
+<td><strong>Quét nhận một mặt hàng</strong> (barcode, số lượng, lô, hạn dùng). Nhãn GS1-128 tự cung cấp lô, hạn dùng, số lượng nếu request không gửi</td>
 <td><code>INBOUND_RECEIVE</code></td>
 <td>IN-02, IN-03</td>
 </tr>
@@ -1465,16 +1543,16 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </tr>
 <tr>
 <td>GET</td>
-<td><code>/putaway/suggestions?warehouseId=&amp;productId=&amp;lotId=&amp;qty=</code></td>
-<td>Gợi ý 3 vị trí cất hàng</td>
+<td><code>/putaway/suggestions?warehouseId=&amp;productId=&amp;lotId=&amp;status=&amp;qty=</code></td>
+<td>Gợi ý 3 vị trí cất hàng, mỗi vị trí kèm điểm và lý do (mục 8.4)</td>
 <td><code>INBOUND_RECEIVE</code></td>
 <td>IN-05</td>
 </tr>
 <tr>
 <td>GET</td>
-<td><code>/receipts/{id}/labels?format=pdf</code></td>
-<td>In nhãn hàng / pallet</td>
-<td><code>INBOUND_RECEIVE</code></td>
+<td><code>/receipts/{id}/labels?format=pdf|zpl&amp;lineId=&amp;copies=</code></td>
+<td>In nhãn hàng 100 × 150 mm cho cả lần nhận hoặc một dòng (mục 8.16)</td>
+<td><code>INBOUND_VIEW</code></td>
 <td>IN-07</td>
 </tr>
 <tr>
@@ -2567,8 +2645,8 @@ Idempotency-Key: 0b7e3a51-...
 <td>+10</td>
 </tr>
 <tr>
-<td>Thứ tự đi (<code>pick_sequence</code>) càng nhỏ</td>
-<td>+0…10 (sản phẩm nhóm A theo phân loại ABC ưu tiên gần, nhóm C ưu tiên xa)</td>
+<td>Vị trí hợp nhóm ABC của sản phẩm (xem dưới)</td>
+<td>+0…10</td>
 </tr>
 </tbody></table></div>
 <p><strong>Kiểm tra sức chứa:</strong></p>
@@ -2581,6 +2659,49 @@ currentVolume  = sum(balance.qtyOnHand * p.volumeM3)  over balances at location
 fits = (location.maxWeightKg == null || currentWeight + incomingWeight &lt;= location.maxWeightKg)
     &amp;&amp; (location.maxVolumeM3 == null || currentVolume + incomingVolume &lt;= location.maxVolumeM3)</code></pre>
 <p>Cất vào vị trí không đủ sức chứa → <code>422 LOCATION_FULL</code>. Quản lý kho được phép bỏ qua cảnh báo này (cờ <code>force=true</code>, ghi vào audit log).</p>
+<p><strong>Xếp chỗ theo phân loại ABC (slotting).</strong> Giống các WMS thương mại, hàng bán chạy được để gần cửa xuất để giảm quãng đường soạn hàng.</p>
+<ol>
+<li><strong>Tính nhóm</strong> (bảng <code>product_abc</code>, job 01:30 hằng đêm hoặc nút <em>Tính lại ngay</em>): đếm lượt soạn của từng sản phẩm trong kho trong <code>{abc.periodDays}</code> ngày (mặc định 90), theo số dòng giao dịch <code>PICK</code> (<code>{abc.basis}</code> = <code>LINES</code>) hoặc theo số lượng (<code>QTY</code>). Xếp giảm dần, cộng dồn tỷ lệ. Tỷ lệ cộng dồn <strong>trước</strong> sản phẩm đó &lt; <code>{abc.aPercent}</code> (80) → <strong>A</strong>; &lt; <code>{abc.bPercent}</code> (95) → <strong>B</strong>; còn lại và sản phẩm không có lượt soạn → <strong>C</strong>.</li>
+<li><strong>Ghi đè</strong>: quản lý chọn nhóm cố định cho từng sản phẩm (<code>override_class</code>), ví dụ hàng mới ra mắt chưa có lịch sử. Nhóm áp dụng = nhóm ghi đè nếu có, không thì nhóm tính được.</li>
+<li><strong>Chấm điểm vị trí</strong>: vị trí của tuyến đi được quy về <code>p</code> từ 0 (đầu tuyến, <code>pick_sequence</code> nhỏ nhất) đến 1 (cuối tuyến).</li>
+</ol>
+<pre class="mermaid">flowchart LR
+  P["PICK ledger lines&lt;br/&gt;last 90 days"] --&gt; R["Rank products,&lt;br/&gt;cumulative share"]
+  R --&gt; A["A: first 80%"]
+  R --&gt; B["B: up to 95%"]
+  R --&gt; C["C: rest / no picks"]
+  O["Manager override"] --&gt; E["Effective class"]
+  A --&gt; E
+  B --&gt; E
+  C --&gt; E
+  E --&gt; S["Slot score&lt;br/&gt;A: 1-p · B: 1-abs(2p-1) · C: p"]</pre>
+<div class="tw"><table class="stack"><thead><tr>
+<th>Nhóm áp dụng</th>
+<th>Vị trí được ưu tiên</th>
+<th>Điểm (0…10)</th>
+</tr>
+</thead><tbody><tr>
+<td>A</td>
+<td>Đầu tuyến đi</td>
+<td><code>round(10 × (1 − p))</code></td>
+</tr>
+<tr>
+<td>B</td>
+<td>Giữa tuyến</td>
+<td><code>round(10 × (1 − abs(2p − 1)))</code></td>
+</tr>
+<tr>
+<td>C</td>
+<td>Cuối tuyến, tầng cao</td>
+<td><code>round(10 × p)</code></td>
+</tr>
+<tr>
+<td>Chưa phân loại</td>
+<td>Gần trước</td>
+<td><code>round(10 × (1 − p))</code></td>
+</tr>
+</tbody></table></div>
+<p>Mỗi gợi ý trả về danh sách lý do để nhân viên hiểu vì sao vị trí được chọn: <code>SAME_LOT</code>, <code>SAME_PRODUCT</code>, <code>EMPTY</code>, <code>MIXED_PRODUCT</code>, <code>PICK_FACE_LOW</code>, <code>GOOD_FILL</code>, <code>SLOT_A</code> / <code>SLOT_B</code> / <code>SLOT_C</code> hoặc <code>NEAR</code>. Màn hình PDA hiển thị các lý do này khi nhân viên bấm <em>Xem vị trí khác</em>.</p>
 <h3 id="85-phan-bo-ton-cho-don-xuat-allocation">8.5. Phân bổ tồn cho đơn xuất (allocation)</h3>
 <pre class="mermaid">flowchart TD
   A["Order line needs N"] --&gt; B["Candidates:&lt;br/&gt;AVAILABLE stock, AVAILABLE bin,&lt;br/&gt;PICKING / STORAGE zone,&lt;br/&gt;ACTIVE lot, enough shelf life"]
@@ -2852,6 +2973,11 @@ line.setAllocatedQty(line.getOrderedQtyBase().subtract(remaining));</code></pre>
 <td>Mục 8.11</td>
 </tr>
 <tr>
+<td>Phân loại ABC</td>
+<td>01:30 hằng ngày (<code>wms.abc.cron</code>)</td>
+<td>Tính lại nhóm A/B/C cho mọi kho đang hoạt động (mục 8.4)</td>
+</tr>
+<tr>
 <td>Dọn Idempotency-Key</td>
 <td>Redis tự hết hạn sau 24 giờ</td>
 <td>—</td>
@@ -2927,6 +3053,30 @@ HAVING b.qty_reserved &lt;&gt; COALESCE(SUM(r.qty), 0);</code></pre>
 <td>boolean</td>
 <td>false</td>
 <td>Cho cất nhiều sản phẩm vào một vị trí</td>
+</tr>
+<tr>
+<td><code>abc.periodDays</code></td>
+<td>number</td>
+<td>90</td>
+<td>Số ngày lịch sử soạn hàng dùng để phân loại ABC</td>
+</tr>
+<tr>
+<td><code>abc.basis</code></td>
+<td>string</td>
+<td><code>LINES</code></td>
+<td>Tính theo số dòng soạn (<code>LINES</code>) hay số lượng (<code>QTY</code>)</td>
+</tr>
+<tr>
+<td><code>abc.aPercent</code></td>
+<td>number</td>
+<td>80</td>
+<td>Ngưỡng cộng dồn của nhóm A</td>
+</tr>
+<tr>
+<td><code>abc.bPercent</code></td>
+<td>number</td>
+<td>95</td>
+<td>Ngưỡng cộng dồn của nhóm B</td>
 </tr>
 <tr>
 <td><code>outbound.defaultStrategy</code></td>
@@ -3029,12 +3179,93 @@ DO UPDATE SET last_value = document_sequences.last_value + 1
 RETURNING last_value;</code></pre>
 <p>Định dạng: <code>{prefix}-{yyyyMMdd}-{số 4 chữ số}</code>, ví dụ <code>PN-20261210-0003</code>. Transaction bị hoàn tác thì số đó cũng không bị dùng, nên không có khoảng trống số.</p>
 <h3 id="815-chong-gui-trung-idempotency-key">8.15. Chống gửi trùng (Idempotency-Key)</h3>
+<p>Mạng Wi-Fi trong kho chập chờn: PDA gửi xác nhận, không nhận được trả lời, gửi lại. Không có cơ chế này thì hàng bị nhận hai lần. Cách làm theo kiểu Stripe, áp dụng cho mọi <code>POST</code>, <code>PUT</code>, <code>PATCH</code>, <code>DELETE</code> có header <code>Idempotency-Key</code> (bộ lọc chạy sau bước xác thực JWT).</p>
+<pre class="mermaid">sequenceDiagram
+  participant PDA
+  participant API as API filter
+  participant R as Redis
+  participant S as Service
+  PDA-&gt;&gt;API: POST /receipts/7/scan&lt;br/&gt;Idempotency-Key: K
+  API-&gt;&gt;R: SET idem:user:K IN_PROGRESS NX EX 60
+  R--&gt;&gt;API: OK
+  API-&gt;&gt;S: handle request
+  S--&gt;&gt;API: 200 body
+  API-&gt;&gt;R: SET idem:user:K {fingerprint, status, body} EX 24h
+  API--&gt;&gt;PDA: 200 body (lost on Wi-Fi)
+  PDA-&gt;&gt;API: retry, same key K
+  API-&gt;&gt;R: GET idem:user:K
+  R--&gt;&gt;API: stored response
+  API--&gt;&gt;PDA: 200 same body&lt;br/&gt;Idempotency-Replayed: true</pre>
 <ol>
-<li>Request có header <code>Idempotency-Key</code>: server tạo khóa Redis <code>idem:{userId}:{key}</code> bằng <code>SET NX</code> với giá trị <code>IN_PROGRESS</code>, hết hạn sau 60 giây.</li>
-<li>Tạo khóa thất bại vì đang <code>IN_PROGRESS</code> → trả <code>409 REQUEST_IN_PROGRESS</code>. Đã có kết quả → trả lại đúng response cũ (cùng HTTP status).</li>
-<li>Xử lý xong: lưu response vào khóa, hết hạn sau 24 giờ. Xử lý lỗi <code>4xx</code>: vẫn lưu. Lỗi <code>5xx</code>: xóa khóa để client thử lại được.</li>
-<li>Cùng key nhưng body khác (so sánh hash) → <code>422 IDEMPOTENCY_KEY_REUSED</code>.</li>
+<li>Key là chuỗi 8–64 ký tự <code>[A-Za-z0-9_-]</code> (thường là UUID do client sinh), sai định dạng → <code>400 IDEMPOTENCY_KEY_INVALID</code>. Khóa Redis gồm id người dùng nên hai người dùng trùng key không ảnh hưởng nhau.</li>
+<li>Tạo khóa bằng <code>SET NX</code> với giá trị <code>IN_PROGRESS</code>, hết hạn 60 giây (phòng server chết giữa chừng). Request thứ hai đến khi request đầu chưa xong → <code>409 REQUEST_IN_PROGRESS</code>; client đợi rồi thử lại.</li>
+<li>Xử lý xong: lưu dấu vân tay request (SHA-256 của method, path, query, body), HTTP status, content type và body, hết hạn sau <code>wms.idempotency.ttl</code> (application.yml, mặc định 24h). Lỗi <code>4xx</code> vẫn lưu (gửi lại cũng sẽ lỗi như vậy). Lỗi <code>5xx</code> thì xóa khóa để client thử lại được.</li>
+<li>Gửi lại cùng key và cùng nội dung → trả lại đúng response đã lưu, thêm header <code>Idempotency-Replayed: true</code>, không chạy lại nghiệp vụ.</li>
+<li>Cùng key nhưng nội dung khác → <code>422 IDEMPOTENCY_KEY_REUSED</code>.</li>
+<li>Phía web/PDA: hàm <code>api()</code> sinh key mới cho mỗi thao tác người dùng; lỗi mạng hoặc <code>409 REQUEST_IN_PROGRESS</code> thì tự thử lại sau 0,5 s, 1,5 s, 3 s <strong>với cùng key</strong>. Server từ chối (<code>4xx</code>) thì người dùng sửa dữ liệu và lần gửi sau dùng key mới.</li>
+<li>Môi trường test dùng kho lưu trong bộ nhớ (<code>wms.idempotency.store=memory</code>); production dùng Redis.</li>
 </ol>
+<h3 id="816-nhan-va-ma-vach-gs1">8.16. Nhãn và mã vạch GS1</h3>
+<p><strong>Đọc mã khi quét.</strong> Màn hình quét chấp nhận: mã sản phẩm (EAN-13/UPC), mã đơn vị (ví dụ mã thùng ITF-14), SKU, và nhãn <strong>GS1-128</strong> của nhà cung cấp, ở cả dạng có ngoặc <code>(01)…(17)…</code> lẫn dạng máy quét gửi lên (<code>]C1</code> + ký tự phân tách GS). GTIN được so khớp cả khi có hoặc không có số 0 ở đầu.</p>
+<div class="tw"><table class="stack"><thead><tr>
+<th>AI</th>
+<th>Ý nghĩa</th>
+<th>Hệ thống dùng để</th>
+</tr>
+</thead><tbody><tr>
+<td><code>01</code></td>
+<td>GTIN-14</td>
+<td>Tìm sản phẩm và đơn vị (chữ số đầu khác 0 thường là mã thùng)</td>
+</tr>
+<tr>
+<td><code>10</code></td>
+<td>Số lô</td>
+<td>Điền sẵn lô</td>
+</tr>
+<tr>
+<td><code>17</code></td>
+<td>Hạn dùng YYMMDD (DD = 00 là ngày cuối tháng)</td>
+<td>Điền sẵn hạn dùng</td>
+</tr>
+<tr>
+<td><code>11</code></td>
+<td>Ngày sản xuất</td>
+<td>Ghi vào lô</td>
+</tr>
+<tr>
+<td><code>37</code></td>
+<td>Số lượng trong thùng</td>
+<td>Điền sẵn số lượng</td>
+</tr>
+<tr>
+<td><code>240</code></td>
+<td>Mã hàng nội bộ</td>
+<td>Tìm theo SKU khi sản phẩm chưa có GTIN</td>
+</tr>
+<tr>
+<td><code>00</code>, <code>21</code></td>
+<td>SSCC, serial</td>
+<td>Đọc được, dùng ở giai đoạn sau (pallet, serial)</td>
+</tr>
+</tbody></table></div>
+<p><strong>In nhãn.</strong> Sau khi hoàn tất lần nhận, mỗi dòng nhận được in một nhãn cho phần hàng tốt và một nhãn cho phần hàng hỏng (nếu có). Nhãn 100 × 150 mm gồm: SKU chữ lớn, tên hàng, ô lô / hạn dùng / số lượng, <strong>vị trí cần cất</strong> (lấy từ tác vụ cất hàng), dải cảnh báo nếu hàng đang cách ly (<code>CHỜ QC – KHÔNG XUẤT</code>) hoặc hỏng, và mã vạch GS1-128 theo thứ tự <code>(01)</code> GTIN hoặc <code>(240)</code> SKU, <code>(17)</code> hạn dùng, <code>(37)</code> số lượng, <code>(10)</code> lô (trường độ dài thay đổi đặt cuối). Nhân viên cất hàng quét chính nhãn này ở bước 1 trên PDA.</p>
+<p>Nhãn vị trí 100 × 50 mm: mã vị trí chữ lớn và mã vạch Code 128 của mã vị trí, dán ở thanh kệ.</p>
+<div class="tw"><table class="stack"><thead><tr>
+<th>Định dạng</th>
+<th>Dùng khi</th>
+<th>Ghi chú</th>
+</tr>
+</thead><tbody><tr>
+<td>PDF (<code>format=pdf</code>)</td>
+<td>Máy in văn phòng hoặc máy in nhãn qua driver</td>
+<td>Font Liberation Sans, hiển thị đầy đủ dấu tiếng Việt</td>
+</tr>
+<tr>
+<td>ZPL (<code>format=zpl</code>)</td>
+<td>Máy in nhãn Zebra (203 dpi), gửi thẳng tới máy in</td>
+<td><code>^CI28</code> (UTF-8). Font có sẵn trong máy in (<code>wms.labels.zpl-font=0</code>) không có dấu nên chữ được bỏ dấu; nạp font TTF vào máy in rồi đổi cấu hình này để in có dấu</td>
+</tr>
+</tbody></table></div>
 
 <h2 id="9-thiet-ke-giao-dien">9. Thiết kế giao diện</h2>
 <h3 id="91-nguyen-tac">9.1. Nguyên tắc</h3>
@@ -3653,7 +3884,7 @@ RETURNING last_value;</code></pre>
 <tr>
 <td>6</td>
 <td>Phân loại ABC dùng cho gợi ý vị trí</td>
-<td>Cần job tính ABC định kỳ và nơi lưu kết quả (mục 8.4)</td>
+<td><strong>Đã xong</strong> ở bản 0.11: bảng <code>product_abc</code>, job đêm, ghi đè (mục 8.4)</td>
 </tr>
 <tr>
 <td>7</td>
@@ -3674,6 +3905,16 @@ RETURNING last_value;</code></pre>
 <td>10</td>
 <td>Người duyệt bản dịch tiếng Anh</td>
 <td>Cần chỉ định người chịu trách nhiệm thuật ngữ tiếng Anh (ví dụ &quot;phiếu nhập&quot; là <em>inbound order</em> hay <em>receipt</em>)</td>
+</tr>
+<tr>
+<td>11</td>
+<td>Nhãn có dấu tiếng Việt trên máy in Zebra</td>
+<td>Cần nạp font TTF có dấu vào máy in rồi đặt <code>wms.labels.zpl-font</code>; hiện ZPL in không dấu (mục 8.16)</td>
+</tr>
+<tr>
+<td>12</td>
+<td>In thẳng ra máy in nhãn mạng</td>
+<td>Hiện tải file ZPL; giai đoạn sau gửi qua cổng 9100 hoặc phần mềm in trung gian</td>
 </tr>
 </tbody></table></div>
 <h2 id="13-lich-su-thay-doi">13. Lịch sử thay đổi</h2>
@@ -3731,6 +3972,11 @@ RETURNING last_value;</code></pre>
 <td>0.10</td>
 <td>11/12/2026</td>
 <td>Triển khai module nhập kho (phiếu nhập, quét nhận, tạo lô, QC, hoàn tất lần nhận) và hàng đợi tác vụ với xác nhận cất hàng; gợi ý vị trí cất hàng theo mục 8.4. Lược đồ: thêm cột <code>version</code> (khóa lạc quan) cho các bảng chứng từ và <code>tasks</code>, thêm <code>tasks.stock_status</code> (Flyway V3); phụ lục B nay là lược đồ đầy đủ <code>docs/schema.sql</code>. Bổ sung mã lỗi dùng thật: <code>WRONG_PRODUCT</code>, <code>OVER_RECEIPT</code>, <code>EXPIRY_REQUIRED</code>, <code>LOT_EXPIRY_MISMATCH</code>, <code>LOCATION_FULL</code></td>
+</tr>
+<tr>
+<td>0.11</td>
+<td>12/12/2026</td>
+<td>Xếp chỗ theo phân loại ABC: bảng <code>product_abc</code> (Flyway V4), job đêm 01:30, màn hình xem / tính lại / ghi đè; gợi ý vị trí trả kèm lý do (mục 8.4). Nhãn và mã vạch GS1-128: giải mã khi quét, nhãn hàng và nhãn vị trí PDF / ZPL (mục 8.16). Chống gửi trùng bằng <code>Idempotency-Key</code> lưu Redis (mục 8.15), thêm mã lỗi <code>IDEMPOTENCY_KEY_INVALID</code>. API mới: <code>/barcodes/resolve</code>, <code>/abc-classifications</code>, <code>/inbound/docks</code>, <code>/inbound-orders/{id}/tasks</code>, <code>/receipts/{id}/labels</code>, <code>/locations/labels</code>. Giao diện web nhập kho, điều phối tác vụ và giao diện PDA nhận hàng, cất hàng</td>
 </tr>
 </tbody></table></div>
 
@@ -3851,6 +4097,15 @@ ref_line_id|bigint||
 reason_code|varchar(50)||
 performed_by|bigint|NN FK:users|
 performed_at|timestamptz|NN||default now()`,{i:['product_id, performed_at','ref_type, ref_id','from_location_id','to_location_id']});
+t('product_abc','inv','Phân loại ABC theo tần suất soạn hàng của từng sản phẩm trong từng kho; job hằng đêm tính lại, quản lý được ghi đè.',`
+warehouse_id|bigint|NN FK:warehouses|
+product_id|bigint|NN FK:products|
+abc_class|char(1)|NN|A, B, C — kết quả tính gần nhất
+override_class|char(1)||A, B, C — quản lý ghi đè, ưu tiên hơn abc_class
+pick_lines|integer|NN|Số dòng soạn trong kỳ|default 0
+pick_qty|numeric(18,3)|NN|Tổng số lượng soạn trong kỳ (đơn vị gốc)|default 0
+cumulative_percent|numeric(7,3)|NN|Tỷ trọng cộng dồn khi xếp hạng giảm dần|default 0
+calculated_at|timestamptz|NN|`,{u:[['warehouse_id','product_id']]});
 t('cycle_counts','inv','Phiếu kiểm kê: toàn bộ, xoay vòng hoặc đột xuất.',`
 count_no|varchar(30)|NN UQ|
 warehouse_id|bigint|NN FK:warehouses|
@@ -4069,7 +4324,7 @@ new_value|jsonb||
 ip_address|varchar(45)||`,{i:['entity_type, entity_id','user_id']});
 
 /* English table comments, used in the generated DDL */
-const EN={"categories":"Product categories (tree)","uoms":"Units of measure","products":"Products (SKU) and tracking flags","product_uoms":"Unit conversions per product","partners":"Suppliers, customers and carriers","warehouses":"Physical warehouses","zones":"Zones inside a warehouse","locations":"Storage locations (bins)","lots":"Lots with manufacturing and expiry dates","inventory_balances":"Current stock per location, product, lot and status (hot table)","inventory_transactions":"Append-only stock ledger","cycle_counts":"Stock count headers","cycle_count_lines":"Stock count lines","stock_adjustments":"Stock adjustment headers (require approval)","stock_adjustment_lines":"Stock adjustment lines","inbound_orders":"Expected receipts (ASN / PO)","inbound_order_lines":"Expected receipt lines","receipts":"Physical receiving sessions","receipt_lines":"Scanned received goods with QC result","return_orders":"Customer returns (RMA)","return_order_lines":"Customer return lines","waves":"Pick waves","outbound_orders":"Outbound orders (SO)","outbound_order_lines":"Outbound order lines","reservations":"Stock reserved for outbound order lines","shipments":"Shipments handed to carriers","packages":"Packed cartons","package_items":"Items inside each carton","tasks":"Warehouse task queue (putaway, pick, move, replenish, count)","users":"User accounts","roles":"Roles","permissions":"Fine-grained permissions","role_permissions":"Role to permission mapping","user_roles":"User to role mapping","user_warehouses":"Warehouses a user may operate in","settings":"System settings with optional per-warehouse override","document_sequences":"Document number counters per prefix and day","audit_logs":"User action audit log"};
+const EN={"categories":"Product categories (tree)","uoms":"Units of measure","products":"Products (SKU) and tracking flags","product_uoms":"Unit conversions per product","partners":"Suppliers, customers and carriers","warehouses":"Physical warehouses","zones":"Zones inside a warehouse","locations":"Storage locations (bins)","lots":"Lots with manufacturing and expiry dates","inventory_balances":"Current stock per location, product, lot and status (hot table)","inventory_transactions":"Append-only stock ledger","product_abc":"ABC classification per warehouse by pick velocity","cycle_counts":"Stock count headers","cycle_count_lines":"Stock count lines","stock_adjustments":"Stock adjustment headers (require approval)","stock_adjustment_lines":"Stock adjustment lines","inbound_orders":"Expected receipts (ASN / PO)","inbound_order_lines":"Expected receipt lines","receipts":"Physical receiving sessions","receipt_lines":"Scanned received goods with QC result","return_orders":"Customer returns (RMA)","return_order_lines":"Customer return lines","waves":"Pick waves","outbound_orders":"Outbound orders (SO)","outbound_order_lines":"Outbound order lines","reservations":"Stock reserved for outbound order lines","shipments":"Shipments handed to carriers","packages":"Packed cartons","package_items":"Items inside each carton","tasks":"Warehouse task queue (putaway, pick, move, replenish, count)","users":"User accounts","roles":"Roles","permissions":"Fine-grained permissions","role_permissions":"Role to permission mapping","user_roles":"User to role mapping","user_warehouses":"Warehouses a user may operate in","settings":"System settings with optional per-warehouse override","document_sequences":"Document number counters per prefix and day","audit_logs":"User action audit log"};
 
 /* ---------- derived ---------- */
 const by=Object.fromEntries(T.map(x=>[x.n,x]));
@@ -4078,7 +4333,7 @@ for(const x of T)for(const c of x.c){const d=fkOf(c);if(!d||d===x.n)continue;con
 const nFk=T.reduce((a,x)=>a+x.c.filter(c=>fkOf(c)).length,0);
 const esc=s=>String(s).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const aid=n=>'t-'+n.replace(/_/g,'-');
-document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.10</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>114</b>dòng endpoint</span>`;
+document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.11</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>121</b>dòng endpoint</span>`;
 
 /* ---------- diagram ---------- */
 const CW=240,BW=190,BH=30,GAP=12,X0=20,Y0=58;const pos={};

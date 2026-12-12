@@ -30,10 +30,12 @@ import org.springframework.web.bind.annotation.RestController;
 public class TaskController {
 
     private final TaskService service;
+    private final TaskViews views;
     private final TxRetry tx;
 
-    public TaskController(TaskService service, TxRetry tx) {
+    public TaskController(TaskService service, TaskViews views, TxRetry tx) {
         this.service = service;
+        this.views = views;
         this.tx = tx;
     }
 
@@ -46,19 +48,21 @@ public class TaskController {
                                        @RequestParam(required = false) String refType,
                                        @RequestParam(required = false) Long refId,
                                        @PageableDefault(size = 50, sort = {"priority", "id"}, direction = Sort.Direction.ASC) Pageable pageable) {
-        return PageResponse.of(service.search(warehouseId, taskType, status, assignedTo, refType, refId, pageable), TaskView::of);
+        var page = service.search(warehouseId, taskType, status, assignedTo, refType, refId, pageable);
+        var rows = views.of(page.getContent());
+        return new PageResponse<>(rows, page.getNumber(), page.getSize(), page.getTotalElements(), page.getTotalPages());
     }
 
     @GetMapping("/my")
     @PreAuthorize("hasAuthority('TASK_EXECUTE')")
     public List<TaskView> mine() {
-        return service.mine().stream().map(TaskView::of).toList();
+        return views.of(service.mine());
     }
 
     @GetMapping("/{id}")
     @PreAuthorize("hasAuthority('TASK_VIEW')")
     public TaskView get(@PathVariable Long id) {
-        return TaskView.of(service.get(id));
+        return views.of(service.get(id));
     }
 
     /** 200 with the task, or 204 when the queue is empty. */
@@ -66,44 +70,44 @@ public class TaskController {
     @PreAuthorize("hasAuthority('TASK_EXECUTE')")
     public ResponseEntity<TaskView> next(@RequestParam(required = false) Long warehouseId,
                                          @RequestParam(required = false) TaskType taskType) {
-        return tx.run(() -> service.next(warehouseId, taskType).map(TaskView::of))
+        return tx.run(() -> service.next(warehouseId, taskType).map(views::of))
                 .map(ResponseEntity::ok).orElseGet(() -> ResponseEntity.noContent().build());
     }
 
     @PostMapping("/{id}/claim")
     @PreAuthorize("hasAuthority('TASK_EXECUTE')")
     public TaskView claim(@PathVariable Long id, @RequestBody(required = false) ActionRequest body) {
-        return tx.run(() -> TaskView.of(service.claim(id, version(body))));
+        return tx.run(() -> views.of(service.claim(id, version(body))));
     }
 
     @PostMapping("/{id}/assign")
     @PreAuthorize("hasAuthority('TASK_ASSIGN')")
     public TaskView assign(@PathVariable Long id, @Valid @RequestBody AssignRequest body) {
-        return tx.run(() -> TaskView.of(service.assign(id, body.userId(), body.version())));
+        return tx.run(() -> views.of(service.assign(id, body.userId(), body.version())));
     }
 
     @PostMapping("/{id}/start")
     @PreAuthorize("hasAuthority('TASK_EXECUTE')")
     public TaskView start(@PathVariable Long id, @RequestBody(required = false) ActionRequest body) {
-        return tx.run(() -> TaskView.of(service.start(id, version(body))));
+        return tx.run(() -> views.of(service.start(id, version(body))));
     }
 
     @PostMapping("/{id}/confirm")
     @PreAuthorize("hasAuthority('TASK_EXECUTE')")
     public TaskView confirm(@PathVariable Long id, @Valid @RequestBody ConfirmRequest body) {
-        return tx.run(() -> TaskView.of(service.confirm(id, body)));
+        return tx.run(() -> views.of(service.confirm(id, body)));
     }
 
     @PostMapping("/{id}/release")
     @PreAuthorize("hasAuthority('TASK_EXECUTE')")
     public TaskView release(@PathVariable Long id, @RequestBody(required = false) ActionRequest body) {
-        return tx.run(() -> TaskView.of(service.release(id, version(body))));
+        return tx.run(() -> views.of(service.release(id, version(body))));
     }
 
     @PostMapping("/{id}/cancel")
     @PreAuthorize("hasAuthority('TASK_ASSIGN')")
     public TaskView cancel(@PathVariable Long id, @RequestBody(required = false) ActionRequest body) {
-        return tx.run(() -> TaskView.of(service.cancel(id, version(body))));
+        return tx.run(() -> views.of(service.cancel(id, version(body))));
     }
 
     private static Long version(ActionRequest body) {

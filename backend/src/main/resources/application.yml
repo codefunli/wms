@@ -40,6 +40,17 @@ wms:
     admin-password: ${WMS_ADMIN_PASSWORD:}
   cors:
     allowed-origins: ${WMS_CORS_ORIGINS:http://localhost:3000}
+  idempotency:
+    # redis: shared by all backend instances; memory: single instance only (tests)
+    store: ${WMS_IDEMPOTENCY_STORE:redis}
+    ttl: 24h
+  labels:
+    # "0" = printer built-in font (no Vietnamese glyphs, text printed without diacritics);
+    # a TrueType font stored on the printer, e.g. E:ARIALUNI.TTF, prints full Vietnamese
+    zpl-font: ${WMS_ZPL_FONT:0}
+  abc:
+    # Nightly ABC recalculation (business time zone Asia/Ho_Chi_Minh)
+    cron: "0 30 1 * * *"
 
 management:
   endpoints:
@@ -48,7 +59,7 @@ management:
         include: health,info
   health:
     redis:
-      # Redis is used for refresh tokens and caching later; it must not block startup health yet
+      # Redis holds Idempotency-Key state; a Redis outage only affects requests that send the header
       enabled: false
 
 springdoc:

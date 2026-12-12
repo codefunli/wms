@@ -4,6 +4,7 @@ import com.wms.common.data.Specs;
 import com.wms.common.error.ApiException;
 import com.wms.common.error.ErrorCode;
 import com.wms.common.i18n.Messages;
+import com.wms.common.label.Gs1;
 import com.wms.masterdata.domain.Product;
 import com.wms.masterdata.domain.ProductUom;
 import com.wms.masterdata.repository.ProductRepository;
@@ -20,6 +21,10 @@ public class UomConversionService {
 
     /** What a scanned barcode means: this product, counted in this unit, which is factor base units. */
     public record Scanned(Product product, Long uomId, BigDecimal factor) {
+    }
+
+    /** A scan: the product and unit, plus lot / expiry / count when the barcode was a GS1-128 label. */
+    public record ScanMatch(Scanned scanned, Gs1.Parsed gs1) {
     }
 
     private final ProductRepository products;
@@ -56,6 +61,40 @@ public class UomConversionService {
             throw new ApiException(ErrorCode.INVALID_QUANTITY, qty);
         }
         return base.setScale(Math.max(base.scale(), 0));
+    }
+
+    /**
+     * Resolves what a scanner sent. GS1-128 labels (supplier pallet / carton labels and our own receiving labels)
+     * are parsed: the product comes from AI 01/02 (GTIN, matched with or without leading zeros) or AI 240 (SKU),
+     * and lot, expiry and count are returned so the PDA does not have to ask for them.
+     */
+    public ScanMatch resolveScan(String barcode) {
+        Gs1.Parsed gs1 = Gs1.parse(barcode);
+        if (gs1 == null) {
+            return new ScanMatch(resolve(barcode), null);
+        }
+        if (gs1.gtin() != null) {
+            String g = gs1.gtin();
+            java.util.List<String> candidates = new java.util.ArrayList<>(java.util.List.of(g));
+            String trimmed = g.replaceFirst("^0+", "");
+            for (int len : new int[]{13, 12, 8}) {
+                if (trimmed.length() <= len) {
+                    candidates.add("0".repeat(len - trimmed.length()) + trimmed);
+                }
+            }
+            for (String c : candidates) {
+                try {
+                    return new ScanMatch(resolve(c), gs1);
+                } catch (ApiException e) {
+                    // try the next form
+                }
+            }
+            throw new ApiException(ErrorCode.BARCODE_NOT_FOUND, g);
+        }
+        if (gs1.productId() != null) {
+            return new ScanMatch(resolve(gs1.productId()), gs1);
+        }
+        throw new ApiException(ErrorCode.BARCODE_NOT_FOUND, barcode.trim());
     }
 
     /** Product barcode (base unit) first, then unit barcodes, then the SKU itself. */

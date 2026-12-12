@@ -2,7 +2,6 @@ package com.wms.task.web;
 
 import com.wms.inventory.domain.StockStatus;
 import com.wms.task.domain.TaskType;
-import com.wms.task.domain.WarehouseTask;
 import com.wms.task.domain.WarehouseTaskStatus;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -15,16 +14,13 @@ public final class TaskDtos {
     private TaskDtos() {
     }
 
+    /** Task with the display fields a PDA needs (codes and names), so it never has to look them up. */
     public record TaskView(Long id, String taskNo, Long warehouseId, TaskType taskType, WarehouseTaskStatus status,
-                           Short priority, Long productId, Long lotId, StockStatus stockStatus, Long fromLocationId,
-                           Long toLocationId, BigDecimal qty, BigDecimal doneQty, String refType, Long refId,
-                           Long assignedTo, Instant startedAt, Instant completedAt, Long version) {
-        public static TaskView of(WarehouseTask t) {
-            return new TaskView(t.getId(), t.getTaskNo(), t.getWarehouseId(), t.getTaskType(), t.getStatus(),
-                    t.getPriority(), t.getProductId(), t.getLotId(), t.getStockStatus(), t.getFromLocationId(),
-                    t.getToLocationId(), t.getQty(), t.getDoneQty(), t.getRefType(), t.getRefId(), t.getAssignedTo(),
-                    t.getStartedAt(), t.getCompletedAt(), t.getVersion());
-        }
+                           Short priority, Long productId, String sku, String productName, String uomCode,
+                           Long lotId, String lotNo, java.time.LocalDate expiryDate, StockStatus stockStatus,
+                           Long fromLocationId, String fromLocationCode, Long toLocationId, String toLocationCode,
+                           BigDecimal qty, BigDecimal doneQty, String refType, Long refId, Long assignedTo,
+                           String assignedToName, Instant startedAt, Instant completedAt, Long version) {
     }
 
     /**
