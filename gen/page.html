@@ -246,6 +246,28 @@ pick_lines|integer|NN|Số dòng soạn trong kỳ|default 0
 pick_qty|numeric(18,3)|NN|Tổng số lượng soạn trong kỳ (đơn vị gốc)|default 0
 cumulative_percent|numeric(7,3)|NN|Tỷ trọng cộng dồn khi xếp hạng giảm dần|default 0
 calculated_at|timestamptz|NN|`,{u:[['warehouse_id','product_id']]});
+t('pick_faces','inv','Vị trí cố định (pick face / home location) của sản phẩm: chiến lược cất hàng FIXED_LOCATION ưu tiên các vị trí này; min, max dùng cho bổ sung hàng.',`
+warehouse_id|bigint|NN FK:warehouses|
+product_id|bigint|NN FK:products|
+location_id|bigint|NN FK:locations|
+min_qty|numeric(18,3)||Dưới mức này thì sinh tác vụ bổ sung hàng (đơn vị gốc)
+max_qty|numeric(18,3)||Sức chứa tối đa của vị trí cho sản phẩm này (đơn vị gốc)
+priority|integer|NN|Nhiều vị trí cố định: số nhỏ dùng trước|default 1`,{u:[['location_id','product_id']],i:['product_id']});
+t('putaway_rules','inv','Luật cất hàng (putaway strategy): xét theo seq tăng dần, luật đầu tiên khớp điều kiện cho danh sách vị trí gợi ý; luật sau dùng khi luật trước không còn chỗ.',`
+warehouse_id|bigint|NN FK:warehouses|
+seq|integer|NN|Thứ tự xét, nhỏ trước
+name|varchar(100)|NN|
+product_id|bigint|FK:products|Điều kiện: đúng sản phẩm (NULL = mọi sản phẩm)
+category_id|bigint|FK:categories|Điều kiện: thuộc danh mục hoặc danh mục con
+abc_class|char(1)||A, B, C — điều kiện theo phân loại ABC
+stock_status|varchar(20)||Điều kiện: AVAILABLE, QUARANTINE, DAMAGED, HOLD (NULL = mọi trạng thái)
+target_zone_id|bigint|FK:zones|Chỉ tìm trong khu này (NULL = mọi khu hợp với trạng thái hàng)
+method|varchar(20)|NN|FIXED_LOCATION, CONSOLIDATE, EMPTY_LOCATION, NEXT_AVAILABLE, ABC_SLOTTING
+max_fill_percent|integer||Không lấp vị trí quá % sức chứa (NULL = 100)
+allow_mixed_products|boolean||NULL = theo cài đặt kho
+allow_mixed_lots|boolean||NULL = theo cài đặt kho
+is_active|boolean|NN||default true
+version|bigint|NN|@Version (optimistic lock)|default 0`,{i:['warehouse_id']});
 t('cycle_counts','inv','Phiếu kiểm kê: toàn bộ, xoay vòng hoặc đột xuất.',`
 count_no|varchar(30)|NN UQ|
 warehouse_id|bigint|NN FK:warehouses|
@@ -380,6 +402,22 @@ location_id|bigint|NN FK:locations|
 lot_id|bigint|FK:lots|
 qty|numeric(18,3)|NN||check (qty > 0)
 status|varchar(20)|NN|ACTIVE, PICKED, SHIPPED, RELEASED|default 'ACTIVE'`,{i:['outbound_order_line_id','inventory_balance_id','status']});
+t('allocation_rules','out','Luật phân bổ (allocation strategy): luật đầu tiên (theo seq) khớp khách hàng, sản phẩm, danh mục, loại đơn quyết định cách xoay vòng lô, ngưỡng hạn dùng và thứ tự chọn vị trí.',`
+warehouse_id|bigint|NN FK:warehouses|
+seq|integer|NN|Thứ tự xét, nhỏ trước
+name|varchar(100)|NN|
+customer_id|bigint|FK:partners|Điều kiện: đúng khách hàng
+product_id|bigint|FK:products|Điều kiện: đúng sản phẩm
+category_id|bigint|FK:categories|Điều kiện: thuộc danh mục hoặc danh mục con
+order_type|varchar(20)||SALES, TRANSFER, RETURN_TO_VENDOR — điều kiện theo loại đơn
+rotation|varchar(10)|NN|FEFO, FIFO, LIFO
+location_order|varchar(20)|NN|PICK_FACE_FIRST, FEWEST_PICKS, CLEAN_UP, WALK_PATH|default 'PICK_FACE_FIRST'
+source_zone_id|bigint|FK:zones|Chỉ lấy hàng từ khu này
+min_shelf_life_days|integer||Hạn dùng còn lại tối thiểu (ngày); NULL = theo cài đặt
+min_shelf_life_percent|integer||Hạn dùng còn lại tối thiểu theo % hạn dùng của sản phẩm
+single_lot|boolean|NN|Mỗi dòng đơn chỉ lấy từ một lô|default false
+is_active|boolean|NN||default true
+version|bigint|NN|@Version (optimistic lock)|default 0`,{i:['warehouse_id']});
 t('shipments','out','Chuyến giao cho đơn vị vận chuyển.',`
 shipment_no|varchar(30)|NN UQ|
 warehouse_id|bigint|NN FK:warehouses|
@@ -468,7 +506,7 @@ new_value|jsonb||
 ip_address|varchar(45)||`,{i:['entity_type, entity_id','user_id']});
 
 /* English table comments, used in the generated DDL */
-const EN={"categories":"Product categories (tree)","uoms":"Units of measure","products":"Products (SKU) and tracking flags","product_uoms":"Unit conversions per product","partners":"Suppliers, customers and carriers","warehouses":"Physical warehouses","zones":"Zones inside a warehouse","locations":"Storage locations (bins)","lots":"Lots with manufacturing and expiry dates","inventory_balances":"Current stock per location, product, lot and status (hot table)","inventory_transactions":"Append-only stock ledger","product_abc":"ABC classification per warehouse by pick velocity","cycle_counts":"Stock count headers","cycle_count_lines":"Stock count lines","stock_adjustments":"Stock adjustment headers (require approval)","stock_adjustment_lines":"Stock adjustment lines","inbound_orders":"Expected receipts (ASN / PO)","inbound_order_lines":"Expected receipt lines","receipts":"Physical receiving sessions","receipt_lines":"Scanned received goods with QC result","return_orders":"Customer returns (RMA)","return_order_lines":"Customer return lines","waves":"Pick waves","outbound_orders":"Outbound orders (SO)","outbound_order_lines":"Outbound order lines","reservations":"Stock reserved for outbound order lines","shipments":"Shipments handed to carriers","packages":"Packed cartons","package_items":"Items inside each carton","tasks":"Warehouse task queue (putaway, pick, move, replenish, count)","users":"User accounts","roles":"Roles","permissions":"Fine-grained permissions","role_permissions":"Role to permission mapping","user_roles":"User to role mapping","user_warehouses":"Warehouses a user may operate in","settings":"System settings with optional per-warehouse override","document_sequences":"Document number counters per prefix and day","audit_logs":"User action audit log"};
+const EN={"categories":"Product categories (tree)","uoms":"Units of measure","products":"Products (SKU) and tracking flags","product_uoms":"Unit conversions per product","partners":"Suppliers, customers and carriers","warehouses":"Physical warehouses","zones":"Zones inside a warehouse","locations":"Storage locations (bins)","lots":"Lots with manufacturing and expiry dates","inventory_balances":"Current stock per location, product, lot and status (hot table)","inventory_transactions":"Append-only stock ledger","product_abc":"ABC classification per warehouse by pick velocity","pick_faces":"Fixed pick locations per product with min / max","putaway_rules":"Putaway strategy rules evaluated in sequence","cycle_counts":"Stock count headers","cycle_count_lines":"Stock count lines","stock_adjustments":"Stock adjustment headers (require approval)","stock_adjustment_lines":"Stock adjustment lines","inbound_orders":"Expected receipts (ASN / PO)","inbound_order_lines":"Expected receipt lines","receipts":"Physical receiving sessions","receipt_lines":"Scanned received goods with QC result","return_orders":"Customer returns (RMA)","return_order_lines":"Customer return lines","waves":"Pick waves","outbound_orders":"Outbound orders (SO)","outbound_order_lines":"Outbound order lines","reservations":"Stock reserved for outbound order lines","allocation_rules":"Allocation strategy rules per customer / product / order type","shipments":"Shipments handed to carriers","packages":"Packed cartons","package_items":"Items inside each carton","tasks":"Warehouse task queue (putaway, pick, move, replenish, count)","users":"User accounts","roles":"Roles","permissions":"Fine-grained permissions","role_permissions":"Role to permission mapping","user_roles":"User to role mapping","user_warehouses":"Warehouses a user may operate in","settings":"System settings with optional per-warehouse override","document_sequences":"Document number counters per prefix and day","audit_logs":"User action audit log"};
 
 /* ---------- derived ---------- */
 const by=Object.fromEntries(T.map(x=>[x.n,x]));

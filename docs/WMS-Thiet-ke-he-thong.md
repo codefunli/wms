@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Phiên bản** | 0.12 |
+| **Phiên bản** | 0.13 |
 | **Cập nhật** | 12/12/2026 |
 | **Công nghệ** | Backend Spring Boot 3 (Java 21) · Frontend Next.js 15 · PostgreSQL 15+ |
 | **Trạng thái** | Đang triển khai. Đã xong: thiết kế, khung dự án, dữ liệu gốc, InventoryService, nhập kho (API và giao diện web + PDA), phân loại ABC, in nhãn GS1-128, chống gửi trùng, xuất kho (phân bổ, đợt soạn, soạn hàng, đóng gói, giao hàng; giao diện web + PDA). Tiếp theo: tồn kho, kiểm kê và điều chỉnh |
@@ -751,7 +751,7 @@ Lô hàng với ngày sản xuất và hạn dùng.
 
 Duy nhất: `(product_id, lot_no)` · Index: `(expiry_date)`
 
-### 6.6. Tồn kho & kiểm kê (7 bảng)
+### 6.6. Tồn kho & kiểm kê (9 bảng)
 
 #### `inventory_balances`
 
@@ -815,6 +815,46 @@ Phân loại ABC theo tần suất soạn hàng của từng sản phẩm trong 
 | `calculated_at` | timestamptz | NOT NULL |  |
 
 Duy nhất: `(warehouse_id, product_id)`
+
+#### `pick_faces`
+
+Vị trí cố định (pick face / home location) của sản phẩm: chiến lược cất hàng FIXED_LOCATION ưu tiên các vị trí này; min, max dùng cho bổ sung hàng.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `warehouse_id` | bigint | NOT NULL, FK → `warehouses` |  |
+| `product_id` | bigint | NOT NULL, FK → `products` |  |
+| `location_id` | bigint | NOT NULL, FK → `locations` |  |
+| `min_qty` | numeric(18,3) |  | Dưới mức này thì sinh tác vụ bổ sung hàng (đơn vị gốc) |
+| `max_qty` | numeric(18,3) |  | Sức chứa tối đa của vị trí cho sản phẩm này (đơn vị gốc) |
+| `priority` | integer | NOT NULL; `default 1` | Nhiều vị trí cố định: số nhỏ dùng trước |
+
+Duy nhất: `(location_id, product_id)` · Index: `(product_id)`
+
+#### `putaway_rules`
+
+Luật cất hàng (putaway strategy): xét theo seq tăng dần, luật đầu tiên khớp điều kiện cho danh sách vị trí gợi ý; luật sau dùng khi luật trước không còn chỗ.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `warehouse_id` | bigint | NOT NULL, FK → `warehouses` |  |
+| `seq` | integer | NOT NULL | Thứ tự xét, nhỏ trước |
+| `name` | varchar(100) | NOT NULL |  |
+| `product_id` | bigint | FK → `products` | Điều kiện: đúng sản phẩm (NULL = mọi sản phẩm) |
+| `category_id` | bigint | FK → `categories` | Điều kiện: thuộc danh mục hoặc danh mục con |
+| `abc_class` | char(1) |  | A, B, C — điều kiện theo phân loại ABC |
+| `stock_status` | varchar(20) |  | Điều kiện: AVAILABLE, QUARANTINE, DAMAGED, HOLD (NULL = mọi trạng thái) |
+| `target_zone_id` | bigint | FK → `zones` | Chỉ tìm trong khu này (NULL = mọi khu hợp với trạng thái hàng) |
+| `method` | varchar(20) | NOT NULL | FIXED_LOCATION, CONSOLIDATE, EMPTY_LOCATION, NEXT_AVAILABLE, ABC_SLOTTING |
+| `max_fill_percent` | integer |  | Không lấp vị trí quá % sức chứa (NULL = 100) |
+| `allow_mixed_products` | boolean |  | NULL = theo cài đặt kho |
+| `allow_mixed_lots` | boolean |  | NULL = theo cài đặt kho |
+| `is_active` | boolean | NOT NULL; `default true` |  |
+| `version` | bigint | NOT NULL; `default 0` | @Version (optimistic lock) |
+
+Index: `(warehouse_id)`
 
 #### `cycle_counts`
 
@@ -887,7 +927,7 @@ Dòng điều chỉnh.
 
 Index: `(adjustment_id)`
 
-### 6.7. Xuất kho (7 bảng)
+### 6.7. Xuất kho (8 bảng)
 
 #### `waves`
 
@@ -962,6 +1002,31 @@ Giữ tồn: dòng đơn xuất nào đang giữ bao nhiêu ở dòng tồn nào
 | `status` | varchar(20) | NOT NULL; `default 'ACTIVE'` | ACTIVE, PICKED, SHIPPED, RELEASED |
 
 Index: `(outbound_order_line_id)` · Index: `(inventory_balance_id)` · Index: `(status)`
+
+#### `allocation_rules`
+
+Luật phân bổ (allocation strategy): luật đầu tiên (theo seq) khớp khách hàng, sản phẩm, danh mục, loại đơn quyết định cách xoay vòng lô, ngưỡng hạn dùng và thứ tự chọn vị trí.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `warehouse_id` | bigint | NOT NULL, FK → `warehouses` |  |
+| `seq` | integer | NOT NULL | Thứ tự xét, nhỏ trước |
+| `name` | varchar(100) | NOT NULL |  |
+| `customer_id` | bigint | FK → `partners` | Điều kiện: đúng khách hàng |
+| `product_id` | bigint | FK → `products` | Điều kiện: đúng sản phẩm |
+| `category_id` | bigint | FK → `categories` | Điều kiện: thuộc danh mục hoặc danh mục con |
+| `order_type` | varchar(20) |  | SALES, TRANSFER, RETURN_TO_VENDOR — điều kiện theo loại đơn |
+| `rotation` | varchar(10) | NOT NULL | FEFO, FIFO, LIFO |
+| `location_order` | varchar(20) | NOT NULL; `default 'PICK_FACE_FIRST'` | PICK_FACE_FIRST, FEWEST_PICKS, CLEAN_UP, WALK_PATH |
+| `source_zone_id` | bigint | FK → `zones` | Chỉ lấy hàng từ khu này |
+| `min_shelf_life_days` | integer |  | Hạn dùng còn lại tối thiểu (ngày); NULL = theo cài đặt |
+| `min_shelf_life_percent` | integer |  | Hạn dùng còn lại tối thiểu theo % hạn dùng của sản phẩm |
+| `single_lot` | boolean | NOT NULL; `default false` | Mỗi dòng đơn chỉ lấy từ một lô |
+| `is_active` | boolean | NOT NULL; `default true` |  |
+| `version` | bigint | NOT NULL; `default 0` | @Version (optimistic lock) |
+
+Index: `(warehouse_id)`
 
 #### `shipments`
 
@@ -1279,6 +1344,14 @@ Ký hiệu cột **Mã CN** là mã chức năng ở mục 3. Đường dẫn đ
 | POST | `/abc-classifications/recalculate?warehouseId=` | Tính lại ngay (job đêm cũng gọi) | `MASTER_EDIT` | RPT-03 |
 | PUT | `/abc-classifications/{warehouseId}/{productId}` | Ghi đè nhóm `{overrideClass: "A"\|"B"\|"C"\|null}` | `MASTER_EDIT` | RPT-03 |
 | POST | `/locations/{id}/block`, `/unblock` | Khóa / mở vị trí | `WAREHOUSE_MANAGE` | MD-05 |
+| GET / POST | `/putaway-rules?warehouseId=` | Danh sách / tạo luật cất hàng (mục 8.4) | `MASTER_VIEW` / `WAREHOUSE_MANAGE` | IN-05 |
+| PUT / DELETE | `/putaway-rules/{id}` | Sửa / xóa luật (`version` để khóa lạc quan) | `WAREHOUSE_MANAGE` | IN-05 |
+| GET | `/putaway-rules/simulate?warehouseId=&productId=&qty=&status=&lotId=` | **Thử luật**: các luật khớp và 10 vị trí sẽ gợi ý | `MASTER_VIEW` | IN-05 |
+| GET / POST | `/pick-faces?warehouseId=&productId=` | Vị trí cố định của sản phẩm (`min_qty`, `max_qty`, `priority`) | `MASTER_VIEW` / `WAREHOUSE_MANAGE` | MD-05 |
+| PUT / DELETE | `/pick-faces/{id}` | Sửa / xóa vị trí cố định | `WAREHOUSE_MANAGE` | MD-05 |
+| GET / POST | `/allocation-rules?warehouseId=` | Danh sách / tạo luật phân bổ (mục 8.5) | `MASTER_VIEW` / `WAREHOUSE_MANAGE` | OUT-02 |
+| PUT / DELETE | `/allocation-rules/{id}` | Sửa / xóa luật phân bổ | `WAREHOUSE_MANAGE` | OUT-02 |
+| GET | `/allocation-rules/preview?warehouseId=&productId=&qty=&customerId=&orderType=&strategy=` | **Xem trước phân bổ**: luật áp dụng và các dòng tồn sẽ lấy; không giữ hàng | `MASTER_VIEW` | OUT-02 |
 | GET | `/lots` | Lô; lọc `productId`, `expiryBefore`, `status` | `MASTER_VIEW` | IN-03 |
 | PUT | `/lots/{id}` | Sửa ngày sản xuất, hạn dùng, trạng thái (`HOLD`) | `INVENTORY_ADJUST` | IN-03 |
 
@@ -1299,7 +1372,7 @@ Ký hiệu cột **Mã CN** là mã chức năng ở mục 3. Đường dẫn đ
 | DELETE | `/receipts/{id}/lines/{lineId}` | Xóa dòng quét nhầm (khi lần nhận chưa hoàn tất) | `INBOUND_RECEIVE` | IN-02 |
 | PUT | `/receipts/{id}/lines/{lineId}/qc` | Ghi kết quả QC: `PASSED`, `FAILED`, `QUARANTINE` | `INBOUND_QC` | IN-04 |
 | POST | `/receipts/{id}/complete` | Hoàn tất lần nhận, **sinh tác vụ cất hàng** | `INBOUND_RECEIVE` | IN-02, IN-05 |
-| GET | `/putaway/suggestions?warehouseId=&productId=&lotId=&status=&qty=` | Gợi ý 3 vị trí cất hàng, mỗi vị trí kèm điểm và lý do (mục 8.4) | `INBOUND_RECEIVE` | IN-05 |
+| GET | `/putaway/suggestions?warehouseId=&productId=&lotId=&status=&qty=` | Gợi ý 3 vị trí cất hàng theo luật cất hàng, mỗi vị trí kèm lý do và tên luật (mục 8.4) | `INBOUND_RECEIVE` | IN-05 |
 | GET | `/receipts/{id}/labels?format=pdf\|zpl&lineId=&copies=` | In nhãn hàng 100 × 150 mm cho cả lần nhận hoặc một dòng (mục 8.16) | `INBOUND_VIEW` | IN-07 |
 | CRUD | `/return-orders` | Phiếu trả hàng | `RETURN_VIEW` / `RETURN_EDIT` | IN-08 |
 | POST | `/return-orders/{id}/receive` | Nhận hàng trả về khu cách ly | `RETURN_EDIT` | IN-08 |
@@ -1338,7 +1411,7 @@ Ký hiệu cột **Mã CN** là mã chức năng ở mục 3. Đường dẫn đ
 | GET / POST | `/outbound-orders` | Danh sách / tạo đơn xuất kèm dòng | `OUTBOUND_VIEW` / `OUTBOUND_EDIT` | OUT-01 |
 | GET / PUT / DELETE | `/outbound-orders/{id}` | Xem / sửa / xóa (chỉ `DRAFT`) | `OUTBOUND_VIEW` / `OUTBOUND_EDIT` | OUT-01 |
 | POST | `/outbound-orders/{id}/confirm` | `DRAFT` → `CONFIRMED` | `OUTBOUND_EDIT` | OUT-01 |
-| POST | `/outbound-orders/{id}/allocate` | **Phân bổ và giữ tồn**; `strategy` tùy chọn, mặc định theo cấu hình SKU | `OUTBOUND_ALLOCATE` | OUT-02 |
+| POST | `/outbound-orders/{id}/allocate` | **Phân bổ và giữ tồn** theo luật phân bổ khớp (mục 8.5); `strategy` tùy chọn ghi đè xoay vòng; mỗi dòng kết quả có `ruleName` | `OUTBOUND_ALLOCATE` | OUT-02 |
 | POST | `/outbound-orders/allocate` | Phân bổ nhiều đơn (`orderIds[]`), theo thứ tự ưu tiên | `OUTBOUND_ALLOCATE` | OUT-02 |
 | POST | `/outbound-orders/{id}/deallocate` | Giải phóng tồn đã giữ (khi chưa soạn) | `OUTBOUND_ALLOCATE` | OUT-02 |
 | GET | `/outbound-orders/{id}/reservations` | Các dòng giữ hàng của đơn (vị trí, lô, hạn dùng, trạng thái) | `OUTBOUND_VIEW` | OUT-02 |
@@ -1745,7 +1818,28 @@ flowchart TD
 
 ### 8.4. Gợi ý vị trí cất hàng (putaway)
 
-Hệ thống chấm điểm các vị trí ứng viên và trả về 3 vị trí điểm cao nhất. Nhân viên được cất vào vị trí khác, nhưng vị trí đó vẫn phải qua bước kiểm tra sức chứa.
+Hệ thống trả về 3 vị trí gợi ý (PDA) hoặc 1 vị trí đích (tác vụ `PUTAWAY`). Nhân viên được cất vào vị trí khác, nhưng vị trí đó vẫn phải qua bước kiểm tra sức chứa.
+
+**Chiến lược cất hàng (bảng `putaway_rules`).** Giống Manhattan, Blue Yonder hay SAP EWM, quản lý kho cấu hình *luật cất hàng* thay vì sửa code. Mỗi luật gồm:
+
+| Phần | Cột | Ý nghĩa |
+|---|---|---|
+| Thứ tự | `seq` | Luật được thử theo `seq` tăng dần |
+| Điều kiện | `product_id`, `category_id`, `abc_class`, `stock_status` | Để trống = mọi giá trị. Danh mục khớp cả danh mục con (cây danh mục) |
+| Cách xử lý | `method`, `target_zone_id` | Phương pháp tìm vị trí, giới hạn trong một khu (tùy chọn) |
+| Tùy chọn | `max_fill_percent`, `allow_mixed_products`, `allow_mixed_lots` | Ghi đè cài đặt kho cho riêng luật này; để trống = theo `settings` |
+
+| Phương pháp | Vị trí được chọn | Thứ tự |
+|---|---|---|
+| `FIXED_LOCATION` | Vị trí cố định của sản phẩm (bảng `pick_faces`), không vượt `max_qty` | `priority` tăng dần |
+| `CONSOLIDATE` | Vị trí đang chứa cùng sản phẩm | Cùng lô trước, rồi theo lộ trình |
+| `EMPTY_LOCATION` | Vị trí trống | Theo lộ trình đi |
+| `NEXT_AVAILABLE` | Vị trí bất kỳ còn đủ chỗ | Theo lộ trình đi |
+| `ABC_SLOTTING` | Mọi vị trí hợp lệ | Bảng điểm và slotting ABC bên dưới |
+
+Cách kết hợp: **mọi** luật khớp đều đóng góp vị trí theo thứ tự `seq`; luật sau đóng vai trò *tràn* (overflow) khi luật trước hết chỗ. Ví dụ: (10) nước suối → vị trí cố định; (20) gộp với hàng cùng mã, lấp tối đa 90%; (30) vị trí trống ở khu `STO`. Luật có `target_zone_id` không hợp với trạng thái hàng (ví dụ hàng `DAMAGED` vào khu `STORAGE`) bị từ chối khi lưu (`409 INVALID_STATE`). **Không có luật nào khớp** → dùng mặc định là bảng điểm bên dưới (tương đương một luật `ABC_SLOTTING` không điều kiện). Mỗi gợi ý trả về `rule` (tên luật đã tìm ra nó) cùng danh sách lý do.
+
+Màn hình *Dữ liệu gốc → Chiến lược kho* có nút **Thử luật**: chọn sản phẩm, số lượng, trạng thái → xem các luật khớp và 10 vị trí sẽ được gợi ý.
 
 ```mermaid
 flowchart LR
@@ -1811,7 +1905,7 @@ flowchart LR
 | C | Cuối tuyến, tầng cao | `round(10 × p)` |
 | Chưa phân loại | Gần trước | `round(10 × (1 − p))` |
 
-Mỗi gợi ý trả về danh sách lý do để nhân viên hiểu vì sao vị trí được chọn: `SAME_LOT`, `SAME_PRODUCT`, `EMPTY`, `MIXED_PRODUCT`, `PICK_FACE_LOW`, `GOOD_FILL`, `SLOT_A` / `SLOT_B` / `SLOT_C` hoặc `NEAR`. Màn hình PDA hiển thị các lý do này khi nhân viên bấm *Xem vị trí khác*.
+Mỗi gợi ý trả về danh sách lý do để nhân viên hiểu vì sao vị trí được chọn: `FIXED`, `SAME_LOT`, `SAME_PRODUCT`, `EMPTY`, `MIXED_PRODUCT`, `PICK_FACE_LOW`, `GOOD_FILL`, `SLOT_A` / `SLOT_B` / `SLOT_C` hoặc `NEAR`. Màn hình PDA hiển thị các lý do này khi nhân viên bấm *Xem vị trí khác*.
 
 ### 8.5. Phân bổ tồn cho đơn xuất (allocation)
 
@@ -1831,23 +1925,42 @@ flowchart TD
   I -- "no" --> K["Roll back, return<br/>INSUFFICIENT_STOCK"]
 ```
 
+**Chiến lược phân bổ (bảng `allocation_rules`).** Với mỗi dòng đơn, hệ thống lấy **luật đầu tiên** (theo `seq`) đang bật mà mọi điều kiện khác rỗng đều khớp: khách hàng (`customer_id`), sản phẩm, danh mục (gồm danh mục cha), loại đơn (`order_type`).
+
+| Phần | Cột | Ý nghĩa |
+|---|---|---|
+| Xoay vòng | `rotation` | `FEFO` / `FIFO` / `LIFO` |
+| Thứ tự vị trí | `location_order` | Thứ tự giữa các dòng tồn cùng mức xoay vòng (bảng dưới) |
+| Khu lấy hàng | `source_zone_id` | Chỉ lấy từ một khu `PICKING` / `STORAGE` (tùy chọn) |
+| Hạn dùng còn lại | `min_shelf_life_days`, `min_shelf_life_percent` | Lấy ngưỡng **khắt khe hơn**; % tính trên `products.shelf_life_days` (ví dụ quy tắc 2/3 của siêu thị: 67%) |
+| Một lô | `single_lot` | Mỗi dòng đơn chỉ lấy từ một lô: lô đầu tiên đủ cả số cần, không có thì lô đầu tiên (phân bổ một phần). Dòng đã giữ một lô thì các lần phân bổ sau dùng tiếp lô đó |
+
 **Chọn chiến lược:**
 
-| Điều kiện | Chiến lược |
-|---|---|
-| Request có `strategy` | Dùng giá trị trong request |
-| Sản phẩm có `track_expiry` | `FEFO` |
-| Ngược lại | `{outbound.defaultStrategy}` (mặc định `FIFO`) |
+| Điều kiện | Xoay vòng | Các tham số khác |
+|---|---|---|
+| Request có `strategy` | Dùng giá trị trong request (ghi đè luật) | Theo luật khớp nếu có |
+| Có luật khớp | `rotation` của luật | Theo luật |
+| Không có luật, sản phẩm có `track_expiry` | `FEFO` | Mặc định |
+| Không có luật | `{outbound.defaultStrategy}` (mặc định `FIFO`) | Mặc định: `PICK_FACE_FIRST`, hạn còn ≥ `{outbound.minRemainingShelfLifeDays}` |
 
 **Thứ tự ưu tiên khi sắp ứng viên:**
 
-1. **FEFO:** `lots.expiry_date` tăng dần (lô không có hạn xếp cuối). **FIFO:** thời điểm nhận của lô (giao dịch `RECEIPT` đầu tiên) tăng dần. **LIFO:** giảm dần.
-2. Khu `PICKING` trước khu `STORAGE`.
-3. Dòng tồn **đủ cả số cần** trước, để giảm số lần đi lấy hàng.
-4. `pick_sequence` tăng dần.
+1. **Xoay vòng.** FEFO: `lots.expiry_date` tăng dần (lô không có hạn xếp cuối), rồi ngày nhận. FIFO: **ngày** nhận của lô (giao dịch `RECEIPT` đầu tiên) tăng dần. LIFO: giảm dần. So sánh theo ngày để hàng nhận cùng ngày ngang nhau, khi đó thứ tự vị trí quyết định.
+2. **Thứ tự vị trí** (`location_order`):
+
+| Giá trị | Thứ tự | Dùng khi |
+|---|---|---|
+| `PICK_FACE_FIRST` (mặc định) | Khu `PICKING` trước, dòng đủ cả số cần trước, rồi `pick_sequence` | Soạn lẻ hằng ngày |
+| `FEWEST_PICKS` | Dòng đủ cả số cần trước, rồi tồn khả dụng giảm dần | Đơn lớn, chuyển kho: ít lần lấy nhất |
+| `CLEAN_UP` | Tồn khả dụng tăng dần | Dọn vị trí lẻ, giải phóng chỗ |
+| `WALK_PATH` | `pick_sequence`, rồi mã vị trí | Rút ngắn lộ trình đi |
+
+**Xem trước** (`GET /allocation-rules/preview`): cho biết luật áp dụng, ngày hết hạn tối thiểu, và các dòng tồn sẽ được lấy theo thứ tự — không giữ hàng, không khóa. Kết quả phân bổ trả về `ruleName` cho từng dòng đơn.
 
 **Điều kiện loại ứng viên:**
-- Lô `HOLD` hoặc `EXPIRED`; hoặc hạn dùng còn lại < `{outbound.minRemainingShelfLifeDays}` (mặc định 30 ngày).
+- Lô `HOLD` hoặc `EXPIRED`; hoặc hạn dùng < ngày tối thiểu của chiến lược.
+- Ngoài `source_zone_id` khi luật có giới hạn khu.
 - Vị trí `BLOCKED`, hoặc đang nằm trong một phiếu kiểm kê `IN_PROGRESS` khi `{count.freezeLocations}` = true.
 
 **Số lượng trên dòng đơn:** `ordered_qty` theo đơn vị khách đặt; `allocated_qty`, `picked_qty`, `shipped_qty`, `short_qty` theo đơn vị cơ sở và **cộng dồn**. Số còn phải phân bổ = `ordered_qty × hệ số` − `allocated_qty` − `short_qty`. Thời điểm nhận của lô (cho FIFO / LIFO) lấy từ giao dịch `RECEIPT` đầu tiên của lô, không có thì lấy thời điểm tạo dòng tồn.
@@ -1991,7 +2104,7 @@ sequenceDiagram
 1. Job chạy mỗi `{replenish.intervalMinutes}` phút (mặc định 30) và sau mỗi lần phát hành đợt soạn hàng.
 2. Với mỗi sản phẩm có tồn ở khu `PICKING`: nếu tồn khả dụng ở khu `PICKING` < `min_stock`, sinh tác vụ `REPLENISH` lấy từ khu `STORAGE` theo FEFO/FIFO, đưa về vị trí `PICKING` đang chứa sản phẩm đó, số lượng = `max_stock` − tồn hiện tại (làm tròn lên theo thùng nếu có đơn vị thùng).
 3. Không sinh trùng: bỏ qua nếu đã có tác vụ `REPLENISH` chưa xong cho cùng sản phẩm và vị trí.
-4. Giai đoạn 3 sẽ thêm bảng `pick_faces` (vị trí, sản phẩm, min, max) để cấu hình riêng cho từng vị trí soạn hàng.
+4. Bảng `pick_faces` khai báo vị trí cố định của từng sản phẩm (`min_qty`, `max_qty`, `priority`). Luật cất hàng `FIXED_LOCATION` dùng bảng này và không cất vượt `max_qty`; job bổ sung sẽ dùng `min_qty` / `max_qty` của vị trí thay cho `min_stock` / `max_stock` của sản phẩm.
 
 ### 8.12. Job định kỳ
 
@@ -2443,6 +2556,13 @@ erDiagram
   users ||--o{ inventory_transactions : "performed_by"
   warehouses ||--o{ product_abc : "warehouse_id"
   products ||--o{ product_abc : "product_id"
+  warehouses ||--o{ pick_faces : "warehouse_id"
+  products ||--o{ pick_faces : "product_id"
+  locations ||--o{ pick_faces : "location_id"
+  warehouses ||--o{ putaway_rules : "warehouse_id"
+  products ||--o{ putaway_rules : "product_id"
+  categories ||--o{ putaway_rules : "category_id"
+  zones ||--o{ putaway_rules : "target_zone_id"
   warehouses ||--o{ cycle_counts : "warehouse_id"
   cycle_counts ||--o{ cycle_count_lines : "cycle_count_id"
   locations ||--o{ cycle_count_lines : "location_id"
@@ -2489,6 +2609,11 @@ erDiagram
   products ||--o{ reservations : "product_id"
   locations ||--o{ reservations : "location_id"
   lots ||--o{ reservations : "lot_id"
+  warehouses ||--o{ allocation_rules : "warehouse_id"
+  partners ||--o{ allocation_rules : "customer_id"
+  products ||--o{ allocation_rules : "product_id"
+  categories ||--o{ allocation_rules : "category_id"
+  zones ||--o{ allocation_rules : "source_zone_id"
   warehouses ||--o{ shipments : "warehouse_id"
   partners ||--o{ shipments : "carrier_id"
   users ||--o{ shipments : "shipped_by"
@@ -2758,6 +2883,47 @@ create table product_abc (
   constraint uq_product_abc_warehouse_product unique (warehouse_id, product_id)
 );
 
+-- Fixed pick locations per product with min / max
+create table pick_faces (
+  id bigint generated always as identity primary key,
+  warehouse_id bigint not null references warehouses(id),
+  product_id bigint not null references products(id),
+  location_id bigint not null references locations(id),
+  min_qty numeric(18,3),
+  max_qty numeric(18,3),
+  priority integer not null default 1,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint,
+  constraint uq_pick_faces_location_product unique (location_id, product_id)
+);
+create index ix_pick_faces_product_id on pick_faces (product_id);
+
+-- Putaway strategy rules evaluated in sequence
+create table putaway_rules (
+  id bigint generated always as identity primary key,
+  warehouse_id bigint not null references warehouses(id),
+  seq integer not null,
+  name varchar(100) not null,
+  product_id bigint references products(id),
+  category_id bigint references categories(id),
+  abc_class char(1),
+  stock_status varchar(20),
+  target_zone_id bigint references zones(id),
+  method varchar(20) not null,
+  max_fill_percent integer,
+  allow_mixed_products boolean,
+  allow_mixed_lots boolean,
+  is_active boolean not null default true,
+  version bigint not null default 0,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_putaway_rules_warehouse_id on putaway_rules (warehouse_id);
+
 -- Stock count headers
 create table cycle_counts (
   id bigint generated always as identity primary key,
@@ -3012,6 +3178,31 @@ create index ix_reservations_outbound_order_line_id on reservations (outbound_or
 create index ix_reservations_inventory_balance_id on reservations (inventory_balance_id);
 create index ix_reservations_status on reservations (status);
 
+-- Allocation strategy rules per customer / product / order type
+create table allocation_rules (
+  id bigint generated always as identity primary key,
+  warehouse_id bigint not null references warehouses(id),
+  seq integer not null,
+  name varchar(100) not null,
+  customer_id bigint references partners(id),
+  product_id bigint references products(id),
+  category_id bigint references categories(id),
+  order_type varchar(20),
+  rotation varchar(10) not null,
+  location_order varchar(20) not null default 'PICK_FACE_FIRST',
+  source_zone_id bigint references zones(id),
+  min_shelf_life_days integer,
+  min_shelf_life_percent integer,
+  single_lot boolean not null default false,
+  is_active boolean not null default true,
+  version bigint not null default 0,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_allocation_rules_warehouse_id on allocation_rules (warehouse_id);
+
 -- Shipments handed to carriers
 create table shipments (
   id bigint generated always as identity primary key,
@@ -3186,7 +3377,7 @@ create index ix_audit_logs_user_id on audit_logs (user_id);
 |---|---|---|
 | 1 | Module xuất kho: đơn xuất, phân bổ tồn, sóng soạn hàng, tác vụ soạn, đóng gói, giao hàng (mục 8.5 trở đi) | **Đã xong** ở bản 0.12. Còn thiếu: kiểm kê đột xuất khi báo thiếu hàng (chờ module kiểm kê, mục 8.7), soạn gộp nhiều đơn rồi chia (batch picking) |
 | 2 | Lưu refresh token và API key tích hợp | Cần bảng `refresh_tokens`, `api_clients`, `webhooks` (chưa có trong ERD) |
-| 3 | Cấu hình vị trí soạn hàng cố định | Bảng `pick_faces` (vị trí, sản phẩm, min, max), giai đoạn 3 (mục 8.11) |
+| 3 | ~~Cấu hình vị trí soạn hàng cố định~~ | Đã làm ở 0.13: bảng `pick_faces`, dùng cho luật cất hàng `FIXED_LOCATION` (mục 8.4, 8.11) |
 | 4 | Quản lý serial từng sản phẩm | Cờ `track_serial` đã có; bảng `serial_numbers` để giai đoạn sau |
 | 5 | Quản lý pallet / LPN | Chưa có bảng riêng |
 | 6 | Phân loại ABC dùng cho gợi ý vị trí | **Đã xong** ở bản 0.11: bảng `product_abc`, job đêm, ghi đè (mục 8.4) |
@@ -3212,4 +3403,5 @@ create index ix_audit_logs_user_id on audit_logs (user_id);
 | 0.9 | 11/12/2026 | Triển khai API dữ liệu gốc (kho, khu, vị trí sinh hàng loạt, đối tác, đơn vị tính, danh mục, đơn vị quy đổi) và `InventoryService` với khóa theo thứ tự id, tự thử lại khi tranh chấp, phạm vi kho; API tra cứu tồn và sổ giao dịch. Bổ sung mã lỗi `IN_USE`, `INVALID_QUANTITY`, `BULK_LIMIT_EXCEEDED`, `INVALID_CREDENTIALS`, `ACCOUNT_LOCKED`, `UNSUPPORTED_LOCALE`, `MALFORMED_REQUEST`; thêm bảng tình trạng triển khai ở mục 5.4 |
 | 0.10 | 11/12/2026 | Triển khai module nhập kho (phiếu nhập, quét nhận, tạo lô, QC, hoàn tất lần nhận) và hàng đợi tác vụ với xác nhận cất hàng; gợi ý vị trí cất hàng theo mục 8.4. Lược đồ: thêm cột `version` (khóa lạc quan) cho các bảng chứng từ và `tasks`, thêm `tasks.stock_status` (Flyway V3); phụ lục B nay là lược đồ đầy đủ `docs/schema.sql`. Bổ sung mã lỗi dùng thật: `WRONG_PRODUCT`, `OVER_RECEIPT`, `EXPIRY_REQUIRED`, `LOT_EXPIRY_MISMATCH`, `LOCATION_FULL` |
 | 0.11 | 12/12/2026 | Xếp chỗ theo phân loại ABC: bảng `product_abc` (Flyway V4), job đêm 01:30, màn hình xem / tính lại / ghi đè; gợi ý vị trí trả kèm lý do (mục 8.4). Nhãn và mã vạch GS1-128: giải mã khi quét, nhãn hàng và nhãn vị trí PDF / ZPL (mục 8.16). Chống gửi trùng bằng `Idempotency-Key` lưu Redis (mục 8.15), thêm mã lỗi `IDEMPOTENCY_KEY_INVALID`. API mới: `/barcodes/resolve`, `/abc-classifications`, `/inbound/docks`, `/inbound-orders/{id}/tasks`, `/receipts/{id}/labels`, `/locations/labels`. Giao diện web nhập kho, điều phối tác vụ và giao diện PDA nhận hàng, cất hàng |
+| 0.13 | 12/12/2026 | Chiến lược cất hàng và phân bổ cấu hình được, như các WMS thương mại: bảng `putaway_rules` (5 phương pháp, điều kiện theo SP / danh mục / ABC / trạng thái, giới hạn khu và % lấp đầy, tràn sang luật sau), `pick_faces` (vị trí cố định), `allocation_rules` (theo khách / SP / danh mục / loại đơn; FEFO / FIFO / LIFO, 4 thứ tự vị trí, khu lấy hàng, hạn dùng còn lại theo ngày và %, một lô mỗi dòng). Thử luật cất hàng và xem trước phân bổ. Flyway V6. Giao diện *Chiến lược kho* (mục 8.4, 8.5, 8.11) |
 | 0.12 | 12/12/2026 | Xuất kho: đơn xuất, phân bổ FEFO / FIFO / LIFO có khóa `SKIP LOCKED` và ngưỡng hạn dùng, phân bổ nhiều đơn, đợt soạn và lộ trình rắn bò, tác vụ `PICK` kiểm tra vị trí / sản phẩm / lô, đổi lô, báo thiếu hàng (khóa `HOLD` và phân bổ lại), giữ hàng đi theo hàng, đóng gói theo thùng, chuyến giao và xác nhận xuất, hủy đơn sinh tác vụ `MOVE` (mục 8.5–8.9). Flyway V5: `outbound_orders.note`, `outbound_order_lines.short_qty`, `version` cho `waves` và `shipments`. In danh sách soạn và nhãn giao hàng PDF / ZPL. Giao diện web: đơn xuất, đợt soạn, bàn đóng gói, chuyến giao; PDA soạn hàng |

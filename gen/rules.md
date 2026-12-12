@@ -82,7 +82,28 @@ flowchart TD
 
 ### 8.4. Gợi ý vị trí cất hàng (putaway)
 
-Hệ thống chấm điểm các vị trí ứng viên và trả về 3 vị trí điểm cao nhất. Nhân viên được cất vào vị trí khác, nhưng vị trí đó vẫn phải qua bước kiểm tra sức chứa.
+Hệ thống trả về 3 vị trí gợi ý (PDA) hoặc 1 vị trí đích (tác vụ `PUTAWAY`). Nhân viên được cất vào vị trí khác, nhưng vị trí đó vẫn phải qua bước kiểm tra sức chứa.
+
+**Chiến lược cất hàng (bảng `putaway_rules`).** Giống Manhattan, Blue Yonder hay SAP EWM, quản lý kho cấu hình *luật cất hàng* thay vì sửa code. Mỗi luật gồm:
+
+| Phần | Cột | Ý nghĩa |
+|---|---|---|
+| Thứ tự | `seq` | Luật được thử theo `seq` tăng dần |
+| Điều kiện | `product_id`, `category_id`, `abc_class`, `stock_status` | Để trống = mọi giá trị. Danh mục khớp cả danh mục con (cây danh mục) |
+| Cách xử lý | `method`, `target_zone_id` | Phương pháp tìm vị trí, giới hạn trong một khu (tùy chọn) |
+| Tùy chọn | `max_fill_percent`, `allow_mixed_products`, `allow_mixed_lots` | Ghi đè cài đặt kho cho riêng luật này; để trống = theo `settings` |
+
+| Phương pháp | Vị trí được chọn | Thứ tự |
+|---|---|---|
+| `FIXED_LOCATION` | Vị trí cố định của sản phẩm (bảng `pick_faces`), không vượt `max_qty` | `priority` tăng dần |
+| `CONSOLIDATE` | Vị trí đang chứa cùng sản phẩm | Cùng lô trước, rồi theo lộ trình |
+| `EMPTY_LOCATION` | Vị trí trống | Theo lộ trình đi |
+| `NEXT_AVAILABLE` | Vị trí bất kỳ còn đủ chỗ | Theo lộ trình đi |
+| `ABC_SLOTTING` | Mọi vị trí hợp lệ | Bảng điểm và slotting ABC bên dưới |
+
+Cách kết hợp: **mọi** luật khớp đều đóng góp vị trí theo thứ tự `seq`; luật sau đóng vai trò *tràn* (overflow) khi luật trước hết chỗ. Ví dụ: (10) nước suối → vị trí cố định; (20) gộp với hàng cùng mã, lấp tối đa 90%; (30) vị trí trống ở khu `STO`. Luật có `target_zone_id` không hợp với trạng thái hàng (ví dụ hàng `DAMAGED` vào khu `STORAGE`) bị từ chối khi lưu (`409 INVALID_STATE`). **Không có luật nào khớp** → dùng mặc định là bảng điểm bên dưới (tương đương một luật `ABC_SLOTTING` không điều kiện). Mỗi gợi ý trả về `rule` (tên luật đã tìm ra nó) cùng danh sách lý do.
+
+Màn hình *Dữ liệu gốc → Chiến lược kho* có nút **Thử luật**: chọn sản phẩm, số lượng, trạng thái → xem các luật khớp và 10 vị trí sẽ được gợi ý.
 
 ```mermaid
 flowchart LR
@@ -148,7 +169,7 @@ flowchart LR
 | C | Cuối tuyến, tầng cao | `round(10 × p)` |
 | Chưa phân loại | Gần trước | `round(10 × (1 − p))` |
 
-Mỗi gợi ý trả về danh sách lý do để nhân viên hiểu vì sao vị trí được chọn: `SAME_LOT`, `SAME_PRODUCT`, `EMPTY`, `MIXED_PRODUCT`, `PICK_FACE_LOW`, `GOOD_FILL`, `SLOT_A` / `SLOT_B` / `SLOT_C` hoặc `NEAR`. Màn hình PDA hiển thị các lý do này khi nhân viên bấm *Xem vị trí khác*.
+Mỗi gợi ý trả về danh sách lý do để nhân viên hiểu vì sao vị trí được chọn: `FIXED`, `SAME_LOT`, `SAME_PRODUCT`, `EMPTY`, `MIXED_PRODUCT`, `PICK_FACE_LOW`, `GOOD_FILL`, `SLOT_A` / `SLOT_B` / `SLOT_C` hoặc `NEAR`. Màn hình PDA hiển thị các lý do này khi nhân viên bấm *Xem vị trí khác*.
 
 ### 8.5. Phân bổ tồn cho đơn xuất (allocation)
 
@@ -168,23 +189,42 @@ flowchart TD
   I -- "no" --> K["Roll back, return<br/>INSUFFICIENT_STOCK"]
 ```
 
+**Chiến lược phân bổ (bảng `allocation_rules`).** Với mỗi dòng đơn, hệ thống lấy **luật đầu tiên** (theo `seq`) đang bật mà mọi điều kiện khác rỗng đều khớp: khách hàng (`customer_id`), sản phẩm, danh mục (gồm danh mục cha), loại đơn (`order_type`).
+
+| Phần | Cột | Ý nghĩa |
+|---|---|---|
+| Xoay vòng | `rotation` | `FEFO` / `FIFO` / `LIFO` |
+| Thứ tự vị trí | `location_order` | Thứ tự giữa các dòng tồn cùng mức xoay vòng (bảng dưới) |
+| Khu lấy hàng | `source_zone_id` | Chỉ lấy từ một khu `PICKING` / `STORAGE` (tùy chọn) |
+| Hạn dùng còn lại | `min_shelf_life_days`, `min_shelf_life_percent` | Lấy ngưỡng **khắt khe hơn**; % tính trên `products.shelf_life_days` (ví dụ quy tắc 2/3 của siêu thị: 67%) |
+| Một lô | `single_lot` | Mỗi dòng đơn chỉ lấy từ một lô: lô đầu tiên đủ cả số cần, không có thì lô đầu tiên (phân bổ một phần). Dòng đã giữ một lô thì các lần phân bổ sau dùng tiếp lô đó |
+
 **Chọn chiến lược:**
 
-| Điều kiện | Chiến lược |
-|---|---|
-| Request có `strategy` | Dùng giá trị trong request |
-| Sản phẩm có `track_expiry` | `FEFO` |
-| Ngược lại | `{outbound.defaultStrategy}` (mặc định `FIFO`) |
+| Điều kiện | Xoay vòng | Các tham số khác |
+|---|---|---|
+| Request có `strategy` | Dùng giá trị trong request (ghi đè luật) | Theo luật khớp nếu có |
+| Có luật khớp | `rotation` của luật | Theo luật |
+| Không có luật, sản phẩm có `track_expiry` | `FEFO` | Mặc định |
+| Không có luật | `{outbound.defaultStrategy}` (mặc định `FIFO`) | Mặc định: `PICK_FACE_FIRST`, hạn còn ≥ `{outbound.minRemainingShelfLifeDays}` |
 
 **Thứ tự ưu tiên khi sắp ứng viên:**
 
-1. **FEFO:** `lots.expiry_date` tăng dần (lô không có hạn xếp cuối). **FIFO:** thời điểm nhận của lô (giao dịch `RECEIPT` đầu tiên) tăng dần. **LIFO:** giảm dần.
-2. Khu `PICKING` trước khu `STORAGE`.
-3. Dòng tồn **đủ cả số cần** trước, để giảm số lần đi lấy hàng.
-4. `pick_sequence` tăng dần.
+1. **Xoay vòng.** FEFO: `lots.expiry_date` tăng dần (lô không có hạn xếp cuối), rồi ngày nhận. FIFO: **ngày** nhận của lô (giao dịch `RECEIPT` đầu tiên) tăng dần. LIFO: giảm dần. So sánh theo ngày để hàng nhận cùng ngày ngang nhau, khi đó thứ tự vị trí quyết định.
+2. **Thứ tự vị trí** (`location_order`):
+
+| Giá trị | Thứ tự | Dùng khi |
+|---|---|---|
+| `PICK_FACE_FIRST` (mặc định) | Khu `PICKING` trước, dòng đủ cả số cần trước, rồi `pick_sequence` | Soạn lẻ hằng ngày |
+| `FEWEST_PICKS` | Dòng đủ cả số cần trước, rồi tồn khả dụng giảm dần | Đơn lớn, chuyển kho: ít lần lấy nhất |
+| `CLEAN_UP` | Tồn khả dụng tăng dần | Dọn vị trí lẻ, giải phóng chỗ |
+| `WALK_PATH` | `pick_sequence`, rồi mã vị trí | Rút ngắn lộ trình đi |
+
+**Xem trước** (`GET /allocation-rules/preview`): cho biết luật áp dụng, ngày hết hạn tối thiểu, và các dòng tồn sẽ được lấy theo thứ tự — không giữ hàng, không khóa. Kết quả phân bổ trả về `ruleName` cho từng dòng đơn.
 
 **Điều kiện loại ứng viên:**
-- Lô `HOLD` hoặc `EXPIRED`; hoặc hạn dùng còn lại < `{outbound.minRemainingShelfLifeDays}` (mặc định 30 ngày).
+- Lô `HOLD` hoặc `EXPIRED`; hoặc hạn dùng < ngày tối thiểu của chiến lược.
+- Ngoài `source_zone_id` khi luật có giới hạn khu.
 - Vị trí `BLOCKED`, hoặc đang nằm trong một phiếu kiểm kê `IN_PROGRESS` khi `{count.freezeLocations}` = true.
 
 **Số lượng trên dòng đơn:** `ordered_qty` theo đơn vị khách đặt; `allocated_qty`, `picked_qty`, `shipped_qty`, `short_qty` theo đơn vị cơ sở và **cộng dồn**. Số còn phải phân bổ = `ordered_qty × hệ số` − `allocated_qty` − `short_qty`. Thời điểm nhận của lô (cho FIFO / LIFO) lấy từ giao dịch `RECEIPT` đầu tiên của lô, không có thì lấy thời điểm tạo dòng tồn.
@@ -328,7 +368,7 @@ sequenceDiagram
 1. Job chạy mỗi `{replenish.intervalMinutes}` phút (mặc định 30) và sau mỗi lần phát hành đợt soạn hàng.
 2. Với mỗi sản phẩm có tồn ở khu `PICKING`: nếu tồn khả dụng ở khu `PICKING` < `min_stock`, sinh tác vụ `REPLENISH` lấy từ khu `STORAGE` theo FEFO/FIFO, đưa về vị trí `PICKING` đang chứa sản phẩm đó, số lượng = `max_stock` − tồn hiện tại (làm tròn lên theo thùng nếu có đơn vị thùng).
 3. Không sinh trùng: bỏ qua nếu đã có tác vụ `REPLENISH` chưa xong cho cùng sản phẩm và vị trí.
-4. Giai đoạn 3 sẽ thêm bảng `pick_faces` (vị trí, sản phẩm, min, max) để cấu hình riêng cho từng vị trí soạn hàng.
+4. Bảng `pick_faces` khai báo vị trí cố định của từng sản phẩm (`min_qty`, `max_qty`, `priority`). Luật cất hàng `FIXED_LOCATION` dùng bảng này và không cất vượt `max_qty`; job bổ sung sẽ dùng `min_qty` / `max_qty` của vị trí thay cho `min_stock` / `max_stock` của sản phẩm.
 
 ### 8.12. Job định kỳ
 

@@ -37,6 +37,7 @@ const MENU: Group[] = [
     { key: "locations", href: "/master/locations", perm: "MASTER_VIEW" },
     { key: "partners", href: "/master/partners", perm: "MASTER_VIEW" },
     { key: "abc", href: "/master/abc", perm: "MASTER_VIEW", ready: true },
+    { key: "strategies", href: "/master/strategies", perm: "MASTER_VIEW", ready: true },
   ] },
   { key: "system", items: [
     { key: "users", href: "/system/users", perm: "USER_MANAGE" },

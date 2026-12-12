@@ -79,7 +79,38 @@ public final class OutboundDtos {
     }
 
     public record AllocationLine(Long lineId, Integer lineNo, String sku, BigDecimal orderedQty,
-                                 BigDecimal allocatedQty, BigDecimal shortQty, List<ReservationView> reservations) {
+                                 BigDecimal allocatedQty, BigDecimal shortQty, List<ReservationView> reservations,
+                                 String ruleName) {
+    }
+
+    public record AllocationRuleRequest(@NotNull Long warehouseId, @NotNull @jakarta.validation.constraints.Min(0) Integer seq,
+                                        @jakarta.validation.constraints.NotBlank @Size(max = 100) String name, Long customerId,
+                                        Long productId, Long categoryId, OutboundOrderType orderType,
+                                        @NotNull AllocationStrategy rotation,
+                                        com.wms.outbound.domain.AllocationLocationOrder locationOrder, Long sourceZoneId,
+                                        @PositiveOrZero Integer minShelfLifeDays,
+                                        @jakarta.validation.constraints.Max(100) @PositiveOrZero Integer minShelfLifePercent,
+                                        Boolean singleLot, Boolean active, Long version) {
+    }
+
+    public record AllocationRuleView(Long id, Long warehouseId, Integer seq, String name, Long customerId, String customerName,
+                                     Long productId, String sku, Long categoryId, String categoryName,
+                                     OutboundOrderType orderType, AllocationStrategy rotation,
+                                     com.wms.outbound.domain.AllocationLocationOrder locationOrder, Long sourceZoneId,
+                                     String sourceZoneCode, Integer minShelfLifeDays, Integer minShelfLifePercent,
+                                     Boolean singleLot, Boolean active, Long version) {
+    }
+
+    /** One balance row an allocation would use, in the order the strategy takes them. */
+    public record PreviewRow(Long balanceId, Long locationId, String locationCode, String zoneType, Long lotId, String lotNo,
+                             LocalDate expiryDate, BigDecimal available, BigDecimal take) {
+    }
+
+    /** Dry run of the allocation strategy for one product: the rule that applies and the rows it would take. */
+    public record AllocationPreview(Long ruleId, String ruleName, AllocationStrategy rotation,
+                                    com.wms.outbound.domain.AllocationLocationOrder locationOrder, LocalDate minExpiryDate,
+                                    Long sourceZoneId, boolean singleLot, BigDecimal requestedQty, BigDecimal coveredQty,
+                                    List<PreviewRow> rows) {
     }
 
     public record AllocationResult(Long orderId, String orderNo, OutboundOrderStatus status, Long version,

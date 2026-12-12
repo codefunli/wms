@@ -233,6 +233,47 @@ create table product_abc (
   constraint uq_product_abc_warehouse_product unique (warehouse_id, product_id)
 );
 
+-- Fixed pick locations per product with min / max
+create table pick_faces (
+  id bigint generated always as identity primary key,
+  warehouse_id bigint not null references warehouses(id),
+  product_id bigint not null references products(id),
+  location_id bigint not null references locations(id),
+  min_qty numeric(18,3),
+  max_qty numeric(18,3),
+  priority integer not null default 1,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint,
+  constraint uq_pick_faces_location_product unique (location_id, product_id)
+);
+create index ix_pick_faces_product_id on pick_faces (product_id);
+
+-- Putaway strategy rules evaluated in sequence
+create table putaway_rules (
+  id bigint generated always as identity primary key,
+  warehouse_id bigint not null references warehouses(id),
+  seq integer not null,
+  name varchar(100) not null,
+  product_id bigint references products(id),
+  category_id bigint references categories(id),
+  abc_class char(1),
+  stock_status varchar(20),
+  target_zone_id bigint references zones(id),
+  method varchar(20) not null,
+  max_fill_percent integer,
+  allow_mixed_products boolean,
+  allow_mixed_lots boolean,
+  is_active boolean not null default true,
+  version bigint not null default 0,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_putaway_rules_warehouse_id on putaway_rules (warehouse_id);
+
 -- Stock count headers
 create table cycle_counts (
   id bigint generated always as identity primary key,
@@ -486,6 +527,31 @@ create table reservations (
 create index ix_reservations_outbound_order_line_id on reservations (outbound_order_line_id);
 create index ix_reservations_inventory_balance_id on reservations (inventory_balance_id);
 create index ix_reservations_status on reservations (status);
+
+-- Allocation strategy rules per customer / product / order type
+create table allocation_rules (
+  id bigint generated always as identity primary key,
+  warehouse_id bigint not null references warehouses(id),
+  seq integer not null,
+  name varchar(100) not null,
+  customer_id bigint references partners(id),
+  product_id bigint references products(id),
+  category_id bigint references categories(id),
+  order_type varchar(20),
+  rotation varchar(10) not null,
+  location_order varchar(20) not null default 'PICK_FACE_FIRST',
+  source_zone_id bigint references zones(id),
+  min_shelf_life_days integer,
+  min_shelf_life_percent integer,
+  single_lot boolean not null default false,
+  is_active boolean not null default true,
+  version bigint not null default 0,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_allocation_rules_warehouse_id on allocation_rules (warehouse_id);
 
 -- Shipments handed to carriers
 create table shipments (

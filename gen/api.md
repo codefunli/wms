@@ -129,6 +129,14 @@ Ký hiệu cột **Mã CN** là mã chức năng ở mục 3. Đường dẫn đ
 | POST | `/abc-classifications/recalculate?warehouseId=` | Tính lại ngay (job đêm cũng gọi) | `MASTER_EDIT` | RPT-03 |
 | PUT | `/abc-classifications/{warehouseId}/{productId}` | Ghi đè nhóm `{overrideClass: "A"\|"B"\|"C"\|null}` | `MASTER_EDIT` | RPT-03 |
 | POST | `/locations/{id}/block`, `/unblock` | Khóa / mở vị trí | `WAREHOUSE_MANAGE` | MD-05 |
+| GET / POST | `/putaway-rules?warehouseId=` | Danh sách / tạo luật cất hàng (mục 8.4) | `MASTER_VIEW` / `WAREHOUSE_MANAGE` | IN-05 |
+| PUT / DELETE | `/putaway-rules/{id}` | Sửa / xóa luật (`version` để khóa lạc quan) | `WAREHOUSE_MANAGE` | IN-05 |
+| GET | `/putaway-rules/simulate?warehouseId=&productId=&qty=&status=&lotId=` | **Thử luật**: các luật khớp và 10 vị trí sẽ gợi ý | `MASTER_VIEW` | IN-05 |
+| GET / POST | `/pick-faces?warehouseId=&productId=` | Vị trí cố định của sản phẩm (`min_qty`, `max_qty`, `priority`) | `MASTER_VIEW` / `WAREHOUSE_MANAGE` | MD-05 |
+| PUT / DELETE | `/pick-faces/{id}` | Sửa / xóa vị trí cố định | `WAREHOUSE_MANAGE` | MD-05 |
+| GET / POST | `/allocation-rules?warehouseId=` | Danh sách / tạo luật phân bổ (mục 8.5) | `MASTER_VIEW` / `WAREHOUSE_MANAGE` | OUT-02 |
+| PUT / DELETE | `/allocation-rules/{id}` | Sửa / xóa luật phân bổ | `WAREHOUSE_MANAGE` | OUT-02 |
+| GET | `/allocation-rules/preview?warehouseId=&productId=&qty=&customerId=&orderType=&strategy=` | **Xem trước phân bổ**: luật áp dụng và các dòng tồn sẽ lấy; không giữ hàng | `MASTER_VIEW` | OUT-02 |
 | GET | `/lots` | Lô; lọc `productId`, `expiryBefore`, `status` | `MASTER_VIEW` | IN-03 |
 | PUT | `/lots/{id}` | Sửa ngày sản xuất, hạn dùng, trạng thái (`HOLD`) | `INVENTORY_ADJUST` | IN-03 |
 
@@ -149,7 +157,7 @@ Ký hiệu cột **Mã CN** là mã chức năng ở mục 3. Đường dẫn đ
 | DELETE | `/receipts/{id}/lines/{lineId}` | Xóa dòng quét nhầm (khi lần nhận chưa hoàn tất) | `INBOUND_RECEIVE` | IN-02 |
 | PUT | `/receipts/{id}/lines/{lineId}/qc` | Ghi kết quả QC: `PASSED`, `FAILED`, `QUARANTINE` | `INBOUND_QC` | IN-04 |
 | POST | `/receipts/{id}/complete` | Hoàn tất lần nhận, **sinh tác vụ cất hàng** | `INBOUND_RECEIVE` | IN-02, IN-05 |
-| GET | `/putaway/suggestions?warehouseId=&productId=&lotId=&status=&qty=` | Gợi ý 3 vị trí cất hàng, mỗi vị trí kèm điểm và lý do (mục 8.4) | `INBOUND_RECEIVE` | IN-05 |
+| GET | `/putaway/suggestions?warehouseId=&productId=&lotId=&status=&qty=` | Gợi ý 3 vị trí cất hàng theo luật cất hàng, mỗi vị trí kèm lý do và tên luật (mục 8.4) | `INBOUND_RECEIVE` | IN-05 |
 | GET | `/receipts/{id}/labels?format=pdf\|zpl&lineId=&copies=` | In nhãn hàng 100 × 150 mm cho cả lần nhận hoặc một dòng (mục 8.16) | `INBOUND_VIEW` | IN-07 |
 | CRUD | `/return-orders` | Phiếu trả hàng | `RETURN_VIEW` / `RETURN_EDIT` | IN-08 |
 | POST | `/return-orders/{id}/receive` | Nhận hàng trả về khu cách ly | `RETURN_EDIT` | IN-08 |
@@ -188,7 +196,7 @@ Ký hiệu cột **Mã CN** là mã chức năng ở mục 3. Đường dẫn đ
 | GET / POST | `/outbound-orders` | Danh sách / tạo đơn xuất kèm dòng | `OUTBOUND_VIEW` / `OUTBOUND_EDIT` | OUT-01 |
 | GET / PUT / DELETE | `/outbound-orders/{id}` | Xem / sửa / xóa (chỉ `DRAFT`) | `OUTBOUND_VIEW` / `OUTBOUND_EDIT` | OUT-01 |
 | POST | `/outbound-orders/{id}/confirm` | `DRAFT` → `CONFIRMED` | `OUTBOUND_EDIT` | OUT-01 |
-| POST | `/outbound-orders/{id}/allocate` | **Phân bổ và giữ tồn**; `strategy` tùy chọn, mặc định theo cấu hình SKU | `OUTBOUND_ALLOCATE` | OUT-02 |
+| POST | `/outbound-orders/{id}/allocate` | **Phân bổ và giữ tồn** theo luật phân bổ khớp (mục 8.5); `strategy` tùy chọn ghi đè xoay vòng; mỗi dòng kết quả có `ruleName` | `OUTBOUND_ALLOCATE` | OUT-02 |
 | POST | `/outbound-orders/allocate` | Phân bổ nhiều đơn (`orderIds[]`), theo thứ tự ưu tiên | `OUTBOUND_ALLOCATE` | OUT-02 |
 | POST | `/outbound-orders/{id}/deallocate` | Giải phóng tồn đã giữ (khi chưa soạn) | `OUTBOUND_ALLOCATE` | OUT-02 |
 | GET | `/outbound-orders/{id}/reservations` | Các dòng giữ hàng của đơn (vị trí, lô, hạn dùng, trạng thái) | `OUTBOUND_VIEW` | OUT-02 |

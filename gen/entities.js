@@ -29,12 +29,16 @@ const singular = w => w.endsWith('ies') ? w.slice(0, -3) + 'y' : w.endsWith('ses
 const className = n => CLASS[n] || pascal(n.split('_').map((w, i, arr) => i === arr.length - 1 ? singular(w) : w).join('_'));
 
 // Enum detection: columns whose note lists UPPER_CASE values
-const STOCK_STATUS = new Set(['inventory_balances.status', 'tasks.stock_status', 'inventory_transactions.from_status', 'inventory_transactions.to_status', 'stock_adjustment_lines.status']);
-const ENUM_COLS = /^(abc_class|override_class|status|qc_status|type|order_type|zone_type|location_type|count_type|task_type|txn_type|condition|disposition)$/;
+const STOCK_STATUS = new Set(['inventory_balances.status', 'tasks.stock_status', 'putaway_rules.stock_status', 'inventory_transactions.from_status', 'inventory_transactions.to_status', 'stock_adjustment_lines.status']);
+const ENUM_COLS = /^(abc_class|override_class|status|qc_status|type|order_type|zone_type|location_type|count_type|task_type|txn_type|condition|disposition|method|rotation|location_order)$/;
 function enumName(table, col) {
   const key = `${table.n}.${col.n}`;
   if (STOCK_STATUS.has(key)) return 'StockStatus';
   if (col.n === 'abc_class' || col.n === 'override_class') return 'AbcClass';
+  if (key === 'putaway_rules.method') return 'PutawayMethod';
+  if (key === 'allocation_rules.rotation') return 'AllocationStrategy';
+  if (key === 'allocation_rules.location_order') return 'AllocationLocationOrder';
+  if (key === 'allocation_rules.order_type') return 'OutboundOrderType';
   const cls = className(table.n);
   if (col.n === 'status' || col.n === 'type') return cls + pascal(col.n);
   if (col.n === 'order_type') return cls.replace(/Order$/, '') + 'OrderType';

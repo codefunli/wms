@@ -43,7 +43,7 @@ const entities = {
   lot: ['lô', 'Lot'], balance: ['dòng tồn', 'Stock row'],
   inboundOrder: ['phiếu nhập', 'Inbound order'], receipt: ['lần nhận', 'Receipt'], receiptLine: ['dòng nhận', 'Receipt line'],
   task: ['tác vụ', 'Task'], outboundOrder: ['đơn xuất', 'Outbound order'], wave: ['đợt soạn hàng', 'Pick wave'],
-  package: ['thùng hàng', 'Carton'], packageItem: ['dòng trong thùng', 'Carton line'], shipment: ['chuyến giao', 'Shipment'], abc: ['phân loại ABC', 'ABC classification'], user: ['người dùng', 'User'],
+  package: ['thùng hàng', 'Carton'], packageItem: ['dòng trong thùng', 'Carton line'], shipment: ['chuyến giao', 'Shipment'], abc: ['phân loại ABC', 'ABC classification'], putawayRule: ['luật cất hàng', 'Putaway rule'], allocationRule: ['luật phân bổ', 'Allocation rule'], pickFace: ['vị trí cố định', 'Fixed pick location'], user: ['người dùng', 'User'],
 };
 // Texts used inside INVALID_STATE details
 const states = {
@@ -86,6 +86,11 @@ const states = {
   'state.shipmentEmpty': ['Chuyến {0} chưa có thùng nào.', 'Shipment {0} has no cartons.'],
   'state.shipmentStatus': ['Chuyến {0} đang ở trạng thái {1}.', 'Shipment {0} is {1}.'],
   'state.orderSplitShipment': ['Đơn {0} còn thùng chưa xếp lên chuyến này.', 'Order {0} has cartons that are not on this shipment.'],
+  'state.ruleOtherWarehouse': ['Không được chuyển luật sang kho khác.', 'A rule cannot be moved to another warehouse.'],
+  'state.zoneTypeForStatus': ['Khu {0} ({1}) không chứa được hàng trạng thái {2}.', 'Zone {0} ({1}) cannot hold {2} stock.'],
+  'state.pickFaceZone': ['{0} phải thuộc khu PICKING hoặc STORAGE.', '{0} must be in a PICKING or STORAGE zone.'],
+  'state.minAboveMax': ['Mức tối thiểu lớn hơn mức tối đa.', 'Minimum is greater than maximum.'],
+  'state.notCustomer': ['Đối tác {0} không phải khách hàng.', 'Partner {0} is not a customer.'],
   'state.partialShipment': ['Đơn {0} còn thiếu hàng; cấu hình hiện không cho giao một phần.', 'Order {0} is short; partial shipment is not allowed by the settings.'],
   'state.baseUomFactor': ['Đơn vị cơ sở phải có hệ số 1.', 'The base unit must have factor 1.'],
 };
@@ -117,6 +122,8 @@ const vi = {
   REVIEW: 'Chờ xem xét', SALES: 'Bán hàng', SCRAP: 'Hủy bỏ', SHIP: 'Xuất giao', SHIPPED: 'Đã xuất', SHIPPING: 'Đang giao', SPOT: 'Kiểm kê đột xuất',
   STAGING: 'Khu tập kết', STATUS_CHANGE: 'Đổi trạng thái', STORAGE: 'Lưu trữ', SUPPLIER: 'Nhà cung cấp', TRANSFER: 'Chuyển kho',
   LOCKED: 'Bị khóa',
+  FIXED_LOCATION: 'Vị trí cố định', CONSOLIDATE: 'Gộp với hàng cùng mã', EMPTY_LOCATION: 'Vị trí trống', NEXT_AVAILABLE: 'Vị trí còn chỗ gần nhất', ABC_SLOTTING: 'Xếp theo phân loại ABC',
+  PICK_FACE_FIRST: 'Ưu tiên khu soạn hàng', FEWEST_PICKS: 'Ít lần lấy nhất', CLEAN_UP: 'Dọn vị trí lẻ trước', WALK_PATH: 'Theo lộ trình đi',
   FEFO: 'Hết hạn trước xuất trước (FEFO)', FIFO: 'Nhập trước xuất trước (FIFO)', LIFO: 'Nhập sau xuất trước (LIFO)',
 };
 const en = {
@@ -124,6 +131,8 @@ const en = {
   BIN: 'Bin', DOCK: 'Dock', FULL: 'Full count', CYCLE: 'Cycle count', SPOT: 'Spot count', QUARANTINE: 'QC pending',
   ADJUST_IN: 'Adjustment in', ADJUST_OUT: 'Adjustment out', RETURN_TO_VENDOR: 'Return to vendor', IN_PROGRESS: 'In progress',
   PENDING_APPROVAL: 'Pending approval', STATUS_CHANGE: 'Status change', CUSTOMER_RETURN: 'Customer return', RELEASED: 'Released',
+  FIXED_LOCATION: 'Fixed location', CONSOLIDATE: 'Consolidate with same item', EMPTY_LOCATION: 'Empty location', NEXT_AVAILABLE: 'Next available location', ABC_SLOTTING: 'ABC slotting',
+  PICK_FACE_FIRST: 'Pick face first', FEWEST_PICKS: 'Fewest picks', CLEAN_UP: 'Clean up partial bins first', WALK_PATH: 'Walk path order',
   FEFO: 'First expired, first out (FEFO)', FIFO: 'First in, first out (FIFO)', LIFO: 'Last in, first out (LIFO)',
   STAGING: 'Staging', PICK: 'Pick', SHIP: 'Ship', MOVE: 'Move', COUNT: 'Count', RECEIPT: 'Receipt',
 };

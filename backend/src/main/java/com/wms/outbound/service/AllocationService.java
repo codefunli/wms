@@ -6,7 +6,12 @@ import com.wms.common.error.ErrorCode;
 import com.wms.inventory.service.InventoryService;
 import com.wms.masterdata.domain.Product;
 import com.wms.masterdata.repository.ProductRepository;
+import com.wms.outbound.domain.AllocationRule;
 import com.wms.outbound.domain.AllocationStrategy;
+import com.wms.outbound.domain.OutboundOrderType;
+import com.wms.outbound.service.AllocationPolicyService.Policy;
+import com.wms.outbound.web.OutboundDtos.AllocationPreview;
+import com.wms.outbound.web.OutboundDtos.PreviewRow;
 import com.wms.outbound.domain.OutboundOrder;
 import com.wms.outbound.domain.OutboundOrderLine;
 import com.wms.outbound.domain.OutboundOrderStatus;
@@ -52,8 +57,9 @@ public class AllocationService {
     private final SettingsService settings;
     private final JdbcTemplate jdbc;
     private final jakarta.persistence.EntityManager em;
+    private final AllocationPolicyService policies;
 
-    public AllocationService(jakarta.persistence.EntityManager em, OutboundOrderService orders, ReservationRepository reservations, WarehouseTaskRepository tasks,
+    public AllocationService(jakarta.persistence.EntityManager em, AllocationPolicyService policies, OutboundOrderService orders, ReservationRepository reservations, WarehouseTaskRepository tasks,
                              ProductRepository products, InventoryService inventory, SettingsService settings,
                              JdbcTemplate jdbc) {
         this.orders = orders;
@@ -64,6 +70,7 @@ public class AllocationService {
         this.settings = settings;
         this.jdbc = jdbc;
         this.em = em;
+        this.policies = policies;
     }
 
     /**
@@ -105,9 +112,9 @@ public class AllocationService {
      */
     public List<Reservation> allocateLine(OutboundOrder o, OutboundOrderLine line, BigDecimal qty, AllocationStrategy requested) {
         Product p = products.findById(line.getProductId()).orElseThrow();
-        AllocationStrategy strategy = strategyFor(p, o.getWarehouseId(), requested);
-        LocalDate minExpiry = LocalDate.now().plusDays(settings.number(SettingsService.OUT_MIN_REMAINING_SHELF_DAYS,
-                o.getWarehouseId(), BigDecimal.valueOf(30)).longValue());
+        Policy policy = policies.policy(o.getWarehouseId(), p, o.getCustomerId(), o.getOrderType(), requested);
+        // Single-lot lines stay on the lot they already hold (re-allocation after a short pick, top-up allocation)
+        Long lot = policy.singleLot() ? heldLot(line) : null;
         List<Reservation> made = new ArrayList<>();
         List<Long> used = new ArrayList<>();
         BigDecimal remaining = qty;
@@ -115,7 +122,15 @@ public class AllocationService {
             if (pass == 2) {
                 jdbc.execute("set local lock_timeout = '3s'");
             }
-            for (Candidate c : candidates(o.getWarehouseId(), p.getId(), minExpiry, strategy, remaining, used, pass == 1)) {
+            List<Candidate> cs = candidates(o.getWarehouseId(), p.getId(), policy, remaining, used, pass == 1 ? Lock.SKIP_LOCKED : Lock.WAIT);
+            if (policy.singleLot()) {
+                if (lot == null) {
+                    lot = chooseLot(cs, remaining);
+                }
+                Long only = lot;
+                cs = cs.stream().filter(c -> java.util.Objects.equals(c.lotId(), only)).toList();
+            }
+            for (Candidate c : cs) {
                 if (remaining.signum() == 0) {
                     break;
                 }
@@ -142,6 +157,51 @@ public class AllocationService {
         }
         line.setAllocatedQty(line.getAllocatedQty().add(qty.subtract(remaining)));
         return made;
+    }
+
+    /** Lot of the line's existing reservations, if any (single-lot rule). */
+    private Long heldLot(OutboundOrderLine line) {
+        return reservations.findAll(Specs.<Reservation>eq("outboundOrderLineId", line.getId())
+                        .and((r, q, cb) -> r.get("status").in(ReservationStatus.ACTIVE, ReservationStatus.PICKED, ReservationStatus.SHIPPED)))
+                .stream().map(Reservation::getLotId).filter(java.util.Objects::nonNull).findFirst().orElse(null);
+    }
+
+    /**
+     * Single-lot choice: the first lot in rotation order that covers the whole need; when none does, the first lot
+     * (the caller decides whether a partial allocation is acceptable).
+     */
+    private static Long chooseLot(List<Candidate> cs, BigDecimal need) {
+        Map<Long, BigDecimal> byLot = new java.util.LinkedHashMap<>();
+        for (Candidate c : cs) {
+            if (c.lotId() != null) {
+                byLot.merge(c.lotId(), c.available(), BigDecimal::add);
+            }
+        }
+        return byLot.entrySet().stream().filter(e -> e.getValue().compareTo(need) >= 0).map(Map.Entry::getKey).findFirst()
+                .orElse(byLot.keySet().stream().findFirst().orElse(null));
+    }
+
+    /** What an allocation would take right now, without reserving anything (strategy screen, "test a rule"). */
+    @Transactional(readOnly = true)
+    public AllocationPreview preview(Long warehouseId, Long productId, Long customerId, OutboundOrderType orderType,
+                                     BigDecimal qty, AllocationStrategy requested) {
+        Product p = products.findById(productId).orElseThrow();
+        Policy policy = policies.policy(warehouseId, p, customerId, orderType, requested);
+        List<Candidate> cs = candidates(warehouseId, productId, policy, qty, List.of(), Lock.NONE);
+        if (policy.singleLot()) {
+            Long only = chooseLot(cs, qty);
+            cs = cs.stream().filter(c -> java.util.Objects.equals(c.lotId(), only)).toList();
+        }
+        List<PreviewRow> rows = new ArrayList<>();
+        BigDecimal remaining = qty;
+        for (Candidate c : cs) {
+            BigDecimal take = remaining.min(c.available()).max(BigDecimal.ZERO);
+            rows.add(new PreviewRow(c.balanceId(), c.locationId(), c.locationCode(), c.zoneType(), c.lotId(), c.lotNo(),
+                    c.expiryDate(), c.available(), take));
+            remaining = remaining.subtract(take);
+        }
+        return new AllocationPreview(policy.ruleId(), policy.ruleName(), policy.rotation(), policy.locationOrder(),
+                policy.minExpiry(), policy.sourceZoneId(), policy.singleLot(), qty, qty.subtract(remaining.max(BigDecimal.ZERO)), rows);
     }
 
     /** Gives back every reservation that has not been released to picking yet; the order returns to CONFIRMED. */
@@ -206,8 +266,10 @@ public class AllocationService {
         for (OutboundOrderLine l : ls) {
             Product p = products.findById(l.getProductId()).orElseThrow();
             BigDecimal ordered = orders.orderedBase(l);
+            AllocationRule rule = policies.matchingRule(o.getWarehouseId(), p, o.getCustomerId(), o.getOrderType());
             out.add(new AllocationLine(l.getId(), l.getLineNo(), p.getSku(), ordered, l.getAllocatedQty(),
-                    ordered.subtract(l.getAllocatedQty()).max(BigDecimal.ZERO), byLine.getOrDefault(l.getId(), List.of())));
+                    ordered.subtract(l.getAllocatedQty()).max(BigDecimal.ZERO), byLine.getOrDefault(l.getId(), List.of()),
+                    rule == null ? null : rule.getName()));
         }
         return new AllocationResult(o.getId(), o.getOrderNo(), o.getStatus(), o.getVersion(), full, out);
     }
@@ -241,57 +303,72 @@ public class AllocationService {
         }).toList();
     }
 
-    private AllocationStrategy strategyFor(Product p, Long warehouseId, AllocationStrategy requested) {
-        if (requested != null) {
-            return requested;
-        }
-        if (Boolean.TRUE.equals(p.getTrackExpiry())) {
-            return AllocationStrategy.FEFO;
-        }
-        return AllocationStrategy.valueOf(settings.text(SettingsService.OUT_DEFAULT_STRATEGY, warehouseId, "FIFO"));
+    record Candidate(long balanceId, long locationId, String locationCode, String zoneType, Long lotId, String lotNo,
+                     LocalDate expiryDate, BigDecimal available) {
     }
 
-    record Candidate(long balanceId, long locationId, Long lotId, BigDecimal available) {
-    }
+    enum Lock { SKIP_LOCKED, WAIT, NONE }
 
     /**
-     * Allocatable rows in priority order (design doc 8.5): strategy first, then PICKING zone before STORAGE,
-     * rows that cover the whole need before partial ones, then walk sequence.
+     * Allocatable rows in priority order (design doc 8.5): rotation first (FEFO by expiry date, FIFO / LIFO by
+     * receipt day, so rows received the same day tie), then the rule's location order.
      */
-    private List<Candidate> candidates(Long warehouseId, Long productId, LocalDate minExpiry, AllocationStrategy strategy,
-                                       BigDecimal need, List<Long> exclude, boolean skipLocked) {
+    private List<Candidate> candidates(Long warehouseId, Long productId, Policy policy, BigDecimal need, List<Long> exclude,
+                                       Lock lock) {
         em.flush(); // reservations changed through JPA earlier in this transaction must be visible to plain SQL
-        String received = "coalesce((select min(x.performed_at) from inventory_transactions x where x.lot_id = b.lot_id "
-                + "and x.txn_type = 'RECEIPT'), b.created_at)";
-        String order = switch (strategy) {
+        String received = "date_trunc('day', coalesce((select min(x.performed_at) from inventory_transactions x "
+                + "where x.lot_id = b.lot_id and x.txn_type = 'RECEIPT'), b.created_at))";
+        String rotation = switch (policy.rotation()) {
             case FEFO -> "t.expiry_date asc nulls last, " + received + " asc";
             case FIFO -> received + " asc";
             case LIFO -> received + " desc";
         };
+        String avail = "(b.qty_on_hand - b.qty_reserved)";
+        String covers = "case when " + avail + " >= ? then 0 else 1 end";
+        String face = "case z.zone_type when 'PICKING' then 0 else 1 end";
+        String walk = "l.pick_sequence nulls last, l.code";
+        String locations = switch (policy.locationOrder()) {
+            case PICK_FACE_FIRST -> face + ", " + covers + ", " + walk;
+            case FEWEST_PICKS -> covers + ", " + avail + " desc, " + walk;
+            case CLEAN_UP -> avail + " asc, " + walk;
+            case WALK_PATH -> walk;
+        };
+        boolean usesNeed = locations.contains("?");
         String sql = """
-                select b.id, b.location_id, b.lot_id, b.qty_on_hand - b.qty_reserved
+                select b.id, b.location_id, l.code, z.zone_type, b.lot_id, t.lot_no, t.expiry_date, %s
                 from inventory_balances b
                 join locations l on l.id = b.location_id
                 join zones z on z.id = l.zone_id
                 left join lots t on t.id = b.lot_id
                 where b.warehouse_id = ? and b.product_id = ? and b.status = 'AVAILABLE'
-                  and b.qty_on_hand - b.qty_reserved > 0
+                  and %s > 0
                   and l.status = 'AVAILABLE' and z.zone_type in ('PICKING', 'STORAGE')
                   and (b.lot_id is null or (t.status = 'ACTIVE' and (t.expiry_date is null or t.expiry_date >= ?)))
                   and b.id <> all(?)
-                order by %s,
-                  case z.zone_type when 'PICKING' then 0 else 1 end,
-                  case when b.qty_on_hand - b.qty_reserved >= ? then 0 else 1 end,
-                  l.pick_sequence nulls last, l.code
-                for update of b %s""".formatted(order, skipLocked ? "skip locked" : "");
+                  and (?::bigint is null or z.id = ?::bigint)
+                order by %s, %s
+                %s""".formatted(avail, avail, rotation, locations, switch (lock) {
+                    case SKIP_LOCKED -> "for update of b skip locked";
+                    case WAIT -> "for update of b";
+                    case NONE -> "";
+                });
         return jdbc.query(con -> {
             var ps = con.prepareStatement(sql);
-            ps.setLong(1, warehouseId);
-            ps.setLong(2, productId);
-            ps.setDate(3, Date.valueOf(minExpiry));
-            ps.setArray(4, con.createArrayOf("bigint", exclude.toArray()));
-            ps.setBigDecimal(5, need);
+            int i = 1;
+            ps.setLong(i++, warehouseId);
+            ps.setLong(i++, productId);
+            ps.setDate(i++, Date.valueOf(policy.minExpiry()));
+            ps.setArray(i++, con.createArrayOf("bigint", exclude.toArray()));
+            ps.setObject(i++, policy.sourceZoneId(), java.sql.Types.BIGINT);
+            ps.setObject(i++, policy.sourceZoneId(), java.sql.Types.BIGINT);
+            if (usesNeed) {
+                ps.setBigDecimal(i, need);
+            }
             return ps;
-        }, (rs, i) -> new Candidate(rs.getLong(1), rs.getLong(2), (Long) rs.getObject(3), rs.getBigDecimal(4)));
+        }, (rs, n) -> {
+            Date d = rs.getDate(7);
+            return new Candidate(rs.getLong(1), rs.getLong(2), rs.getString(3), rs.getString(4), (Long) rs.getObject(5),
+                    rs.getString(6), d == null ? null : d.toLocalDate(), rs.getBigDecimal(8));
+        });
     }
 }

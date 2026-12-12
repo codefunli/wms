@@ -40,7 +40,25 @@ export type Resolved = {
   trackLot: boolean; trackExpiry: boolean; requiresQc: boolean; gs1: boolean; lotNo?: string; expiryDate?: string;
   productionDate?: string; count?: number;
 };
-export type Suggestion = { locationId: number; locationCode: string; zoneType: string; score: number; reasons: string[] };
+export type Suggestion = { locationId: number; locationCode: string; zoneType: string; score: number; reasons: string[]; ruleId?: number | null; rule?: string | null };
+export type PutawayRule = {
+  id: number; warehouseId: number; seq: number; name: string; productId?: number | null; sku?: string | null; categoryId?: number | null;
+  categoryName?: string | null; abcClass?: string | null; stockStatus?: string | null; targetZoneId?: number | null; targetZoneCode?: string | null;
+  method: string; maxFillPercent?: number | null; allowMixedProducts?: boolean | null; allowMixedLots?: boolean | null; active: boolean; version: number;
+};
+export type AllocationRule = {
+  id: number; warehouseId: number; seq: number; name: string; customerId?: number | null; customerName?: string | null; productId?: number | null;
+  sku?: string | null; categoryId?: number | null; categoryName?: string | null; orderType?: string | null; rotation: string; locationOrder: string;
+  sourceZoneId?: number | null; sourceZoneCode?: string | null; minShelfLifeDays?: number | null; minShelfLifePercent?: number | null;
+  singleLot: boolean; active: boolean; version: number;
+};
+export type PickFace = { id: number; warehouseId: number; productId: number; sku: string; productName: string; locationId: number; locationCode: string; minQty?: number | null; maxQty?: number | null; priority: number };
+export type PutawaySimulation = { matchedRules: { id: number; seq: number; name: string; method: string }[]; suggestions: Suggestion[] };
+export type AllocationPreview = {
+  ruleId?: number | null; ruleName?: string | null; rotation: string; locationOrder: string; minExpiryDate: string; sourceZoneId?: number | null;
+  singleLot: boolean; requestedQty: number; coveredQty: number;
+  rows: { balanceId: number; locationId: number; locationCode: string; zoneType: string; lotId?: number | null; lotNo?: string | null; expiryDate?: string | null; available: number; take: number }[];
+};
 export type Dock = { id: number; code: string; zoneCode: string };
 export type AbcRow = {
   productId: number; sku: string; name: string; abcClass: string; overrideClass?: string; effectiveClass: string;
