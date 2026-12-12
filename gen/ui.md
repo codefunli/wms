@@ -50,10 +50,12 @@ Sau khi đăng nhập, người dùng có vai trò `PICKER` được đưa thẳ
 | `/inventory/counts`, `/[id]` | Kiểm kê: lập phiếu, theo dõi, duyệt chênh lệch | `COUNT_VIEW` | `/cycle-counts` | INV-06 |
 | `/inventory/adjustments`, `/[id]` | Phiếu điều chỉnh, duyệt | `INVENTORY_VIEW` | `/stock-adjustments` | INV-07 |
 | `/tasks` | Điều phối tác vụ (bảng theo khu và nhân viên, cập nhật realtime) | `TASK_VIEW` | `GET /tasks`, WebSocket `/topic/warehouses/{id}/tasks` | TSK-01, TSK-02 |
-| `/master/products`, `/[id]` | Sản phẩm, đơn vị quy đổi, import Excel | `MASTER_VIEW` | `/products` | MD-01…MD-03, MD-07 |
-| `/master/locations` | Vị trí dạng lưới theo dãy – kệ – tầng, sinh hàng loạt, khóa vị trí | `MASTER_VIEW` | `/locations` | MD-05 |
+| `/master/products` | Sản phẩm: lọc theo danh mục, trạng thái; hộp sửa có thẻ thông tin chung (cờ lô / hạn / serial / QC, kích thước, tồn min–max) và thẻ đơn vị quy đổi; nhập Excel | `MASTER_VIEW` (sửa: `MASTER_EDIT`) | `/products`, `/products/{id}/uoms`, `/products/import` | MD-01…MD-03, MD-07 |
+| `/master/catalogs` | Cây danh mục và đơn vị tính | `MASTER_VIEW` | `/categories`, `/uoms` | MD-02, MD-04 |
+| `/master/lots` | Lô: tìm theo số lô / SKU, lọc hết hạn trước ngày, còn tồn; sửa ngày, tạm giữ | `MASTER_VIEW` (sửa: `INVENTORY_ADJUST`) | `/lots` | IN-03 |
+| `/master/locations` | Vị trí của kho đang làm việc: lọc khu, trạng thái; sinh hàng loạt có xem trước số mã; khóa / mở; chọn nhiều để in nhãn PDF / ZPL; nhập Excel | `MASTER_VIEW` (sửa: `WAREHOUSE_MANAGE`) | `/locations`, `/locations/bulk`, `/locations/labels`, `/locations/import` | MD-05, MD-07 |
 | `/master/partners` | Đối tác | `MASTER_VIEW` | `/partners` | MD-06 |
-| `/master/warehouses` | Kho và khu | `WAREHOUSE_MANAGE` | `/warehouses` | MD-05 |
+| `/master/warehouses` | Kho (trái) và các khu của kho đang chọn (phải), loại khu có giải thích | `WAREHOUSE_MANAGE` | `/warehouses`, `/warehouses/{id}/zones` | MD-05 |
 | `/reports/*` | Báo cáo nhập – xuất – tồn, ABC, hết hạn, chậm luân chuyển, năng suất | `REPORT_VIEW` | `/reports/*` | RPT-02…RPT-05 |
 | `/system/users`, `/system/roles`, `/system/settings`, `/system/audit` | Quản trị hệ thống: người dùng, vai trò và ma trận quyền, cấu hình theo phạm vi, nhật ký | `USER_MANAGE`, `ROLE_MANAGE`, `SETTINGS_MANAGE`, `AUDIT_VIEW` | `/users`, `/roles`, `/permissions`, `/settings`, `/audit-logs` | SYS-01…SYS-04 |
 | `/account/password` | Đổi mật khẩu; bắt buộc sau khi đăng nhập bằng mật khẩu tạm | đã đăng nhập | `/auth/me/password` | SYS-01 |

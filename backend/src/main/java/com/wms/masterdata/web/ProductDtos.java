@@ -25,19 +25,27 @@ public final class ProductDtos {
             boolean trackSerial,
             boolean requiresQc,
             @PositiveOrZero Integer shelfLifeDays,
+            @DecimalMin("0") BigDecimal lengthCm,
+            @DecimalMin("0") BigDecimal widthCm,
+            @DecimalMin("0") BigDecimal heightCm,
+            @DecimalMin("0") BigDecimal weightKg,
             @DecimalMin("0") BigDecimal minStock,
             @DecimalMin("0") BigDecimal maxStock,
+            @Size(max = 500) String imageUrl,
             Boolean isActive) {
     }
 
     public record ProductResponse(Long id, String sku, String name, Long categoryId, Long baseUomId, String barcode,
                                   boolean trackLot, boolean trackExpiry, boolean trackSerial, boolean requiresQc,
-                                  Integer shelfLifeDays, BigDecimal minStock, BigDecimal maxStock, boolean isActive) {
+                                  Integer shelfLifeDays, BigDecimal lengthCm, BigDecimal widthCm, BigDecimal heightCm,
+                                  BigDecimal weightKg, BigDecimal minStock, BigDecimal maxStock, String imageUrl,
+                                  boolean isActive) {
 
         public static ProductResponse of(Product p) {
             return new ProductResponse(p.getId(), p.getSku(), p.getName(), p.getCategoryId(), p.getBaseUomId(),
                     p.getBarcode(), p.getTrackLot(), p.getTrackExpiry(), p.getTrackSerial(), p.getRequiresQc(),
-                    p.getShelfLifeDays(), p.getMinStock(), p.getMaxStock(), p.getIsActive());
+                    p.getShelfLifeDays(), p.getLengthCm(), p.getWidthCm(), p.getHeightCm(), p.getWeightKg(),
+                    p.getMinStock(), p.getMaxStock(), p.getImageUrl(), p.getIsActive());
         }
     }
 }

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Phiên bản** | 0.17 |
+| **Phiên bản** | 0.18 |
 | **Cập nhật** | 12/12/2026 |
 | **Công nghệ** | Backend Spring Boot 3 (Java 21) · Frontend Next.js 15 · PostgreSQL 15+ |
 | **Trạng thái** | Đang triển khai. Đã xong: thiết kế, khung dự án, dữ liệu gốc, InventoryService, nhập kho (API và giao diện web + PDA), phân loại ABC, in nhãn GS1-128, chống gửi trùng, xuất kho (phân bổ, đợt soạn, soạn hàng, đóng gói, giao hàng; giao diện web + PDA). Tiếp theo: tồn kho, kiểm kê và điều chỉnh |
@@ -1375,14 +1375,16 @@ Quy tắc phân quyền, khóa tài khoản và thu hồi phiên ở mục 8.19.
 | CRUD | `/categories` | Danh mục | `MASTER_VIEW` / `MASTER_EDIT` | MD-04 |
 | GET | `/categories/tree` | Cây danh mục | `MASTER_VIEW` | MD-04 |
 | CRUD | `/uoms` | Đơn vị tính | `MASTER_VIEW` / `MASTER_EDIT` | MD-02 |
-| CRUD | `/products` | Sản phẩm; lọc `q`, `categoryId`, `isActive`, `trackLot` | `MASTER_VIEW` / `MASTER_EDIT` | MD-01, MD-03 |
+| CRUD | `/products` | Sản phẩm; lọc `q`, `categoryId`, `isActive`, `trackLot`. Thân gồm cờ quản lý, kích thước (`lengthCm`, `widthCm`, `heightCm`, `weightKg`), `imageUrl`, `minStock` ≤ `maxStock`; barcode không trùng sản phẩm hay đơn vị quy đổi khác | `MASTER_VIEW` / `MASTER_EDIT` | MD-01, MD-03 |
 | GET / PUT | `/products/{id}/uoms` | Xem / thay danh sách đơn vị quy đổi | `MASTER_VIEW` / `MASTER_EDIT` | MD-02 |
 | GET | `/products/lookup?barcode=` | **Quét mã:** trả sản phẩm + đơn vị + hệ số quy đổi ứng với barcode | `MASTER_VIEW` | MD-01 |
-| POST | `/products/import` | Import Excel (multipart); trả số dòng thành công và lỗi từng dòng | `MASTER_EDIT` | MD-07 |
-| GET | `/products/import/template` | Tải file Excel mẫu | `MASTER_VIEW` | MD-07 |
+| POST | `/products/import?dryRun=` | Import Excel (multipart `file`); trả `{applied, rows, created, updated, errors[{row, column, message}]}`; có lỗi thì không ghi dòng nào (mục 8.20) | `MASTER_EDIT` | MD-07 |
+| GET | `/products/import/template` | File Excel mẫu: tiêu đề "Nhãn (khóa)", một dòng ví dụ, trang hướng dẫn | `MASTER_VIEW` | MD-07 |
+| POST | `/locations/import?warehouseId=&dryRun=` | Import vị trí của một kho, cùng cách như sản phẩm | `WAREHOUSE_MANAGE` | MD-07 |
+| GET | `/locations/import/template` | File Excel mẫu vị trí | `MASTER_VIEW` | MD-07 |
 | CRUD | `/partners` | Đối tác; lọc `type=SUPPLIER\|CUSTOMER\|CARRIER` | `MASTER_VIEW` / `MASTER_EDIT` | MD-06 |
 | CRUD | `/warehouses` | Kho | `WAREHOUSE_MANAGE` | MD-05 |
-| CRUD | `/warehouses/{id}/zones` | Khu trong kho | `WAREHOUSE_MANAGE` | MD-05 |
+| CRUD | `/warehouses/{id}/zones` | Khu trong kho (đọc danh sách: thêm `MASTER_VIEW`) | `WAREHOUSE_MANAGE` | MD-05 |
 | CRUD | `/locations` | Vị trí; lọc `warehouseId`, `zoneId`, `status`, `q` | `MASTER_VIEW` / `WAREHOUSE_MANAGE` | MD-05 |
 | POST | `/locations/bulk` | Sinh hàng loạt theo dải: dãy A–C, kệ 01–10, tầng 1–4, ô 01–05. Mã dạng `A-01-02-03`; mã đã có thì bỏ qua; trả `{created, skipped}` | `WAREHOUSE_MANAGE` | MD-05 |
 | GET | `/locations/lookup?warehouseId=&code=` | **Quét mã** vị trí | `MASTER_VIEW` | MD-05 |
@@ -1400,8 +1402,8 @@ Quy tắc phân quyền, khóa tài khoản và thu hồi phiên ở mục 8.19.
 | GET / POST | `/allocation-rules?warehouseId=` | Danh sách / tạo luật phân bổ (mục 8.5) | `MASTER_VIEW` / `WAREHOUSE_MANAGE` | OUT-02 |
 | PUT / DELETE | `/allocation-rules/{id}` | Sửa / xóa luật phân bổ | `WAREHOUSE_MANAGE` | OUT-02 |
 | GET | `/allocation-rules/preview?warehouseId=&productId=&qty=&customerId=&orderType=&strategy=` | **Xem trước phân bổ**: luật áp dụng và các dòng tồn sẽ lấy; không giữ hàng | `MASTER_VIEW` | OUT-02 |
-| GET | `/lots` | Lô; lọc `productId`, `expiryBefore`, `status` | `MASTER_VIEW` | IN-03 |
-| PUT | `/lots/{id}` | Sửa ngày sản xuất, hạn dùng, trạng thái (`HOLD`) | `INVENTORY_ADJUST` | IN-03 |
+| GET | `/lots` | Lô kèm SKU, nhà cung cấp, số ngày còn hạn, tồn hiện có; lọc `productId`, `q` (số lô / SKU), `expiryBefore`, `status`, `onHandOnly`; sắp theo hạn dùng | `MASTER_VIEW` | IN-03 |
+| PUT | `/lots/{id}` | Sửa ngày sản xuất, hạn dùng (không trước ngày sản xuất: `422 LOT_EXPIRY_MISMATCH`), trạng thái (`HOLD` loại lô khỏi phân bổ); ghi nhật ký `LOT` | `INVENTORY_ADJUST` | IN-03 |
 
 #### 7.4.3. Nhập kho và trả hàng
 
@@ -2439,6 +2441,16 @@ Vai trò `ADMIN` là vai trò hệ thống: luôn có mọi quyền, không xóa
 | `LOT_SUBSTITUTION` | `TASK` | Lô trước / sau (mục 8.7) |
 
 Màn hình nhật ký (`/system/audit`) lọc theo thao tác, đối tượng, mã đối tượng và khoảng ngày, mở từng dòng để so sánh từng trường trước / sau.
+
+### 8.20. Nhập dữ liệu gốc từ Excel
+
+Áp dụng cho sản phẩm và vị trí (MD-07). Người dùng tải file mẫu, điền, bấm **Kiểm tra** (chạy thử, không ghi), sửa lỗi, rồi bấm **Nhập**.
+
+- **File mẫu.** Trang đầu: dòng 1 là tiêu đề dạng `Nhãn (khóa)`, dấu `*` là cột bắt buộc, dòng 2 là ví dụ; cột mã và barcode định dạng văn bản để Excel không đổi thành số mũ. Trang hai giải thích từng cột. Hệ thống nhận cột theo **khóa** trong ngoặc, nên nhãn tiếng Việt hay tiếng Anh, thứ tự cột, cột thừa đều không sao. Thiếu cột bắt buộc → từ chối cả file (`400`).
+- **Khớp theo mã.** Sản phẩm khớp theo SKU, vị trí khớp theo mã trong kho đang chọn (không phân biệt hoa thường). Mã có rồi thì cập nhật, chưa có thì tạo. Mã đơn vị, danh mục, khu tra theo mã.
+- **Ô trống.** Cờ (Y / N, có / không, 1 / 0) để trống: sản phẩm mới lấy mặc định, sản phẩm có rồi giữ nguyên. Các cột còn lại để trống nghĩa là xóa giá trị.
+- **Kiểm tra cả file trước.** Mỗi lỗi có số dòng Excel, khóa cột và lời giải thích: thiếu, quá dài, không phải số, mã không tồn tại, mã lặp trong file, barcode đã dùng, tồn tối đa nhỏ hơn tối thiểu, đổi đơn vị cơ sở của sản phẩm đã có giao dịch kho. **Có một lỗi là không ghi dòng nào**, để file luôn là nguồn đúng và nhập lại được nhiều lần.
+- **Giới hạn.** Tối đa 5000 dòng và 10 MB mỗi file. Mỗi lần nhập thành công ghi một dòng nhật ký `IMPORT` (`PRODUCT` / `LOCATION`) với số dòng tạo, cập nhật.
 ---
 
 ## 9. Thiết kế giao diện
@@ -2493,10 +2505,12 @@ Sau khi đăng nhập, người dùng có vai trò `PICKER` được đưa thẳ
 | `/inventory/counts`, `/[id]` | Kiểm kê: lập phiếu, theo dõi, duyệt chênh lệch | `COUNT_VIEW` | `/cycle-counts` | INV-06 |
 | `/inventory/adjustments`, `/[id]` | Phiếu điều chỉnh, duyệt | `INVENTORY_VIEW` | `/stock-adjustments` | INV-07 |
 | `/tasks` | Điều phối tác vụ (bảng theo khu và nhân viên, cập nhật realtime) | `TASK_VIEW` | `GET /tasks`, WebSocket `/topic/warehouses/{id}/tasks` | TSK-01, TSK-02 |
-| `/master/products`, `/[id]` | Sản phẩm, đơn vị quy đổi, import Excel | `MASTER_VIEW` | `/products` | MD-01…MD-03, MD-07 |
-| `/master/locations` | Vị trí dạng lưới theo dãy – kệ – tầng, sinh hàng loạt, khóa vị trí | `MASTER_VIEW` | `/locations` | MD-05 |
+| `/master/products` | Sản phẩm: lọc theo danh mục, trạng thái; hộp sửa có thẻ thông tin chung (cờ lô / hạn / serial / QC, kích thước, tồn min–max) và thẻ đơn vị quy đổi; nhập Excel | `MASTER_VIEW` (sửa: `MASTER_EDIT`) | `/products`, `/products/{id}/uoms`, `/products/import` | MD-01…MD-03, MD-07 |
+| `/master/catalogs` | Cây danh mục và đơn vị tính | `MASTER_VIEW` | `/categories`, `/uoms` | MD-02, MD-04 |
+| `/master/lots` | Lô: tìm theo số lô / SKU, lọc hết hạn trước ngày, còn tồn; sửa ngày, tạm giữ | `MASTER_VIEW` (sửa: `INVENTORY_ADJUST`) | `/lots` | IN-03 |
+| `/master/locations` | Vị trí của kho đang làm việc: lọc khu, trạng thái; sinh hàng loạt có xem trước số mã; khóa / mở; chọn nhiều để in nhãn PDF / ZPL; nhập Excel | `MASTER_VIEW` (sửa: `WAREHOUSE_MANAGE`) | `/locations`, `/locations/bulk`, `/locations/labels`, `/locations/import` | MD-05, MD-07 |
 | `/master/partners` | Đối tác | `MASTER_VIEW` | `/partners` | MD-06 |
-| `/master/warehouses` | Kho và khu | `WAREHOUSE_MANAGE` | `/warehouses` | MD-05 |
+| `/master/warehouses` | Kho (trái) và các khu của kho đang chọn (phải), loại khu có giải thích | `WAREHOUSE_MANAGE` | `/warehouses`, `/warehouses/{id}/zones` | MD-05 |
 | `/reports/*` | Báo cáo nhập – xuất – tồn, ABC, hết hạn, chậm luân chuyển, năng suất | `REPORT_VIEW` | `/reports/*` | RPT-02…RPT-05 |
 | `/system/users`, `/system/roles`, `/system/settings`, `/system/audit` | Quản trị hệ thống: người dùng, vai trò và ma trận quyền, cấu hình theo phạm vi, nhật ký | `USER_MANAGE`, `ROLE_MANAGE`, `SETTINGS_MANAGE`, `AUDIT_VIEW` | `/users`, `/roles`, `/permissions`, `/settings`, `/audit-logs` | SYS-01…SYS-04 |
 | `/account/password` | Đổi mật khẩu; bắt buộc sau khi đăng nhập bằng mật khẩu tạm | đã đăng nhập | `/auth/me/password` | SYS-01 |
@@ -3645,6 +3659,7 @@ create index ix_audit_logs_created_at_desc on audit_logs (created_at desc);
 | 0.15 | 12/12/2026 | Trả hàng (RMA): lập phiếu theo đơn đã giao (số còn được trả theo dòng và lô) hoặc không có đơn gốc; nhận trên PDA vào khu nhận / cách ly với trạng thái `QUARANTINE`, hàng ngoài yêu cầu, hủy lần nhận; kiểm tra tách từng dòng theo tình trạng và cách xử lý (bảng mới `return_line_results`); đóng phiếu nhập lại kho kèm tác vụ cất hàng, hủy bỏ, trả NCC. Lỗi `RETURN_EXCEEDS_SHIPPED`. Flyway V8. Giao diện web và PDA (mục 8.17) |
 | 0.16 | 12/12/2026 | Báo cáo: dashboard kho (tồn, lấp đầy vị trí, việc chờ, xu hướng nhập / xuất 14 ngày); nhập – xuất – tồn theo sản phẩm hoặc danh mục, ABC, sắp hết hạn, chậm luân chuyển, độ chính xác tồn kho, giao hàng đúng hạn, năng suất nhân viên; xuất Excel và PDF; endpoint `GET /reports` (mục 8.18, 7.4.7) |
 | 0.17 | 12/12/2026 | Hệ thống: quản trị người dùng (mật khẩu tạm, bắt đổi mật khẩu, khóa / mở khóa, đặt lại mật khẩu), tự khóa khi sai mật khẩu nhiều lần, thu hồi phiên ngay khi khóa hoặc đổi quyền (`tokens_revoked_at`), vai trò và ma trận quyền, quy tắc không trao quyền vượt quyền mình; màn hình cấu hình theo phạm vi chung / kho; nhật ký thao tác có so sánh trước / sau. Lỗi `WEAK_PASSWORD`, `WRONG_PASSWORD`, `LAST_ADMIN`. Khóa cấu hình `auth.*`; cảnh báo hết hạn / chậm luân chuyển đọc từ cấu hình. Flyway V9 (mục 8.19, 8.13, 7.4.1, 7.4.7) |
+| 0.18 | 12/12/2026 | Dữ liệu gốc: màn hình danh mục và đơn vị tính, đối tác, kho và khu, vị trí (sinh hàng loạt, khóa, in nhãn), lô hàng (tạm giữ, sửa ngày); sản phẩm thêm kích thước, ảnh, tồn tối đa, đơn vị quy đổi trên cùng hộp sửa; barcode không trùng giữa sản phẩm và đơn vị quy đổi. Nhập sản phẩm và vị trí từ Excel có chạy thử và báo lỗi từng dòng (mục 8.20, 7.4.2, 9.2) |
 | 0.14 | 12/12/2026 | Tồn kho, kiểm kê và điều chỉnh: tra cứu tồn theo sản phẩm / vị trí, sổ giao dịch, cảnh báo sắp hết hàng / sắp hết hạn / chậm luân chuyển; phiếu kiểm kê `FULL` / `CYCLE` (theo ABC, ưu tiên vị trí lâu chưa kiểm) / `SPOT`, kiểm mù, tác vụ `COUNT` theo vị trí, đếm trên PDA, chênh lệch tính cả biến động sau khi chụp số, đếm lại, tự duyệt chênh lệch nhỏ, khóa vị trí đang kiểm; phiếu điều chỉnh có duyệt hai người (`APPROVAL_SELF`); kiểm đột xuất tự động sau khi báo thiếu, nhả `HOLD` khi đếm thấy hàng. Flyway V7 (phạm vi kiểm kê, `started_at`, `recount_no`, `reject_reason`). Giao diện web và PDA (mục 8.7, 8.10, 8.13) |
 | 0.13 | 12/12/2026 | Chiến lược cất hàng và phân bổ cấu hình được, như các WMS thương mại: bảng `putaway_rules` (5 phương pháp, điều kiện theo SP / danh mục / ABC / trạng thái, giới hạn khu và % lấp đầy, tràn sang luật sau), `pick_faces` (vị trí cố định), `allocation_rules` (theo khách / SP / danh mục / loại đơn; FEFO / FIFO / LIFO, 4 thứ tự vị trí, khu lấy hàng, hạn dùng còn lại theo ngày và %, một lô mỗi dòng). Thử luật cất hàng và xem trước phân bổ. Flyway V6. Giao diện *Chiến lược kho* (mục 8.4, 8.5, 8.11) |
 | 0.12 | 12/12/2026 | Xuất kho: đơn xuất, phân bổ FEFO / FIFO / LIFO có khóa `SKIP LOCKED` và ngưỡng hạn dùng, phân bổ nhiều đơn, đợt soạn và lộ trình rắn bò, tác vụ `PICK` kiểm tra vị trí / sản phẩm / lô, đổi lô, báo thiếu hàng (khóa `HOLD` và phân bổ lại), giữ hàng đi theo hàng, đóng gói theo thùng, chuyến giao và xác nhận xuất, hủy đơn sinh tác vụ `MOVE` (mục 8.5–8.9). Flyway V5: `outbound_orders.note`, `outbound_order_lines.short_qty`, `version` cho `waves` và `shipments`. In danh sách soạn và nhãn giao hàng PDF / ZPL. Giao diện web: đơn xuất, đợt soạn, bàn đóng gói, chuyến giao; PDA soạn hàng |

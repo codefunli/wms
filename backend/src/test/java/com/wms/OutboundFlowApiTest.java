@@ -131,7 +131,8 @@ class OutboundFlowApiTest {
         long waveId = jdbc.queryForObject("select id from waves where wave_no = ?", Long.class, waveNo);
         byte[] pickList = call(get("/api/v1/waves/" + waveId + "/pick-list"), null).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsByteArray();
-        assertThat(new PdfTextExtractor(new PdfReader(pickList)).getTextFromPage(1)).contains("S-" + n).contains("L1-" + n).contains("Hàng MILK");
+        // Long test codes wrap inside table cells, so compare without whitespace
+        assertThat(new PdfTextExtractor(new PdfReader(pickList)).getTextFromPage(1).replaceAll("\\s+", "")).contains("S-" + n).contains("L1-" + n).contains("HàngMILK");
         assertThat(jdbc.queryForObject("select status from waves where id = ?", String.class, waveId)).isEqualTo("COMPLETED");
 
         // Shipping issues the picked stock from the packing location and closes the order

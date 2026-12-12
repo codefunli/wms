@@ -35,7 +35,7 @@ const RETRY_DELAYS = [500, 1500, 3000];
 function headersFor(init: ApiInit): Headers {
   const headers = new Headers(init.headers);
   headers.set("Accept-Language", document.documentElement.lang || "vi");
-  if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+  if (init.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
   if (init.idempotencyKey) headers.set("Idempotency-Key", init.idempotencyKey);
   const token = getAccessToken();
   if (token) headers.set("Authorization", `Bearer ${token}`);

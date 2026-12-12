@@ -104,7 +104,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </tr>
 </thead><tbody><tr>
 <td><strong>Phiên bản</strong></td>
-<td>0.17</td>
+<td>0.18</td>
 </tr>
 <tr>
 <td><strong>Cập nhật</strong></td>
@@ -1313,7 +1313,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <tr>
 <td>CRUD</td>
 <td><code>/products</code></td>
-<td>Sản phẩm; lọc <code>q</code>, <code>categoryId</code>, <code>isActive</code>, <code>trackLot</code></td>
+<td>Sản phẩm; lọc <code>q</code>, <code>categoryId</code>, <code>isActive</code>, <code>trackLot</code>. Thân gồm cờ quản lý, kích thước (<code>lengthCm</code>, <code>widthCm</code>, <code>heightCm</code>, <code>weightKg</code>), <code>imageUrl</code>, <code>minStock</code> ≤ <code>maxStock</code>; barcode không trùng sản phẩm hay đơn vị quy đổi khác</td>
 <td><code>MASTER_VIEW</code> / <code>MASTER_EDIT</code></td>
 <td>MD-01, MD-03</td>
 </tr>
@@ -1333,15 +1333,29 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </tr>
 <tr>
 <td>POST</td>
-<td><code>/products/import</code></td>
-<td>Import Excel (multipart); trả số dòng thành công và lỗi từng dòng</td>
+<td><code>/products/import?dryRun=</code></td>
+<td>Import Excel (multipart <code>file</code>); trả <code>{applied, rows, created, updated, errors[{row, column, message}]}</code>; có lỗi thì không ghi dòng nào (mục 8.20)</td>
 <td><code>MASTER_EDIT</code></td>
 <td>MD-07</td>
 </tr>
 <tr>
 <td>GET</td>
 <td><code>/products/import/template</code></td>
-<td>Tải file Excel mẫu</td>
+<td>File Excel mẫu: tiêu đề &quot;Nhãn (khóa)&quot;, một dòng ví dụ, trang hướng dẫn</td>
+<td><code>MASTER_VIEW</code></td>
+<td>MD-07</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/locations/import?warehouseId=&amp;dryRun=</code></td>
+<td>Import vị trí của một kho, cùng cách như sản phẩm</td>
+<td><code>WAREHOUSE_MANAGE</code></td>
+<td>MD-07</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/locations/import/template</code></td>
+<td>File Excel mẫu vị trí</td>
 <td><code>MASTER_VIEW</code></td>
 <td>MD-07</td>
 </tr>
@@ -1362,7 +1376,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <tr>
 <td>CRUD</td>
 <td><code>/warehouses/{id}/zones</code></td>
-<td>Khu trong kho</td>
+<td>Khu trong kho (đọc danh sách: thêm <code>MASTER_VIEW</code>)</td>
 <td><code>WAREHOUSE_MANAGE</code></td>
 <td>MD-05</td>
 </tr>
@@ -1488,14 +1502,14 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <tr>
 <td>GET</td>
 <td><code>/lots</code></td>
-<td>Lô; lọc <code>productId</code>, <code>expiryBefore</code>, <code>status</code></td>
+<td>Lô kèm SKU, nhà cung cấp, số ngày còn hạn, tồn hiện có; lọc <code>productId</code>, <code>q</code> (số lô / SKU), <code>expiryBefore</code>, <code>status</code>, <code>onHandOnly</code>; sắp theo hạn dùng</td>
 <td><code>MASTER_VIEW</code></td>
 <td>IN-03</td>
 </tr>
 <tr>
 <td>PUT</td>
 <td><code>/lots/{id}</code></td>
-<td>Sửa ngày sản xuất, hạn dùng, trạng thái (<code>HOLD</code>)</td>
+<td>Sửa ngày sản xuất, hạn dùng (không trước ngày sản xuất: <code>422 LOT_EXPIRY_MISMATCH</code>), trạng thái (<code>HOLD</code> loại lô khỏi phân bổ); ghi nhật ký <code>LOT</code></td>
 <td><code>INVENTORY_ADJUST</code></td>
 <td>IN-03</td>
 </tr>
@@ -3878,6 +3892,15 @@ RETURNING last_value;</code></pre>
 </tr>
 </tbody></table></div>
 <p>Màn hình nhật ký (<code>/system/audit</code>) lọc theo thao tác, đối tượng, mã đối tượng và khoảng ngày, mở từng dòng để so sánh từng trường trước / sau.</p>
+<h3 id="820-nhap-du-lieu-goc-tu-excel">8.20. Nhập dữ liệu gốc từ Excel</h3>
+<p>Áp dụng cho sản phẩm và vị trí (MD-07). Người dùng tải file mẫu, điền, bấm <strong>Kiểm tra</strong> (chạy thử, không ghi), sửa lỗi, rồi bấm <strong>Nhập</strong>.</p>
+<ul>
+<li><strong>File mẫu.</strong> Trang đầu: dòng 1 là tiêu đề dạng <code>Nhãn (khóa)</code>, dấu <code>*</code> là cột bắt buộc, dòng 2 là ví dụ; cột mã và barcode định dạng văn bản để Excel không đổi thành số mũ. Trang hai giải thích từng cột. Hệ thống nhận cột theo <strong>khóa</strong> trong ngoặc, nên nhãn tiếng Việt hay tiếng Anh, thứ tự cột, cột thừa đều không sao. Thiếu cột bắt buộc → từ chối cả file (<code>400</code>).</li>
+<li><strong>Khớp theo mã.</strong> Sản phẩm khớp theo SKU, vị trí khớp theo mã trong kho đang chọn (không phân biệt hoa thường). Mã có rồi thì cập nhật, chưa có thì tạo. Mã đơn vị, danh mục, khu tra theo mã.</li>
+<li><strong>Ô trống.</strong> Cờ (Y / N, có / không, 1 / 0) để trống: sản phẩm mới lấy mặc định, sản phẩm có rồi giữ nguyên. Các cột còn lại để trống nghĩa là xóa giá trị.</li>
+<li><strong>Kiểm tra cả file trước.</strong> Mỗi lỗi có số dòng Excel, khóa cột và lời giải thích: thiếu, quá dài, không phải số, mã không tồn tại, mã lặp trong file, barcode đã dùng, tồn tối đa nhỏ hơn tối thiểu, đổi đơn vị cơ sở của sản phẩm đã có giao dịch kho. <strong>Có một lỗi là không ghi dòng nào</strong>, để file luôn là nguồn đúng và nhập lại được nhiều lần.</li>
+<li><strong>Giới hạn.</strong> Tối đa 5000 dòng và 10 MB mỗi file. Mỗi lần nhập thành công ghi một dòng nhật ký <code>IMPORT</code> (<code>PRODUCT</code> / <code>LOCATION</code>) với số dòng tạo, cập nhật.</li>
+</ul>
 
 <h2 id="9-thiet-ke-giao-dien">9. Thiết kế giao diện</h2>
 <h3 id="91-nguyen-tac">9.1. Nguyên tắc</h3>
@@ -4045,18 +4068,32 @@ RETURNING last_value;</code></pre>
 <td>TSK-01, TSK-02</td>
 </tr>
 <tr>
-<td><code>/master/products</code>, <code>/[id]</code></td>
-<td>Sản phẩm, đơn vị quy đổi, import Excel</td>
-<td><code>MASTER_VIEW</code></td>
-<td><code>/products</code></td>
+<td><code>/master/products</code></td>
+<td>Sản phẩm: lọc theo danh mục, trạng thái; hộp sửa có thẻ thông tin chung (cờ lô / hạn / serial / QC, kích thước, tồn min–max) và thẻ đơn vị quy đổi; nhập Excel</td>
+<td><code>MASTER_VIEW</code> (sửa: <code>MASTER_EDIT</code>)</td>
+<td><code>/products</code>, <code>/products/{id}/uoms</code>, <code>/products/import</code></td>
 <td>MD-01…MD-03, MD-07</td>
 </tr>
 <tr>
-<td><code>/master/locations</code></td>
-<td>Vị trí dạng lưới theo dãy – kệ – tầng, sinh hàng loạt, khóa vị trí</td>
+<td><code>/master/catalogs</code></td>
+<td>Cây danh mục và đơn vị tính</td>
 <td><code>MASTER_VIEW</code></td>
-<td><code>/locations</code></td>
-<td>MD-05</td>
+<td><code>/categories</code>, <code>/uoms</code></td>
+<td>MD-02, MD-04</td>
+</tr>
+<tr>
+<td><code>/master/lots</code></td>
+<td>Lô: tìm theo số lô / SKU, lọc hết hạn trước ngày, còn tồn; sửa ngày, tạm giữ</td>
+<td><code>MASTER_VIEW</code> (sửa: <code>INVENTORY_ADJUST</code>)</td>
+<td><code>/lots</code></td>
+<td>IN-03</td>
+</tr>
+<tr>
+<td><code>/master/locations</code></td>
+<td>Vị trí của kho đang làm việc: lọc khu, trạng thái; sinh hàng loạt có xem trước số mã; khóa / mở; chọn nhiều để in nhãn PDF / ZPL; nhập Excel</td>
+<td><code>MASTER_VIEW</code> (sửa: <code>WAREHOUSE_MANAGE</code>)</td>
+<td><code>/locations</code>, <code>/locations/bulk</code>, <code>/locations/labels</code>, <code>/locations/import</code></td>
+<td>MD-05, MD-07</td>
 </tr>
 <tr>
 <td><code>/master/partners</code></td>
@@ -4067,9 +4104,9 @@ RETURNING last_value;</code></pre>
 </tr>
 <tr>
 <td><code>/master/warehouses</code></td>
-<td>Kho và khu</td>
+<td>Kho (trái) và các khu của kho đang chọn (phải), loại khu có giải thích</td>
 <td><code>WAREHOUSE_MANAGE</code></td>
-<td><code>/warehouses</code></td>
+<td><code>/warehouses</code>, <code>/warehouses/{id}/zones</code></td>
 <td>MD-05</td>
 </tr>
 <tr>
@@ -4613,6 +4650,11 @@ RETURNING last_value;</code></pre>
 <td>Hệ thống: quản trị người dùng (mật khẩu tạm, bắt đổi mật khẩu, khóa / mở khóa, đặt lại mật khẩu), tự khóa khi sai mật khẩu nhiều lần, thu hồi phiên ngay khi khóa hoặc đổi quyền (<code>tokens_revoked_at</code>), vai trò và ma trận quyền, quy tắc không trao quyền vượt quyền mình; màn hình cấu hình theo phạm vi chung / kho; nhật ký thao tác có so sánh trước / sau. Lỗi <code>WEAK_PASSWORD</code>, <code>WRONG_PASSWORD</code>, <code>LAST_ADMIN</code>. Khóa cấu hình <code>auth.*</code>; cảnh báo hết hạn / chậm luân chuyển đọc từ cấu hình. Flyway V9 (mục 8.19, 8.13, 7.4.1, 7.4.7)</td>
 </tr>
 <tr>
+<td>0.18</td>
+<td>12/12/2026</td>
+<td>Dữ liệu gốc: màn hình danh mục và đơn vị tính, đối tác, kho và khu, vị trí (sinh hàng loạt, khóa, in nhãn), lô hàng (tạm giữ, sửa ngày); sản phẩm thêm kích thước, ảnh, tồn tối đa, đơn vị quy đổi trên cùng hộp sửa; barcode không trùng giữa sản phẩm và đơn vị quy đổi. Nhập sản phẩm và vị trí từ Excel có chạy thử và báo lỗi từng dòng (mục 8.20, 7.4.2, 9.2)</td>
+</tr>
+<tr>
 <td>0.14</td>
 <td>12/12/2026</td>
 <td>Tồn kho, kiểm kê và điều chỉnh: tra cứu tồn theo sản phẩm / vị trí, sổ giao dịch, cảnh báo sắp hết hàng / sắp hết hạn / chậm luân chuyển; phiếu kiểm kê <code>FULL</code> / <code>CYCLE</code> (theo ABC, ưu tiên vị trí lâu chưa kiểm) / <code>SPOT</code>, kiểm mù, tác vụ <code>COUNT</code> theo vị trí, đếm trên PDA, chênh lệch tính cả biến động sau khi chụp số, đếm lại, tự duyệt chênh lệch nhỏ, khóa vị trí đang kiểm; phiếu điều chỉnh có duyệt hai người (<code>APPROVAL_SELF</code>); kiểm đột xuất tự động sau khi báo thiếu, nhả <code>HOLD</code> khi đếm thấy hàng. Flyway V7 (phạm vi kiểm kê, <code>started_at</code>, <code>recount_no</code>, <code>reject_reason</code>). Giao diện web và PDA (mục 8.7, 8.10, 8.13)</td>
@@ -5056,7 +5098,7 @@ for(const x of T)for(const c of x.c){const d=fkOf(c);if(!d||d===x.n)continue;con
 const nFk=T.reduce((a,x)=>a+x.c.filter(c=>fkOf(c)).length,0);
 const esc=s=>String(s).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const aid=n=>'t-'+n.replace(/_/g,'-');
-document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.17</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>148</b>dòng endpoint</span>`;
+document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.18</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>150</b>dòng endpoint</span>`;
 
 /* ---------- diagram ---------- */
 const CW=240,BW=190,BH=30,GAP=12,X0=20,Y0=58;const pos={};

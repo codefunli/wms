@@ -59,6 +59,7 @@ public class WarehouseController {
     }
 
     @GetMapping("/{id}/zones")
+    @PreAuthorize("hasAnyAuthority('WAREHOUSE_MANAGE', 'MASTER_VIEW')") // location screens filter by zone
     public List<ZoneResponse> zones(@PathVariable Long id) {
         return service.zones(id).stream().map(ZoneResponse::of).toList();
     }

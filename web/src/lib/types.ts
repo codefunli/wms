@@ -246,3 +246,34 @@ export type AuditEntry = {
   entityType: string; entityLabel: string; entityId?: number; oldValue?: unknown; newValue?: unknown; ipAddress?: string;
 };
 export type Option = { value: string; label: string };
+
+// ---------- Master data (design doc 7.4.2)
+
+export type Product = {
+  id: number; sku: string; name: string; categoryId?: number; baseUomId: number; barcode?: string;
+  trackLot: boolean; trackExpiry: boolean; trackSerial: boolean; requiresQc: boolean; shelfLifeDays?: number;
+  lengthCm?: number; widthCm?: number; heightCm?: number; weightKg?: number; minStock?: number; maxStock?: number;
+  imageUrl?: string; isActive: boolean;
+};
+export type Uom = { id: number; code: string; name: string };
+export type Category = { id: number; code: string; name: string; parentId?: number };
+export type CategoryNode = { id: number; code: string; name: string; children: CategoryNode[] };
+export type ProductUom = { id: number; uomId: number; conversionFactor: number; barcode?: string };
+export type Partner = {
+  id: number; code: string; name: string; type: "SUPPLIER" | "CUSTOMER" | "CARRIER"; taxCode?: string; phone?: string;
+  email?: string; address?: string; isActive: boolean;
+};
+export type Warehouse = { id: number; code: string; name: string; address?: string; isActive: boolean };
+export type Zone = { id: number; warehouseId: number; code: string; name?: string; zoneType: string };
+export type Location = {
+  id: number; warehouseId: number; zoneId: number; code: string; aisle?: string; rack?: string; level?: string; bin?: string;
+  locationType: string; maxWeightKg?: number; maxVolumeM3?: number; pickSequence?: number; status: "AVAILABLE" | "BLOCKED";
+};
+export type LotView = {
+  id: number; productId: number; sku: string; productName: string; lotNo: string; mfgDate?: string; expiryDate?: string;
+  daysLeft?: number; supplierId?: number; supplierName?: string; status: "ACTIVE" | "HOLD" | "EXPIRED"; qtyOnHand: number;
+};
+export type ImportResult = {
+  applied: boolean; rows: number; created: number; updated: number;
+  errors: { row: number; column: string; message: string }[];
+};

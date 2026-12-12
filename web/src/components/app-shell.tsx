@@ -34,8 +34,11 @@ const MENU: Group[] = [
   { key: "tasks", items: [{ key: "taskBoard", href: "/tasks", perm: "TASK_VIEW", ready: true }] },
   { key: "master", items: [
     { key: "products", href: "/master/products", perm: "MASTER_VIEW", ready: true },
-    { key: "locations", href: "/master/locations", perm: "MASTER_VIEW" },
-    { key: "partners", href: "/master/partners", perm: "MASTER_VIEW" },
+    { key: "catalogs", href: "/master/catalogs", perm: "MASTER_VIEW", ready: true },
+    { key: "lots", href: "/master/lots", perm: "MASTER_VIEW", ready: true },
+    { key: "partners", href: "/master/partners", perm: "MASTER_VIEW", ready: true },
+    { key: "warehouses", href: "/master/warehouses", perm: "WAREHOUSE_MANAGE", ready: true },
+    { key: "locations", href: "/master/locations", perm: "MASTER_VIEW", ready: true },
     { key: "abc", href: "/master/abc", perm: "MASTER_VIEW", ready: true },
     { key: "strategies", href: "/master/strategies", perm: "MASTER_VIEW", ready: true },
   ] },

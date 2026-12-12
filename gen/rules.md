@@ -642,3 +642,13 @@ Vai trò `ADMIN` là vai trò hệ thống: luôn có mọi quyền, không xóa
 | `LOT_SUBSTITUTION` | `TASK` | Lô trước / sau (mục 8.7) |
 
 Màn hình nhật ký (`/system/audit`) lọc theo thao tác, đối tượng, mã đối tượng và khoảng ngày, mở từng dòng để so sánh từng trường trước / sau.
+
+### 8.20. Nhập dữ liệu gốc từ Excel
+
+Áp dụng cho sản phẩm và vị trí (MD-07). Người dùng tải file mẫu, điền, bấm **Kiểm tra** (chạy thử, không ghi), sửa lỗi, rồi bấm **Nhập**.
+
+- **File mẫu.** Trang đầu: dòng 1 là tiêu đề dạng `Nhãn (khóa)`, dấu `*` là cột bắt buộc, dòng 2 là ví dụ; cột mã và barcode định dạng văn bản để Excel không đổi thành số mũ. Trang hai giải thích từng cột. Hệ thống nhận cột theo **khóa** trong ngoặc, nên nhãn tiếng Việt hay tiếng Anh, thứ tự cột, cột thừa đều không sao. Thiếu cột bắt buộc → từ chối cả file (`400`).
+- **Khớp theo mã.** Sản phẩm khớp theo SKU, vị trí khớp theo mã trong kho đang chọn (không phân biệt hoa thường). Mã có rồi thì cập nhật, chưa có thì tạo. Mã đơn vị, danh mục, khu tra theo mã.
+- **Ô trống.** Cờ (Y / N, có / không, 1 / 0) để trống: sản phẩm mới lấy mặc định, sản phẩm có rồi giữ nguyên. Các cột còn lại để trống nghĩa là xóa giá trị.
+- **Kiểm tra cả file trước.** Mỗi lỗi có số dòng Excel, khóa cột và lời giải thích: thiếu, quá dài, không phải số, mã không tồn tại, mã lặp trong file, barcode đã dùng, tồn tối đa nhỏ hơn tối thiểu, đổi đơn vị cơ sở của sản phẩm đã có giao dịch kho. **Có một lỗi là không ghi dòng nào**, để file luôn là nguồn đúng và nhập lại được nhiều lần.
+- **Giới hạn.** Tối đa 5000 dòng và 10 MB mỗi file. Mỗi lần nhập thành công ghi một dòng nhật ký `IMPORT` (`PRODUCT` / `LOCATION`) với số dòng tạo, cập nhật.

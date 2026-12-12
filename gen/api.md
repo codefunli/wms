@@ -115,14 +115,16 @@ Quy tắc phân quyền, khóa tài khoản và thu hồi phiên ở mục 8.19.
 | CRUD | `/categories` | Danh mục | `MASTER_VIEW` / `MASTER_EDIT` | MD-04 |
 | GET | `/categories/tree` | Cây danh mục | `MASTER_VIEW` | MD-04 |
 | CRUD | `/uoms` | Đơn vị tính | `MASTER_VIEW` / `MASTER_EDIT` | MD-02 |
-| CRUD | `/products` | Sản phẩm; lọc `q`, `categoryId`, `isActive`, `trackLot` | `MASTER_VIEW` / `MASTER_EDIT` | MD-01, MD-03 |
+| CRUD | `/products` | Sản phẩm; lọc `q`, `categoryId`, `isActive`, `trackLot`. Thân gồm cờ quản lý, kích thước (`lengthCm`, `widthCm`, `heightCm`, `weightKg`), `imageUrl`, `minStock` ≤ `maxStock`; barcode không trùng sản phẩm hay đơn vị quy đổi khác | `MASTER_VIEW` / `MASTER_EDIT` | MD-01, MD-03 |
 | GET / PUT | `/products/{id}/uoms` | Xem / thay danh sách đơn vị quy đổi | `MASTER_VIEW` / `MASTER_EDIT` | MD-02 |
 | GET | `/products/lookup?barcode=` | **Quét mã:** trả sản phẩm + đơn vị + hệ số quy đổi ứng với barcode | `MASTER_VIEW` | MD-01 |
-| POST | `/products/import` | Import Excel (multipart); trả số dòng thành công và lỗi từng dòng | `MASTER_EDIT` | MD-07 |
-| GET | `/products/import/template` | Tải file Excel mẫu | `MASTER_VIEW` | MD-07 |
+| POST | `/products/import?dryRun=` | Import Excel (multipart `file`); trả `{applied, rows, created, updated, errors[{row, column, message}]}`; có lỗi thì không ghi dòng nào (mục 8.20) | `MASTER_EDIT` | MD-07 |
+| GET | `/products/import/template` | File Excel mẫu: tiêu đề "Nhãn (khóa)", một dòng ví dụ, trang hướng dẫn | `MASTER_VIEW` | MD-07 |
+| POST | `/locations/import?warehouseId=&dryRun=` | Import vị trí của một kho, cùng cách như sản phẩm | `WAREHOUSE_MANAGE` | MD-07 |
+| GET | `/locations/import/template` | File Excel mẫu vị trí | `MASTER_VIEW` | MD-07 |
 | CRUD | `/partners` | Đối tác; lọc `type=SUPPLIER\|CUSTOMER\|CARRIER` | `MASTER_VIEW` / `MASTER_EDIT` | MD-06 |
 | CRUD | `/warehouses` | Kho | `WAREHOUSE_MANAGE` | MD-05 |
-| CRUD | `/warehouses/{id}/zones` | Khu trong kho | `WAREHOUSE_MANAGE` | MD-05 |
+| CRUD | `/warehouses/{id}/zones` | Khu trong kho (đọc danh sách: thêm `MASTER_VIEW`) | `WAREHOUSE_MANAGE` | MD-05 |
 | CRUD | `/locations` | Vị trí; lọc `warehouseId`, `zoneId`, `status`, `q` | `MASTER_VIEW` / `WAREHOUSE_MANAGE` | MD-05 |
 | POST | `/locations/bulk` | Sinh hàng loạt theo dải: dãy A–C, kệ 01–10, tầng 1–4, ô 01–05. Mã dạng `A-01-02-03`; mã đã có thì bỏ qua; trả `{created, skipped}` | `WAREHOUSE_MANAGE` | MD-05 |
 | GET | `/locations/lookup?warehouseId=&code=` | **Quét mã** vị trí | `MASTER_VIEW` | MD-05 |
@@ -140,8 +142,8 @@ Quy tắc phân quyền, khóa tài khoản và thu hồi phiên ở mục 8.19.
 | GET / POST | `/allocation-rules?warehouseId=` | Danh sách / tạo luật phân bổ (mục 8.5) | `MASTER_VIEW` / `WAREHOUSE_MANAGE` | OUT-02 |
 | PUT / DELETE | `/allocation-rules/{id}` | Sửa / xóa luật phân bổ | `WAREHOUSE_MANAGE` | OUT-02 |
 | GET | `/allocation-rules/preview?warehouseId=&productId=&qty=&customerId=&orderType=&strategy=` | **Xem trước phân bổ**: luật áp dụng và các dòng tồn sẽ lấy; không giữ hàng | `MASTER_VIEW` | OUT-02 |
-| GET | `/lots` | Lô; lọc `productId`, `expiryBefore`, `status` | `MASTER_VIEW` | IN-03 |
-| PUT | `/lots/{id}` | Sửa ngày sản xuất, hạn dùng, trạng thái (`HOLD`) | `INVENTORY_ADJUST` | IN-03 |
+| GET | `/lots` | Lô kèm SKU, nhà cung cấp, số ngày còn hạn, tồn hiện có; lọc `productId`, `q` (số lô / SKU), `expiryBefore`, `status`, `onHandOnly`; sắp theo hạn dùng | `MASTER_VIEW` | IN-03 |
+| PUT | `/lots/{id}` | Sửa ngày sản xuất, hạn dùng (không trước ngày sản xuất: `422 LOT_EXPIRY_MISMATCH`), trạng thái (`HOLD` loại lô khỏi phân bổ); ghi nhật ký `LOT` | `INVENTORY_ADJUST` | IN-03 |
 
 #### 7.4.3. Nhập kho và trả hàng
 
