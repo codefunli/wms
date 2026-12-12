@@ -42,7 +42,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Shipments (design doc 8.8): closed cartons are loaded on a carrier's truck; confirming the shipment issues the
+ * Shipments (design doc 8.17): closed cartons are loaded on a carrier's truck; confirming the shipment issues the
  * picked stock from the packing location, consuming its reservations, and closes the orders as SHIPPED.
  */
 @Service

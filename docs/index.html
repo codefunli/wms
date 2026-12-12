@@ -104,7 +104,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </tr>
 </thead><tbody><tr>
 <td><strong>Phiên bản</strong></td>
-<td>0.14</td>
+<td>0.15</td>
 </tr>
 <tr>
 <td><strong>Cập nhật</strong></td>
@@ -540,7 +540,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </tr>
 <tr>
 <td>Trả hàng</td>
-<td><code>REQUESTED</code> → <code>RECEIVED</code> → <code>INSPECTED</code> → <code>CLOSED</code></td>
+<td><code>REQUESTED</code> → <code>RECEIVING</code> → <code>RECEIVED</code> → <code>INSPECTED</code> → <code>CLOSED</code>; hủy khi <code>REQUESTED</code> → <code>CANCELLED</code> (mục 8.17)</td>
 </tr>
 </tbody></table></div>
 <p><strong>Phiếu nhập</strong></p>
@@ -1612,30 +1612,72 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <td>IN-07</td>
 </tr>
 <tr>
-<td>CRUD</td>
-<td><code>/return-orders</code></td>
-<td>Phiếu trả hàng</td>
-<td><code>RETURN_VIEW</code> / <code>RETURN_EDIT</code></td>
+<td>GET</td>
+<td><code>/return-orders?warehouseId=&amp;status=&amp;outboundOrderId=&amp;q=</code></td>
+<td>Danh sách phiếu trả hàng</td>
+<td><code>RETURN_VIEW</code></td>
+<td>IN-08</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/return-orders/shipped-orders?warehouseId=&amp;q=</code></td>
+<td>Đơn đã giao để lập phiếu trả</td>
+<td><code>RETURN_EDIT</code></td>
+<td>IN-08</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/return-orders/returnable?outboundOrderId=&amp;excludeReturnId=</code></td>
+<td>Số còn được trả theo dòng đơn và lô</td>
+<td><code>RETURN_EDIT</code></td>
+<td>IN-08</td>
+</tr>
+<tr>
+<td>POST / GET / PUT</td>
+<td><code>/return-orders</code>, <code>/return-orders/{id}</code></td>
+<td>Lập / xem / sửa (khi <code>REQUESTED</code>)</td>
+<td><code>RETURN_EDIT</code> / <code>RETURN_VIEW</code></td>
 <td>IN-08</td>
 </tr>
 <tr>
 <td>POST</td>
-<td><code>/return-orders/{id}/receive</code></td>
-<td>Nhận hàng trả về khu cách ly</td>
+<td><code>/return-orders/{id}/cancel</code></td>
+<td>Hủy khi chưa nhận</td>
 <td><code>RETURN_EDIT</code></td>
 <td>IN-08</td>
 </tr>
 <tr>
 <td>POST</td>
-<td><code>/return-orders/{id}/inspect</code></td>
-<td>Ghi tình trạng và cách xử lý từng dòng</td>
+<td><code>/return-orders/{id}/receive</code></td>
+<td><strong>Quét nhận:</strong> <code>locationId</code>, <code>productId</code>, <code>lotNo</code>, <code>expiryDate</code>, <code>qty</code>; trả về dòng và cảnh báo</td>
+<td><code>RETURN_EDIT</code></td>
+<td>IN-08</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/return-orders/{id}/lines/{lineId}/reset</code></td>
+<td>Hủy số đã nhận của một dòng</td>
+<td><code>RETURN_EDIT</code></td>
+<td>IN-08</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/return-orders/{id}/finish-receiving</code></td>
+<td>Xong nhận hàng → <code>RECEIVED</code></td>
+<td><code>RETURN_EDIT</code></td>
+<td>IN-08</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/return-orders/{id}/lines/{lineId}/inspect</code></td>
+<td>Kết quả kiểm tra: <code>results[]</code> (<code>qty</code>, <code>condition</code>, <code>disposition</code>), <code>note</code></td>
 <td><code>RETURN_EDIT</code></td>
 <td>IN-08</td>
 </tr>
 <tr>
 <td>POST</td>
 <td><code>/return-orders/{id}/close</code></td>
-<td>Thực hiện xử lý: nhập lại kho / hủy / trả NCC</td>
+<td>Thực hiện xử lý: nhập lại kho / hủy / trả NCC (mục 8.17)</td>
 <td><code>RETURN_EDIT</code></td>
 <td>IN-08</td>
 </tr>
@@ -2327,10 +2369,16 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <td>Phiếu → <code>APPROVED</code></td>
 </tr>
 <tr>
-<td><code>POST /return-orders/{id}/close</code></td>
-<td>+ tồn (nhập lại) hoặc không đổi (hủy)</td>
+<td><code>POST /return-orders/{id}/receive</code></td>
+<td>+ <code>QUARANTINE</code> tại vị trí nhận</td>
 <td><code>RETURN</code></td>
-<td>Phiếu → <code>CLOSED</code></td>
+<td><code>received_qty</code>; phiếu → <code>RECEIVING</code></td>
+</tr>
+<tr>
+<td><code>POST /return-orders/{id}/close</code></td>
+<td>Nhập lại: <code>QUARANTINE</code> → <code>AVAILABLE</code> / <code>DAMAGED</code>; hủy, trả NCC: − tồn</td>
+<td><code>STATUS_CHANGE</code> / <code>ADJUST_OUT</code></td>
+<td>Tác vụ <code>PUTAWAY</code> cho phần nhập lại; phiếu → <code>CLOSED</code></td>
 </tr>
 </tbody></table></div>
 <h3 id="76-mau-request-response-cac-api-loi">7.6. Mẫu request / response các API lõi</h3>
@@ -3508,6 +3556,55 @@ ON CONFLICT (prefix, seq_date)
 DO UPDATE SET last_value = document_sequences.last_value + 1
 RETURNING last_value;</code></pre>
 <p>Định dạng: <code>{prefix}-{yyyyMMdd}-{số 4 chữ số}</code>, ví dụ <code>PN-20261210-0003</code>. Transaction bị hoàn tác thì số đó cũng không bị dùng, nên không có khoảng trống số.</p>
+<div class="tw"><table class="stack"><thead><tr>
+<th>Tiền tố</th>
+<th>Chứng từ</th>
+</tr>
+</thead><tbody><tr>
+<td><code>PN</code></td>
+<td>Phiếu nhập</td>
+</tr>
+<tr>
+<td><code>NH</code></td>
+<td>Lần nhận hàng</td>
+</tr>
+<tr>
+<td><code>PX</code></td>
+<td>Đơn xuất</td>
+</tr>
+<tr>
+<td><code>DS</code></td>
+<td>Đợt soạn hàng</td>
+</tr>
+<tr>
+<td><code>TH</code></td>
+<td>Thùng hàng</td>
+</tr>
+<tr>
+<td><code>GH</code></td>
+<td>Chuyến giao</td>
+</tr>
+<tr>
+<td><code>TR</code></td>
+<td>Phiếu trả hàng</td>
+</tr>
+<tr>
+<td><code>KK</code></td>
+<td>Phiếu kiểm kê</td>
+</tr>
+<tr>
+<td><code>DC</code></td>
+<td>Phiếu điều chỉnh</td>
+</tr>
+<tr>
+<td><code>TS</code></td>
+<td>Tác vụ kho</td>
+</tr>
+<tr>
+<td><code>GD</code></td>
+<td>Giao dịch tồn</td>
+</tr>
+</tbody></table></div>
 <h3 id="815-chong-gui-trung-idempotency-key">8.15. Chống gửi trùng (Idempotency-Key)</h3>
 <p>Mạng Wi-Fi trong kho chập chờn: PDA gửi xác nhận, không nhận được trả lời, gửi lại. Không có cơ chế này thì hàng bị nhận hai lần. Cách làm theo kiểu Stripe, áp dụng cho mọi <code>POST</code>, <code>PUT</code>, <code>PATCH</code>, <code>DELETE</code> có header <code>Idempotency-Key</code> (bộ lọc chạy sau bước xác thực JWT).</p>
 <pre class="mermaid">sequenceDiagram
@@ -3596,6 +3693,66 @@ RETURNING last_value;</code></pre>
 <td><code>^CI28</code> (UTF-8). Font có sẵn trong máy in (<code>wms.labels.zpl-font=0</code>) không có dấu nên chữ được bỏ dấu; nạp font TTF vào máy in rồi đổi cấu hình này để in có dấu</td>
 </tr>
 </tbody></table></div>
+<h3 id="817-tra-hang-cua-khach-rma">8.17. Trả hàng của khách (RMA)</h3>
+<p><strong>Vòng đời phiếu trả hàng:</strong></p>
+<pre class="mermaid">stateDiagram-v2
+    [*] --&gt; REQUESTED: Create
+    REQUESTED --&gt; RECEIVING: First scan
+    REQUESTED --&gt; CANCELLED: Cancel
+    RECEIVING --&gt; REQUESTED: Undo all scans
+    RECEIVING --&gt; RECEIVED: Finish receiving
+    RECEIVED --&gt; INSPECTED: Every received line inspected
+    INSPECTED --&gt; CLOSED: Close and dispose
+    CLOSED --&gt; [*]
+    CANCELLED --&gt; [*]</pre>
+<div class="tw"><table class="stack"><thead><tr>
+<th>Bước</th>
+<th>Quy tắc</th>
+</tr>
+</thead><tbody><tr>
+<td>Lập phiếu theo đơn đã giao</td>
+<td>Chỉ đơn <code>SHIPPED</code> cùng kho. Mỗi dòng trỏ tới dòng đơn xuất gốc và có thể kèm lô; số được trả còn lại = số đã giao của dòng (theo lô lấy từ <code>package_items</code>) trừ số các phiếu khác đã nhận hoặc đang yêu cầu (phiếu <code>REQUESTED</code> / <code>RECEIVING</code> tính số lớn hơn giữa yêu cầu và thực nhận; phiếu đã hủy không tính). Vượt thì báo <code>RETURN_EXCEEDS_SHIPPED</code>. Khách hàng lấy theo đơn gốc</td>
+</tr>
+<tr>
+<td>Lập phiếu không có đơn gốc</td>
+<td>Chọn khách hàng (tùy chọn) và sản phẩm bất kỳ; dùng khi khách trả hàng mua qua kênh khác hoặc đơn quá cũ</td>
+</tr>
+<tr>
+<td>Sửa / hủy</td>
+<td>Chỉ khi <code>REQUESTED</code> (chưa nhận gì). Sau khi đã nhận thì không hủy được: hàng đã vào tồn, phải xử lý bằng kiểm tra</td>
+</tr>
+<tr>
+<td>Nhận hàng (PDA)</td>
+<td>Quét vị trí nhận: phải thuộc khu <code>RECEIVING</code> hoặc <code>QUARANTINE</code> của kho; <strong>mọi hàng của một phiếu nhận cùng một vị trí</strong> (vị trí đầu tiên được ghi vào <code>receive_location_id</code>). Quét hàng: số lượng theo đơn vị cơ sở (quét thùng nhân hệ số). Sản phẩm quản lý lô bắt buộc có lô <strong>đã tồn tại</strong> (hàng trả phải là lô kho đã giao); sản phẩm chỉ quản lý hạn dùng thì nhập hạn dùng</td>
+</tr>
+<tr>
+<td>Ghi tồn khi nhận</td>
+<td>Mỗi lần quét cộng ngay vào tồn tại vị trí nhận với trạng thái <code>QUARANTINE</code> (giao dịch <code>RETURN</code>, tham chiếu <code>RETURN_ORDER</code>), nên hàng trả không thể bị phân bổ trước khi được kiểm tra</td>
+</tr>
+<tr>
+<td>Ghép dòng</td>
+<td>Lần quét vào dòng cùng sản phẩm và lô; dòng yêu cầu chưa có lô nhận lô của lần quét đầu. Hàng không có trong yêu cầu tạo dòng mới với số yêu cầu 0 (cảnh báo <code>UNPLANNED</code>); nhận nhiều hơn số khách báo thì cảnh báo <code>OVER_REQUESTED</code>. Phiếu có đơn gốc: sản phẩm không có trong đơn bị từ chối (<code>WRONG_PRODUCT</code>), và tổng thực nhận của mọi phiếu không vượt số đã giao</td>
+</tr>
+<tr>
+<td>Quét nhầm</td>
+<td>Khi <code>RECEIVING</code>, <em>Hủy lần nhận</em> của một dòng trừ lại toàn bộ số đã nhận (<code>ADJUST_OUT</code>, lý do <code>RETURN_REVERSAL</code>); dòng ngoài yêu cầu bị xóa</td>
+</tr>
+<tr>
+<td>Xong nhận hàng</td>
+<td><code>RECEIVING</code> → <code>RECEIVED</code>, ghi người và giờ nhận. Dòng nhận thiếu giữ nguyên chênh lệch để đối chiếu với khách</td>
+</tr>
+<tr>
+<td>Kiểm tra</td>
+<td>Mỗi dòng đã nhận được tách thành một hay nhiều phần (<code>return_line_results</code>): số lượng, tình trạng <code>GOOD</code> / <code>DAMAGED</code>, cách xử lý <code>RESTOCK</code> / <code>SCRAP</code> / <code>RETURN_TO_VENDOR</code>. <strong>Tổng các phần phải bằng số đã nhận.</strong> Kiểm tra lại được cho tới khi đóng phiếu. Khi mọi dòng có hàng đều đã kiểm tra, phiếu → <code>INSPECTED</code></td>
+</tr>
+<tr>
+<td>Đóng phiếu</td>
+<td><code>RESTOCK</code> + <code>GOOD</code>: <code>QUARANTINE</code> → <code>AVAILABLE</code> tại vị trí nhận; <code>RESTOCK</code> + <code>DAMAGED</code>: → <code>DAMAGED</code> (giao dịch <code>STATUS_CHANGE</code>, lý do <code>RESTOCK</code>). Mỗi phần nhập lại kho sinh một tác vụ <code>PUTAWAY</code> (tham chiếu <code>RETURN_RESULT</code>) với vị trí đích theo chiến lược cất hàng (mục 8.4), nên hàng hỏng đi về khu <code>DAMAGE</code>. <code>SCRAP</code> và <code>RETURN_TO_VENDOR</code>: trừ khỏi tồn (<code>ADJUST_OUT</code>, lý do là cách xử lý). Phiếu → <code>CLOSED</code></td>
+</tr>
+</tbody></table></div>
+<blockquote>
+<p>Hủy bỏ và trả nhà cung cấp trừ tồn ngay khi đóng phiếu, không qua phiếu điều chỉnh có duyệt (mục 8.10): quyền <code>RETURN_EDIT</code> đã là người chịu trách nhiệm kiểm tra hàng trả. Việc lập phiếu xuất trả nhà cung cấp và chứng từ hủy hàng thuộc ERP.</p>
+</blockquote>
 
 <h2 id="9-thiet-ke-giao-dien">9. Thiết kế giao diện</h2>
 <h3 id="91-nguyen-tac">9.1. Nguyên tắc</h3>
@@ -4309,6 +4466,11 @@ RETURNING last_value;</code></pre>
 <td>Xếp chỗ theo phân loại ABC: bảng <code>product_abc</code> (Flyway V4), job đêm 01:30, màn hình xem / tính lại / ghi đè; gợi ý vị trí trả kèm lý do (mục 8.4). Nhãn và mã vạch GS1-128: giải mã khi quét, nhãn hàng và nhãn vị trí PDF / ZPL (mục 8.16). Chống gửi trùng bằng <code>Idempotency-Key</code> lưu Redis (mục 8.15), thêm mã lỗi <code>IDEMPOTENCY_KEY_INVALID</code>. API mới: <code>/barcodes/resolve</code>, <code>/abc-classifications</code>, <code>/inbound/docks</code>, <code>/inbound-orders/{id}/tasks</code>, <code>/receipts/{id}/labels</code>, <code>/locations/labels</code>. Giao diện web nhập kho, điều phối tác vụ và giao diện PDA nhận hàng, cất hàng</td>
 </tr>
 <tr>
+<td>0.15</td>
+<td>12/12/2026</td>
+<td>Trả hàng (RMA): lập phiếu theo đơn đã giao (số còn được trả theo dòng và lô) hoặc không có đơn gốc; nhận trên PDA vào khu nhận / cách ly với trạng thái <code>QUARANTINE</code>, hàng ngoài yêu cầu, hủy lần nhận; kiểm tra tách từng dòng theo tình trạng và cách xử lý (bảng mới <code>return_line_results</code>); đóng phiếu nhập lại kho kèm tác vụ cất hàng, hủy bỏ, trả NCC. Lỗi <code>RETURN_EXCEEDS_SHIPPED</code>. Flyway V8. Giao diện web và PDA (mục 8.17)</td>
+</tr>
+<tr>
 <td>0.14</td>
 <td>12/12/2026</td>
 <td>Tồn kho, kiểm kê và điều chỉnh: tra cứu tồn theo sản phẩm / vị trí, sổ giao dịch, cảnh báo sắp hết hàng / sắp hết hạn / chậm luân chuyển; phiếu kiểm kê <code>FULL</code> / <code>CYCLE</code> (theo ABC, ưu tiên vị trí lâu chưa kiểm) / <code>SPOT</code>, kiểm mù, tác vụ <code>COUNT</code> theo vị trí, đếm trên PDA, chênh lệch tính cả biến động sau khi chụp số, đếm lại, tự duyệt chênh lệch nhỏ, khóa vị trí đang kiểm; phiếu điều chỉnh có duyệt hai người (<code>APPROVAL_SELF</code>); kiểm đột xuất tự động sau khi báo thiếu, nhả <code>HOLD</code> khi đếm thấy hàng. Flyway V7 (phạm vi kiểm kê, <code>started_at</code>, <code>recount_no</code>, <code>reject_reason</code>). Giao diện web và PDA (mục 8.7, 8.10, 8.13)</td>
@@ -4564,16 +4726,32 @@ return_no|varchar(30)|NN UQ|
 warehouse_id|bigint|NN FK:warehouses|
 outbound_order_id|bigint|FK:outbound_orders|Đơn xuất gốc
 customer_id|bigint|FK:partners|
-reason|varchar(255)||
-status|varchar(20)|NN|REQUESTED, RECEIVED, INSPECTED, CLOSED|default 'REQUESTED'
-version|bigint|NN|@Version (optimistic lock)|default 0`);
-t('return_order_lines','in','Dòng hàng trả và cách xử lý.',`
+external_ref|varchar(50)||Số RMA của khách / ERP
+reason|varchar(255)||Lý do khách trả
+status|varchar(20)|NN|REQUESTED, RECEIVING, RECEIVED, INSPECTED, CLOSED, CANCELLED|default 'REQUESTED'
+receive_location_id|bigint|FK:locations|Vị trí nhận hàng trả (khu nhận hoặc cách ly)
+received_by|bigint|FK:users|
+received_at|timestamptz||
+closed_at|timestamptz||
+note|text||
+version|bigint|NN|@Version (optimistic lock)|default 0`,{i:['outbound_order_id']});
+t('return_order_lines','in','Dòng hàng trả: số khách báo và số thực nhận.',`
 return_order_id|bigint|NN FK:return_orders|
+outbound_order_line_id|bigint|FK:outbound_order_lines|Dòng đơn xuất gốc
 product_id|bigint|NN FK:products|
 lot_id|bigint|FK:lots|
+qty|numeric(18,3)|NN|Số khách báo trả; 0 nếu hàng không có trong yêu cầu|check (qty >= 0)
+received_qty|numeric(18,3)|NN|Số thực nhận (đơn vị cơ sở)|default 0
+location_id|bigint|FK:locations|Vị trí đang giữ hàng trả
+inspected_by|bigint|FK:users|
+inspected_at|timestamptz||
+note|varchar(255)||`,{i:['return_order_id']});
+t('return_line_results','in','Kết quả kiểm tra hàng trả: một dòng có thể tách thành nhiều phần với tình trạng và cách xử lý khác nhau.',`
+return_order_line_id|bigint|NN FK:return_order_lines|
 qty|numeric(18,3)|NN||check (qty > 0)
-condition|varchar(20)||GOOD, DAMAGED
-disposition|varchar(20)||RESTOCK, SCRAP, RETURN_TO_VENDOR`);
+condition|varchar(20)|NN|GOOD, DAMAGED
+disposition|varchar(20)|NN|RESTOCK, SCRAP, RETURN_TO_VENDOR
+task_id|bigint|FK:tasks|Tác vụ cất hàng khi nhập lại kho`,{i:['return_order_line_id']});
 
 /* ---------- Outbound ---------- */
 t('waves','out','Đợt soạn hàng gom nhiều đơn.',`
@@ -4720,7 +4898,7 @@ new_value|jsonb||
 ip_address|varchar(45)||`,{i:['entity_type, entity_id','user_id']});
 
 /* English table comments, used in the generated DDL */
-const EN={"categories":"Product categories (tree)","uoms":"Units of measure","products":"Products (SKU) and tracking flags","product_uoms":"Unit conversions per product","partners":"Suppliers, customers and carriers","warehouses":"Physical warehouses","zones":"Zones inside a warehouse","locations":"Storage locations (bins)","lots":"Lots with manufacturing and expiry dates","inventory_balances":"Current stock per location, product, lot and status (hot table)","inventory_transactions":"Append-only stock ledger","product_abc":"ABC classification per warehouse by pick velocity","pick_faces":"Fixed pick locations per product with min / max","putaway_rules":"Putaway strategy rules evaluated in sequence","cycle_counts":"Stock count headers","cycle_count_lines":"Stock count lines","stock_adjustments":"Stock adjustment headers (require approval)","stock_adjustment_lines":"Stock adjustment lines","inbound_orders":"Expected receipts (ASN / PO)","inbound_order_lines":"Expected receipt lines","receipts":"Physical receiving sessions","receipt_lines":"Scanned received goods with QC result","return_orders":"Customer returns (RMA)","return_order_lines":"Customer return lines","waves":"Pick waves","outbound_orders":"Outbound orders (SO)","outbound_order_lines":"Outbound order lines","reservations":"Stock reserved for outbound order lines","allocation_rules":"Allocation strategy rules per customer / product / order type","shipments":"Shipments handed to carriers","packages":"Packed cartons","package_items":"Items inside each carton","tasks":"Warehouse task queue (putaway, pick, move, replenish, count)","users":"User accounts","roles":"Roles","permissions":"Fine-grained permissions","role_permissions":"Role to permission mapping","user_roles":"User to role mapping","user_warehouses":"Warehouses a user may operate in","settings":"System settings with optional per-warehouse override","document_sequences":"Document number counters per prefix and day","audit_logs":"User action audit log"};
+const EN={"categories":"Product categories (tree)","uoms":"Units of measure","products":"Products (SKU) and tracking flags","product_uoms":"Unit conversions per product","partners":"Suppliers, customers and carriers","warehouses":"Physical warehouses","zones":"Zones inside a warehouse","locations":"Storage locations (bins)","lots":"Lots with manufacturing and expiry dates","inventory_balances":"Current stock per location, product, lot and status (hot table)","inventory_transactions":"Append-only stock ledger","product_abc":"ABC classification per warehouse by pick velocity","pick_faces":"Fixed pick locations per product with min / max","putaway_rules":"Putaway strategy rules evaluated in sequence","cycle_counts":"Stock count headers","cycle_count_lines":"Stock count lines","stock_adjustments":"Stock adjustment headers (require approval)","stock_adjustment_lines":"Stock adjustment lines","inbound_orders":"Expected receipts (ASN / PO)","inbound_order_lines":"Expected receipt lines","receipts":"Physical receiving sessions","receipt_lines":"Scanned received goods with QC result","return_orders":"Customer returns (RMA)","return_order_lines":"Customer return lines (requested and received)","return_line_results":"Inspection result and disposition per part of a return line","waves":"Pick waves","outbound_orders":"Outbound orders (SO)","outbound_order_lines":"Outbound order lines","reservations":"Stock reserved for outbound order lines","allocation_rules":"Allocation strategy rules per customer / product / order type","shipments":"Shipments handed to carriers","packages":"Packed cartons","package_items":"Items inside each carton","tasks":"Warehouse task queue (putaway, pick, move, replenish, count)","users":"User accounts","roles":"Roles","permissions":"Fine-grained permissions","role_permissions":"Role to permission mapping","user_roles":"User to role mapping","user_warehouses":"Warehouses a user may operate in","settings":"System settings with optional per-warehouse override","document_sequences":"Document number counters per prefix and day","audit_logs":"User action audit log"};
 
 /* ---------- derived ---------- */
 const by=Object.fromEntries(T.map(x=>[x.n,x]));
@@ -4729,7 +4907,7 @@ for(const x of T)for(const c of x.c){const d=fkOf(c);if(!d||d===x.n)continue;con
 const nFk=T.reduce((a,x)=>a+x.c.filter(c=>fkOf(c)).length,0);
 const esc=s=>String(s).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const aid=n=>'t-'+n.replace(/_/g,'-');
-document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.14</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>141</b>dòng endpoint</span>`;
+document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.15</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>147</b>dòng endpoint</span>`;
 
 /* ---------- diagram ---------- */
 const CW=240,BW=190,BH=30,GAP=12,X0=20,Y0=58;const pos={};

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Phiên bản** | 0.14 |
+| **Phiên bản** | 0.15 |
 | **Cập nhật** | 12/12/2026 |
 | **Công nghệ** | Backend Spring Boot 3 (Java 21) · Frontend Next.js 15 · PostgreSQL 15+ |
 | **Trạng thái** | Đang triển khai. Đã xong: thiết kế, khung dự án, dữ liệu gốc, InventoryService, nhập kho (API và giao diện web + PDA), phân loại ABC, in nhãn GS1-128, chống gửi trùng, xuất kho (phân bổ, đợt soạn, soạn hàng, đóng gói, giao hàng; giao diện web + PDA). Tiếp theo: tồn kho, kiểm kê và điều chỉnh |
@@ -168,7 +168,7 @@ Ngoài vai trò, người dùng còn bị giới hạn **theo kho** (bảng `use
 | Tác vụ | `PENDING` → `ASSIGNED` → `IN_PROGRESS` → `DONE` (hoặc `CANCELLED`) |
 | Kiểm kê | `DRAFT` → `IN_PROGRESS` → `REVIEW` → `COMPLETED` (hoặc `CANCELLED`) |
 | Điều chỉnh tồn | `DRAFT` → `PENDING_APPROVAL` → `APPROVED` / `REJECTED` |
-| Trả hàng | `REQUESTED` → `RECEIVED` → `INSPECTED` → `CLOSED` |
+| Trả hàng | `REQUESTED` → `RECEIVING` → `RECEIVED` → `INSPECTED` → `CLOSED`; hủy khi `REQUESTED` → `CANCELLED` (mục 8.17) |
 
 **Phiếu nhập**
 
@@ -497,11 +497,11 @@ flowchart LR
 |---|---|
 | Dữ liệu gốc | `categories`, `uoms`, `products`, `product_uoms`, `partners`, `warehouses`, `zones`, `locations`, `lots` |
 | Tồn kho & kiểm kê | `inventory_balances`, `inventory_transactions`, `cycle_counts`, `cycle_count_lines`, `stock_adjustments`, `stock_adjustment_lines` |
-| Nhập kho & trả hàng | `inbound_orders`, `inbound_order_lines`, `receipts`, `receipt_lines`, `return_orders`, `return_order_lines` |
+| Nhập kho & trả hàng | `inbound_orders`, `inbound_order_lines`, `receipts`, `receipt_lines`, `return_orders`, `return_order_lines`, `return_line_results` |
 | Xuất kho | `waves`, `outbound_orders`, `outbound_order_lines`, `reservations`, `shipments`, `packages`, `package_items` |
 | Tác vụ & hệ thống | `tasks`, `users`, `roles`, `permissions`, `role_permissions`, `user_roles`, `user_warehouses`, `settings`, `document_sequences`, `audit_logs` |
 
-### 6.4. Nhập kho & trả hàng (6 bảng)
+### 6.4. Nhập kho & trả hàng (7 bảng)
 
 #### `inbound_orders`
 
@@ -586,23 +586,52 @@ Khách trả hàng (RMA).
 | `warehouse_id` | bigint | NOT NULL, FK → `warehouses` |  |
 | `outbound_order_id` | bigint | FK → `outbound_orders` | Đơn xuất gốc |
 | `customer_id` | bigint | FK → `partners` |  |
-| `reason` | varchar(255) |  |  |
-| `status` | varchar(20) | NOT NULL; `default 'REQUESTED'` | REQUESTED, RECEIVED, INSPECTED, CLOSED |
+| `external_ref` | varchar(50) |  | Số RMA của khách / ERP |
+| `reason` | varchar(255) |  | Lý do khách trả |
+| `status` | varchar(20) | NOT NULL; `default 'REQUESTED'` | REQUESTED, RECEIVING, RECEIVED, INSPECTED, CLOSED, CANCELLED |
+| `receive_location_id` | bigint | FK → `locations` | Vị trí nhận hàng trả (khu nhận hoặc cách ly) |
+| `received_by` | bigint | FK → `users` |  |
+| `received_at` | timestamptz |  |  |
+| `closed_at` | timestamptz |  |  |
+| `note` | text |  |  |
 | `version` | bigint | NOT NULL; `default 0` | @Version (optimistic lock) |
+
+Index: `(outbound_order_id)`
 
 #### `return_order_lines`
 
-Dòng hàng trả và cách xử lý.
+Dòng hàng trả: số khách báo và số thực nhận.
 
 | Cột | Kiểu | Ràng buộc | Ghi chú |
 |---|---|---|---|
 | `id` | bigint | PK |  |
 | `return_order_id` | bigint | NOT NULL, FK → `return_orders` |  |
+| `outbound_order_line_id` | bigint | FK → `outbound_order_lines` | Dòng đơn xuất gốc |
 | `product_id` | bigint | NOT NULL, FK → `products` |  |
 | `lot_id` | bigint | FK → `lots` |  |
+| `qty` | numeric(18,3) | NOT NULL; `check (qty >= 0)` | Số khách báo trả; 0 nếu hàng không có trong yêu cầu |
+| `received_qty` | numeric(18,3) | NOT NULL; `default 0` | Số thực nhận (đơn vị cơ sở) |
+| `location_id` | bigint | FK → `locations` | Vị trí đang giữ hàng trả |
+| `inspected_by` | bigint | FK → `users` |  |
+| `inspected_at` | timestamptz |  |  |
+| `note` | varchar(255) |  |  |
+
+Index: `(return_order_id)`
+
+#### `return_line_results`
+
+Kết quả kiểm tra hàng trả: một dòng có thể tách thành nhiều phần với tình trạng và cách xử lý khác nhau.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `return_order_line_id` | bigint | NOT NULL, FK → `return_order_lines` |  |
 | `qty` | numeric(18,3) | NOT NULL; `check (qty > 0)` |  |
-| `condition` | varchar(20) |  | GOOD, DAMAGED |
-| `disposition` | varchar(20) |  | RESTOCK, SCRAP, RETURN_TO_VENDOR |
+| `condition` | varchar(20) | NOT NULL | GOOD, DAMAGED |
+| `disposition` | varchar(20) | NOT NULL | RESTOCK, SCRAP, RETURN_TO_VENDOR |
+| `task_id` | bigint | FK → `tasks` | Tác vụ cất hàng khi nhập lại kho |
+
+Index: `(return_order_line_id)`
 
 ### 6.5. Dữ liệu gốc (9 bảng)
 
@@ -1383,10 +1412,16 @@ Ký hiệu cột **Mã CN** là mã chức năng ở mục 3. Đường dẫn đ
 | POST | `/receipts/{id}/complete` | Hoàn tất lần nhận, **sinh tác vụ cất hàng** | `INBOUND_RECEIVE` | IN-02, IN-05 |
 | GET | `/putaway/suggestions?warehouseId=&productId=&lotId=&status=&qty=` | Gợi ý 3 vị trí cất hàng theo luật cất hàng, mỗi vị trí kèm lý do và tên luật (mục 8.4) | `INBOUND_RECEIVE` | IN-05 |
 | GET | `/receipts/{id}/labels?format=pdf\|zpl&lineId=&copies=` | In nhãn hàng 100 × 150 mm cho cả lần nhận hoặc một dòng (mục 8.16) | `INBOUND_VIEW` | IN-07 |
-| CRUD | `/return-orders` | Phiếu trả hàng | `RETURN_VIEW` / `RETURN_EDIT` | IN-08 |
-| POST | `/return-orders/{id}/receive` | Nhận hàng trả về khu cách ly | `RETURN_EDIT` | IN-08 |
-| POST | `/return-orders/{id}/inspect` | Ghi tình trạng và cách xử lý từng dòng | `RETURN_EDIT` | IN-08 |
-| POST | `/return-orders/{id}/close` | Thực hiện xử lý: nhập lại kho / hủy / trả NCC | `RETURN_EDIT` | IN-08 |
+| GET | `/return-orders?warehouseId=&status=&outboundOrderId=&q=` | Danh sách phiếu trả hàng | `RETURN_VIEW` | IN-08 |
+| GET | `/return-orders/shipped-orders?warehouseId=&q=` | Đơn đã giao để lập phiếu trả | `RETURN_EDIT` | IN-08 |
+| GET | `/return-orders/returnable?outboundOrderId=&excludeReturnId=` | Số còn được trả theo dòng đơn và lô | `RETURN_EDIT` | IN-08 |
+| POST / GET / PUT | `/return-orders`, `/return-orders/{id}` | Lập / xem / sửa (khi `REQUESTED`) | `RETURN_EDIT` / `RETURN_VIEW` | IN-08 |
+| POST | `/return-orders/{id}/cancel` | Hủy khi chưa nhận | `RETURN_EDIT` | IN-08 |
+| POST | `/return-orders/{id}/receive` | **Quét nhận:** `locationId`, `productId`, `lotNo`, `expiryDate`, `qty`; trả về dòng và cảnh báo | `RETURN_EDIT` | IN-08 |
+| POST | `/return-orders/{id}/lines/{lineId}/reset` | Hủy số đã nhận của một dòng | `RETURN_EDIT` | IN-08 |
+| POST | `/return-orders/{id}/finish-receiving` | Xong nhận hàng → `RECEIVED` | `RETURN_EDIT` | IN-08 |
+| POST | `/return-orders/{id}/lines/{lineId}/inspect` | Kết quả kiểm tra: `results[]` (`qty`, `condition`, `disposition`), `note` | `RETURN_EDIT` | IN-08 |
+| POST | `/return-orders/{id}/close` | Thực hiện xử lý: nhập lại kho / hủy / trả NCC (mục 8.17) | `RETURN_EDIT` | IN-08 |
 
 #### 7.4.4. Tồn kho, kiểm kê, điều chỉnh
 
@@ -1523,7 +1558,8 @@ Mọi API dưới đây chạy trong **một transaction** và đều đi qua `I
 | `POST /tasks/{id}/short` | − `qty_reserved` phần thiếu; dòng tồn chuyển `HOLD` chờ kiểm | `STATUS_CHANGE` | Phân bổ lại; sinh `cycle_counts` loại `SPOT` cho vị trí |
 | `POST /shipments/{id}/ship` | − `qty_on_hand` và − `qty_reserved` tại khu đóng gói | `SHIP` | `shipped_qty`; đơn → `SHIPPED`; chuyến → `SHIPPED` |
 | `POST /stock-adjustments/{id}/approve` | ± `qty_on_hand` theo `qty_diff` | `ADJUST_IN` / `ADJUST_OUT` | Phiếu → `APPROVED` |
-| `POST /return-orders/{id}/close` | + tồn (nhập lại) hoặc không đổi (hủy) | `RETURN` | Phiếu → `CLOSED` |
+| `POST /return-orders/{id}/receive` | + `QUARANTINE` tại vị trí nhận | `RETURN` | `received_qty`; phiếu → `RECEIVING` |
+| `POST /return-orders/{id}/close` | Nhập lại: `QUARANTINE` → `AVAILABLE` / `DAMAGED`; hủy, trả NCC: − tồn | `STATUS_CHANGE` / `ADJUST_OUT` | Tác vụ `PUTAWAY` cho phần nhập lại; phiếu → `CLOSED` |
 
 ### 7.6. Mẫu request / response các API lõi
 
@@ -2231,6 +2267,20 @@ RETURNING last_value;
 
 Định dạng: `{prefix}-{yyyyMMdd}-{số 4 chữ số}`, ví dụ `PN-20261210-0003`. Transaction bị hoàn tác thì số đó cũng không bị dùng, nên không có khoảng trống số.
 
+| Tiền tố | Chứng từ |
+|---|---|
+| `PN` | Phiếu nhập |
+| `NH` | Lần nhận hàng |
+| `PX` | Đơn xuất |
+| `DS` | Đợt soạn hàng |
+| `TH` | Thùng hàng |
+| `GH` | Chuyến giao |
+| `TR` | Phiếu trả hàng |
+| `KK` | Phiếu kiểm kê |
+| `DC` | Phiếu điều chỉnh |
+| `TS` | Tác vụ kho |
+| `GD` | Giao dịch tồn |
+
 ### 8.15. Chống gửi trùng (Idempotency-Key)
 
 Mạng Wi-Fi trong kho chập chờn: PDA gửi xác nhận, không nhận được trả lời, gửi lại. Không có cơ chế này thì hàng bị nhận hai lần. Cách làm theo kiểu Stripe, áp dụng cho mọi `POST`, `PUT`, `PATCH`, `DELETE` có header `Idempotency-Key` (bộ lọc chạy sau bước xác thực JWT).
@@ -2284,6 +2334,38 @@ Nhãn vị trí 100 × 50 mm: mã vị trí chữ lớn và mã vạch Code 128 
 |---|---|---|
 | PDF (`format=pdf`) | Máy in văn phòng hoặc máy in nhãn qua driver | Font Liberation Sans, hiển thị đầy đủ dấu tiếng Việt |
 | ZPL (`format=zpl`) | Máy in nhãn Zebra (203 dpi), gửi thẳng tới máy in | `^CI28` (UTF-8). Font có sẵn trong máy in (`wms.labels.zpl-font=0`) không có dấu nên chữ được bỏ dấu; nạp font TTF vào máy in rồi đổi cấu hình này để in có dấu |
+
+### 8.17. Trả hàng của khách (RMA)
+
+**Vòng đời phiếu trả hàng:**
+
+```mermaid
+stateDiagram-v2
+    [*] --> REQUESTED: Create
+    REQUESTED --> RECEIVING: First scan
+    REQUESTED --> CANCELLED: Cancel
+    RECEIVING --> REQUESTED: Undo all scans
+    RECEIVING --> RECEIVED: Finish receiving
+    RECEIVED --> INSPECTED: Every received line inspected
+    INSPECTED --> CLOSED: Close and dispose
+    CLOSED --> [*]
+    CANCELLED --> [*]
+```
+
+| Bước | Quy tắc |
+|---|---|
+| Lập phiếu theo đơn đã giao | Chỉ đơn `SHIPPED` cùng kho. Mỗi dòng trỏ tới dòng đơn xuất gốc và có thể kèm lô; số được trả còn lại = số đã giao của dòng (theo lô lấy từ `package_items`) trừ số các phiếu khác đã nhận hoặc đang yêu cầu (phiếu `REQUESTED` / `RECEIVING` tính số lớn hơn giữa yêu cầu và thực nhận; phiếu đã hủy không tính). Vượt thì báo `RETURN_EXCEEDS_SHIPPED`. Khách hàng lấy theo đơn gốc |
+| Lập phiếu không có đơn gốc | Chọn khách hàng (tùy chọn) và sản phẩm bất kỳ; dùng khi khách trả hàng mua qua kênh khác hoặc đơn quá cũ |
+| Sửa / hủy | Chỉ khi `REQUESTED` (chưa nhận gì). Sau khi đã nhận thì không hủy được: hàng đã vào tồn, phải xử lý bằng kiểm tra |
+| Nhận hàng (PDA) | Quét vị trí nhận: phải thuộc khu `RECEIVING` hoặc `QUARANTINE` của kho; **mọi hàng của một phiếu nhận cùng một vị trí** (vị trí đầu tiên được ghi vào `receive_location_id`). Quét hàng: số lượng theo đơn vị cơ sở (quét thùng nhân hệ số). Sản phẩm quản lý lô bắt buộc có lô **đã tồn tại** (hàng trả phải là lô kho đã giao); sản phẩm chỉ quản lý hạn dùng thì nhập hạn dùng |
+| Ghi tồn khi nhận | Mỗi lần quét cộng ngay vào tồn tại vị trí nhận với trạng thái `QUARANTINE` (giao dịch `RETURN`, tham chiếu `RETURN_ORDER`), nên hàng trả không thể bị phân bổ trước khi được kiểm tra |
+| Ghép dòng | Lần quét vào dòng cùng sản phẩm và lô; dòng yêu cầu chưa có lô nhận lô của lần quét đầu. Hàng không có trong yêu cầu tạo dòng mới với số yêu cầu 0 (cảnh báo `UNPLANNED`); nhận nhiều hơn số khách báo thì cảnh báo `OVER_REQUESTED`. Phiếu có đơn gốc: sản phẩm không có trong đơn bị từ chối (`WRONG_PRODUCT`), và tổng thực nhận của mọi phiếu không vượt số đã giao |
+| Quét nhầm | Khi `RECEIVING`, *Hủy lần nhận* của một dòng trừ lại toàn bộ số đã nhận (`ADJUST_OUT`, lý do `RETURN_REVERSAL`); dòng ngoài yêu cầu bị xóa |
+| Xong nhận hàng | `RECEIVING` → `RECEIVED`, ghi người và giờ nhận. Dòng nhận thiếu giữ nguyên chênh lệch để đối chiếu với khách |
+| Kiểm tra | Mỗi dòng đã nhận được tách thành một hay nhiều phần (`return_line_results`): số lượng, tình trạng `GOOD` / `DAMAGED`, cách xử lý `RESTOCK` / `SCRAP` / `RETURN_TO_VENDOR`. **Tổng các phần phải bằng số đã nhận.** Kiểm tra lại được cho tới khi đóng phiếu. Khi mọi dòng có hàng đều đã kiểm tra, phiếu → `INSPECTED` |
+| Đóng phiếu | `RESTOCK` + `GOOD`: `QUARANTINE` → `AVAILABLE` tại vị trí nhận; `RESTOCK` + `DAMAGED`: → `DAMAGED` (giao dịch `STATUS_CHANGE`, lý do `RESTOCK`). Mỗi phần nhập lại kho sinh một tác vụ `PUTAWAY` (tham chiếu `RETURN_RESULT`) với vị trí đích theo chiến lược cất hàng (mục 8.4), nên hàng hỏng đi về khu `DAMAGE`. `SCRAP` và `RETURN_TO_VENDOR`: trừ khỏi tồn (`ADJUST_OUT`, lý do là cách xử lý). Phiếu → `CLOSED` |
+
+> Hủy bỏ và trả nhà cung cấp trừ tồn ngay khi đóng phiếu, không qua phiếu điều chỉnh có duyệt (mục 8.10): quyền `RETURN_EDIT` đã là người chịu trách nhiệm kiểm tra hàng trả. Việc lập phiếu xuất trả nhà cung cấp và chứng từ hủy hàng thuộc ERP.
 
 ---
 
@@ -2625,9 +2707,16 @@ erDiagram
   warehouses ||--o{ return_orders : "warehouse_id"
   outbound_orders ||--o{ return_orders : "outbound_order_id"
   partners ||--o{ return_orders : "customer_id"
+  locations ||--o{ return_orders : "receive_location_id"
+  users ||--o{ return_orders : "received_by"
   return_orders ||--o{ return_order_lines : "return_order_id"
+  outbound_order_lines ||--o{ return_order_lines : "outbound_order_line_id"
   products ||--o{ return_order_lines : "product_id"
   lots ||--o{ return_order_lines : "lot_id"
+  locations ||--o{ return_order_lines : "location_id"
+  users ||--o{ return_order_lines : "inspected_by"
+  return_order_lines ||--o{ return_line_results : "return_order_line_id"
+  tasks ||--o{ return_line_results : "task_id"
   warehouses ||--o{ waves : "warehouse_id"
   warehouses ||--o{ outbound_orders : "warehouse_id"
   partners ||--o{ outbound_orders : "customer_id"
@@ -3158,29 +3247,21 @@ create table return_orders (
   warehouse_id bigint not null references warehouses(id),
   outbound_order_id bigint references outbound_orders(id),
   customer_id bigint references partners(id),
+  external_ref varchar(50),
   reason varchar(255),
   status varchar(20) not null default 'REQUESTED',
+  receive_location_id bigint references locations(id),
+  received_by bigint references users(id),
+  received_at timestamptz,
+  closed_at timestamptz,
+  note text,
   version bigint not null default 0,
   created_at timestamptz not null default now(),
   created_by bigint,
   updated_at timestamptz,
   updated_by bigint
 );
-
--- Customer return lines
-create table return_order_lines (
-  id bigint generated always as identity primary key,
-  return_order_id bigint not null references return_orders(id),
-  product_id bigint not null references products(id),
-  lot_id bigint references lots(id),
-  qty numeric(18,3) not null check (qty > 0),
-  condition varchar(20),
-  disposition varchar(20),
-  created_at timestamptz not null default now(),
-  created_by bigint,
-  updated_at timestamptz,
-  updated_by bigint
-);
+create index ix_return_orders_outbound_order_id on return_orders (outbound_order_id);
 
 -- Outbound order lines
 create table outbound_order_lines (
@@ -3201,6 +3282,26 @@ create table outbound_order_lines (
   constraint uq_outbound_order_lines_outbound_order_line_no unique (outbound_order_id, line_no)
 );
 
+-- Customer return lines (requested and received)
+create table return_order_lines (
+  id bigint generated always as identity primary key,
+  return_order_id bigint not null references return_orders(id),
+  outbound_order_line_id bigint references outbound_order_lines(id),
+  product_id bigint not null references products(id),
+  lot_id bigint references lots(id),
+  qty numeric(18,3) not null check (qty >= 0),
+  received_qty numeric(18,3) not null default 0,
+  location_id bigint references locations(id),
+  inspected_by bigint references users(id),
+  inspected_at timestamptz,
+  note varchar(255),
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_return_order_lines_return_order_id on return_order_lines (return_order_id);
+
 -- Stock reserved for outbound order lines
 create table reservations (
   id bigint generated always as identity primary key,
@@ -3219,6 +3320,53 @@ create table reservations (
 create index ix_reservations_outbound_order_line_id on reservations (outbound_order_line_id);
 create index ix_reservations_inventory_balance_id on reservations (inventory_balance_id);
 create index ix_reservations_status on reservations (status);
+
+-- Warehouse task queue (putaway, pick, move, replenish, count)
+create table tasks (
+  id bigint generated always as identity primary key,
+  task_no varchar(30) not null unique,
+  warehouse_id bigint not null references warehouses(id),
+  task_type varchar(20) not null,
+  status varchar(20) not null default 'PENDING',
+  priority smallint not null default 5,
+  product_id bigint references products(id),
+  lot_id bigint references lots(id),
+  from_location_id bigint references locations(id),
+  to_location_id bigint references locations(id),
+  qty numeric(18,3) not null,
+  done_qty numeric(18,3) not null default 0,
+  reservation_id bigint references reservations(id),
+  ref_type varchar(30),
+  ref_id bigint,
+  assigned_to bigint references users(id),
+  started_at timestamptz,
+  completed_at timestamptz,
+  stock_status varchar(20),
+  version bigint not null default 0,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_tasks_warehouse_id_status_task_type on tasks (warehouse_id, status, task_type);
+create index ix_tasks_assigned_to_status on tasks (assigned_to, status);
+create index ix_tasks_ref_type_ref_id on tasks (ref_type, ref_id);
+create index ix_tasks_reservation_id on tasks (reservation_id);
+
+-- Inspection result and disposition per part of a return line
+create table return_line_results (
+  id bigint generated always as identity primary key,
+  return_order_line_id bigint not null references return_order_lines(id),
+  qty numeric(18,3) not null check (qty > 0),
+  condition varchar(20) not null,
+  disposition varchar(20) not null,
+  task_id bigint references tasks(id),
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_return_line_results_return_order_line_id on return_line_results (return_order_line_id);
 
 -- Allocation strategy rules per customer / product / order type
 create table allocation_rules (
@@ -3293,38 +3441,6 @@ create table package_items (
   updated_by bigint
 );
 create index ix_package_items_package_id on package_items (package_id);
-
--- Warehouse task queue (putaway, pick, move, replenish, count)
-create table tasks (
-  id bigint generated always as identity primary key,
-  task_no varchar(30) not null unique,
-  warehouse_id bigint not null references warehouses(id),
-  task_type varchar(20) not null,
-  status varchar(20) not null default 'PENDING',
-  priority smallint not null default 5,
-  product_id bigint references products(id),
-  lot_id bigint references lots(id),
-  from_location_id bigint references locations(id),
-  to_location_id bigint references locations(id),
-  qty numeric(18,3) not null,
-  done_qty numeric(18,3) not null default 0,
-  reservation_id bigint references reservations(id),
-  ref_type varchar(30),
-  ref_id bigint,
-  assigned_to bigint references users(id),
-  started_at timestamptz,
-  completed_at timestamptz,
-  stock_status varchar(20),
-  version bigint not null default 0,
-  created_at timestamptz not null default now(),
-  created_by bigint,
-  updated_at timestamptz,
-  updated_by bigint
-);
-create index ix_tasks_warehouse_id_status_task_type on tasks (warehouse_id, status, task_type);
-create index ix_tasks_assigned_to_status on tasks (assigned_to, status);
-create index ix_tasks_ref_type_ref_id on tasks (ref_type, ref_id);
-create index ix_tasks_reservation_id on tasks (reservation_id);
 
 -- Roles
 create table roles (
@@ -3445,6 +3561,7 @@ create index ix_audit_logs_user_id on audit_logs (user_id);
 | 0.9 | 11/12/2026 | Triển khai API dữ liệu gốc (kho, khu, vị trí sinh hàng loạt, đối tác, đơn vị tính, danh mục, đơn vị quy đổi) và `InventoryService` với khóa theo thứ tự id, tự thử lại khi tranh chấp, phạm vi kho; API tra cứu tồn và sổ giao dịch. Bổ sung mã lỗi `IN_USE`, `INVALID_QUANTITY`, `BULK_LIMIT_EXCEEDED`, `INVALID_CREDENTIALS`, `ACCOUNT_LOCKED`, `UNSUPPORTED_LOCALE`, `MALFORMED_REQUEST`; thêm bảng tình trạng triển khai ở mục 5.4 |
 | 0.10 | 11/12/2026 | Triển khai module nhập kho (phiếu nhập, quét nhận, tạo lô, QC, hoàn tất lần nhận) và hàng đợi tác vụ với xác nhận cất hàng; gợi ý vị trí cất hàng theo mục 8.4. Lược đồ: thêm cột `version` (khóa lạc quan) cho các bảng chứng từ và `tasks`, thêm `tasks.stock_status` (Flyway V3); phụ lục B nay là lược đồ đầy đủ `docs/schema.sql`. Bổ sung mã lỗi dùng thật: `WRONG_PRODUCT`, `OVER_RECEIPT`, `EXPIRY_REQUIRED`, `LOT_EXPIRY_MISMATCH`, `LOCATION_FULL` |
 | 0.11 | 12/12/2026 | Xếp chỗ theo phân loại ABC: bảng `product_abc` (Flyway V4), job đêm 01:30, màn hình xem / tính lại / ghi đè; gợi ý vị trí trả kèm lý do (mục 8.4). Nhãn và mã vạch GS1-128: giải mã khi quét, nhãn hàng và nhãn vị trí PDF / ZPL (mục 8.16). Chống gửi trùng bằng `Idempotency-Key` lưu Redis (mục 8.15), thêm mã lỗi `IDEMPOTENCY_KEY_INVALID`. API mới: `/barcodes/resolve`, `/abc-classifications`, `/inbound/docks`, `/inbound-orders/{id}/tasks`, `/receipts/{id}/labels`, `/locations/labels`. Giao diện web nhập kho, điều phối tác vụ và giao diện PDA nhận hàng, cất hàng |
+| 0.15 | 12/12/2026 | Trả hàng (RMA): lập phiếu theo đơn đã giao (số còn được trả theo dòng và lô) hoặc không có đơn gốc; nhận trên PDA vào khu nhận / cách ly với trạng thái `QUARANTINE`, hàng ngoài yêu cầu, hủy lần nhận; kiểm tra tách từng dòng theo tình trạng và cách xử lý (bảng mới `return_line_results`); đóng phiếu nhập lại kho kèm tác vụ cất hàng, hủy bỏ, trả NCC. Lỗi `RETURN_EXCEEDS_SHIPPED`. Flyway V8. Giao diện web và PDA (mục 8.17) |
 | 0.14 | 12/12/2026 | Tồn kho, kiểm kê và điều chỉnh: tra cứu tồn theo sản phẩm / vị trí, sổ giao dịch, cảnh báo sắp hết hàng / sắp hết hạn / chậm luân chuyển; phiếu kiểm kê `FULL` / `CYCLE` (theo ABC, ưu tiên vị trí lâu chưa kiểm) / `SPOT`, kiểm mù, tác vụ `COUNT` theo vị trí, đếm trên PDA, chênh lệch tính cả biến động sau khi chụp số, đếm lại, tự duyệt chênh lệch nhỏ, khóa vị trí đang kiểm; phiếu điều chỉnh có duyệt hai người (`APPROVAL_SELF`); kiểm đột xuất tự động sau khi báo thiếu, nhả `HOLD` khi đếm thấy hàng. Flyway V7 (phạm vi kiểm kê, `started_at`, `recount_no`, `reject_reason`). Giao diện web và PDA (mục 8.7, 8.10, 8.13) |
 | 0.13 | 12/12/2026 | Chiến lược cất hàng và phân bổ cấu hình được, như các WMS thương mại: bảng `putaway_rules` (5 phương pháp, điều kiện theo SP / danh mục / ABC / trạng thái, giới hạn khu và % lấp đầy, tràn sang luật sau), `pick_faces` (vị trí cố định), `allocation_rules` (theo khách / SP / danh mục / loại đơn; FEFO / FIFO / LIFO, 4 thứ tự vị trí, khu lấy hàng, hạn dùng còn lại theo ngày và %, một lô mỗi dòng). Thử luật cất hàng và xem trước phân bổ. Flyway V6. Giao diện *Chiến lược kho* (mục 8.4, 8.5, 8.11) |
 | 0.12 | 12/12/2026 | Xuất kho: đơn xuất, phân bổ FEFO / FIFO / LIFO có khóa `SKIP LOCKED` và ngưỡng hạn dùng, phân bổ nhiều đơn, đợt soạn và lộ trình rắn bò, tác vụ `PICK` kiểm tra vị trí / sản phẩm / lô, đổi lô, báo thiếu hàng (khóa `HOLD` và phân bổ lại), giữ hàng đi theo hàng, đóng gói theo thùng, chuyến giao và xác nhận xuất, hủy đơn sinh tác vụ `MOVE` (mục 8.5–8.9). Flyway V5: `outbound_orders.note`, `outbound_order_lines.short_qty`, `version` cho `waves` và `shipments`. In danh sách soạn và nhãn giao hàng PDF / ZPL. Giao diện web: đơn xuất, đợt soạn, bàn đóng gói, chuyến giao; PDA soạn hàng |

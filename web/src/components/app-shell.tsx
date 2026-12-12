@@ -17,7 +17,7 @@ const MENU: Group[] = [
   { key: "inbound", items: [
     { key: "inboundOrders", href: "/inbound/orders", perm: "INBOUND_VIEW", ready: true },
     { key: "receipts", href: "/inbound/receipts", perm: "INBOUND_VIEW", ready: true },
-    { key: "returns", href: "/inbound/returns", perm: "RETURN_VIEW" },
+    { key: "returns", href: "/inbound/returns", perm: "RETURN_VIEW", ready: true },
   ] },
   { key: "outbound", items: [
     { key: "outboundOrders", href: "/outbound/orders", perm: "OUTBOUND_VIEW", ready: true },

@@ -359,16 +359,32 @@ return_no|varchar(30)|NN UQ|
 warehouse_id|bigint|NN FK:warehouses|
 outbound_order_id|bigint|FK:outbound_orders|Đơn xuất gốc
 customer_id|bigint|FK:partners|
-reason|varchar(255)||
-status|varchar(20)|NN|REQUESTED, RECEIVED, INSPECTED, CLOSED|default 'REQUESTED'
-version|bigint|NN|@Version (optimistic lock)|default 0`);
-t('return_order_lines','in','Dòng hàng trả và cách xử lý.',`
+external_ref|varchar(50)||Số RMA của khách / ERP
+reason|varchar(255)||Lý do khách trả
+status|varchar(20)|NN|REQUESTED, RECEIVING, RECEIVED, INSPECTED, CLOSED, CANCELLED|default 'REQUESTED'
+receive_location_id|bigint|FK:locations|Vị trí nhận hàng trả (khu nhận hoặc cách ly)
+received_by|bigint|FK:users|
+received_at|timestamptz||
+closed_at|timestamptz||
+note|text||
+version|bigint|NN|@Version (optimistic lock)|default 0`,{i:['outbound_order_id']});
+t('return_order_lines','in','Dòng hàng trả: số khách báo và số thực nhận.',`
 return_order_id|bigint|NN FK:return_orders|
+outbound_order_line_id|bigint|FK:outbound_order_lines|Dòng đơn xuất gốc
 product_id|bigint|NN FK:products|
 lot_id|bigint|FK:lots|
+qty|numeric(18,3)|NN|Số khách báo trả; 0 nếu hàng không có trong yêu cầu|check (qty >= 0)
+received_qty|numeric(18,3)|NN|Số thực nhận (đơn vị cơ sở)|default 0
+location_id|bigint|FK:locations|Vị trí đang giữ hàng trả
+inspected_by|bigint|FK:users|
+inspected_at|timestamptz||
+note|varchar(255)||`,{i:['return_order_id']});
+t('return_line_results','in','Kết quả kiểm tra hàng trả: một dòng có thể tách thành nhiều phần với tình trạng và cách xử lý khác nhau.',`
+return_order_line_id|bigint|NN FK:return_order_lines|
 qty|numeric(18,3)|NN||check (qty > 0)
-condition|varchar(20)||GOOD, DAMAGED
-disposition|varchar(20)||RESTOCK, SCRAP, RETURN_TO_VENDOR`);
+condition|varchar(20)|NN|GOOD, DAMAGED
+disposition|varchar(20)|NN|RESTOCK, SCRAP, RETURN_TO_VENDOR
+task_id|bigint|FK:tasks|Tác vụ cất hàng khi nhập lại kho`,{i:['return_order_line_id']});
 
 /* ---------- Outbound ---------- */
 t('waves','out','Đợt soạn hàng gom nhiều đơn.',`
@@ -515,7 +531,7 @@ new_value|jsonb||
 ip_address|varchar(45)||`,{i:['entity_type, entity_id','user_id']});
 
 /* English table comments, used in the generated DDL */
-const EN={"categories":"Product categories (tree)","uoms":"Units of measure","products":"Products (SKU) and tracking flags","product_uoms":"Unit conversions per product","partners":"Suppliers, customers and carriers","warehouses":"Physical warehouses","zones":"Zones inside a warehouse","locations":"Storage locations (bins)","lots":"Lots with manufacturing and expiry dates","inventory_balances":"Current stock per location, product, lot and status (hot table)","inventory_transactions":"Append-only stock ledger","product_abc":"ABC classification per warehouse by pick velocity","pick_faces":"Fixed pick locations per product with min / max","putaway_rules":"Putaway strategy rules evaluated in sequence","cycle_counts":"Stock count headers","cycle_count_lines":"Stock count lines","stock_adjustments":"Stock adjustment headers (require approval)","stock_adjustment_lines":"Stock adjustment lines","inbound_orders":"Expected receipts (ASN / PO)","inbound_order_lines":"Expected receipt lines","receipts":"Physical receiving sessions","receipt_lines":"Scanned received goods with QC result","return_orders":"Customer returns (RMA)","return_order_lines":"Customer return lines","waves":"Pick waves","outbound_orders":"Outbound orders (SO)","outbound_order_lines":"Outbound order lines","reservations":"Stock reserved for outbound order lines","allocation_rules":"Allocation strategy rules per customer / product / order type","shipments":"Shipments handed to carriers","packages":"Packed cartons","package_items":"Items inside each carton","tasks":"Warehouse task queue (putaway, pick, move, replenish, count)","users":"User accounts","roles":"Roles","permissions":"Fine-grained permissions","role_permissions":"Role to permission mapping","user_roles":"User to role mapping","user_warehouses":"Warehouses a user may operate in","settings":"System settings with optional per-warehouse override","document_sequences":"Document number counters per prefix and day","audit_logs":"User action audit log"};
+const EN={"categories":"Product categories (tree)","uoms":"Units of measure","products":"Products (SKU) and tracking flags","product_uoms":"Unit conversions per product","partners":"Suppliers, customers and carriers","warehouses":"Physical warehouses","zones":"Zones inside a warehouse","locations":"Storage locations (bins)","lots":"Lots with manufacturing and expiry dates","inventory_balances":"Current stock per location, product, lot and status (hot table)","inventory_transactions":"Append-only stock ledger","product_abc":"ABC classification per warehouse by pick velocity","pick_faces":"Fixed pick locations per product with min / max","putaway_rules":"Putaway strategy rules evaluated in sequence","cycle_counts":"Stock count headers","cycle_count_lines":"Stock count lines","stock_adjustments":"Stock adjustment headers (require approval)","stock_adjustment_lines":"Stock adjustment lines","inbound_orders":"Expected receipts (ASN / PO)","inbound_order_lines":"Expected receipt lines","receipts":"Physical receiving sessions","receipt_lines":"Scanned received goods with QC result","return_orders":"Customer returns (RMA)","return_order_lines":"Customer return lines (requested and received)","return_line_results":"Inspection result and disposition per part of a return line","waves":"Pick waves","outbound_orders":"Outbound orders (SO)","outbound_order_lines":"Outbound order lines","reservations":"Stock reserved for outbound order lines","allocation_rules":"Allocation strategy rules per customer / product / order type","shipments":"Shipments handed to carriers","packages":"Packed cartons","package_items":"Items inside each carton","tasks":"Warehouse task queue (putaway, pick, move, replenish, count)","users":"User accounts","roles":"Roles","permissions":"Fine-grained permissions","role_permissions":"Role to permission mapping","user_roles":"User to role mapping","user_warehouses":"Warehouses a user may operate in","settings":"System settings with optional per-warehouse override","document_sequences":"Document number counters per prefix and day","audit_logs":"User action audit log"};
 
 /* ---------- derived ---------- */
 const by=Object.fromEntries(T.map(x=>[x.n,x]));

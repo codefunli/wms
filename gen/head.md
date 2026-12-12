@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Phiên bản** | 0.14 |
+| **Phiên bản** | 0.15 |
 | **Cập nhật** | 12/12/2026 |
 | **Công nghệ** | Backend Spring Boot 3 (Java 21) · Frontend Next.js 15 · PostgreSQL 15+ |
 | **Trạng thái** | Đang triển khai. Đã xong: thiết kế, khung dự án, dữ liệu gốc, InventoryService, nhập kho (API và giao diện web + PDA), phân loại ABC, in nhãn GS1-128, chống gửi trùng, xuất kho (phân bổ, đợt soạn, soạn hàng, đóng gói, giao hàng; giao diện web + PDA). Tiếp theo: tồn kho, kiểm kê và điều chỉnh |
@@ -168,7 +168,7 @@ Ngoài vai trò, người dùng còn bị giới hạn **theo kho** (bảng `use
 | Tác vụ | `PENDING` → `ASSIGNED` → `IN_PROGRESS` → `DONE` (hoặc `CANCELLED`) |
 | Kiểm kê | `DRAFT` → `IN_PROGRESS` → `REVIEW` → `COMPLETED` (hoặc `CANCELLED`) |
 | Điều chỉnh tồn | `DRAFT` → `PENDING_APPROVAL` → `APPROVED` / `REJECTED` |
-| Trả hàng | `REQUESTED` → `RECEIVED` → `INSPECTED` → `CLOSED` |
+| Trả hàng | `REQUESTED` → `RECEIVING` → `RECEIVED` → `INSPECTED` → `CLOSED`; hủy khi `REQUESTED` → `CANCELLED` (mục 8.17) |
 
 **Phiếu nhập**
 
@@ -497,7 +497,7 @@ flowchart LR
 |---|---|
 | Dữ liệu gốc | `categories`, `uoms`, `products`, `product_uoms`, `partners`, `warehouses`, `zones`, `locations`, `lots` |
 | Tồn kho & kiểm kê | `inventory_balances`, `inventory_transactions`, `cycle_counts`, `cycle_count_lines`, `stock_adjustments`, `stock_adjustment_lines` |
-| Nhập kho & trả hàng | `inbound_orders`, `inbound_order_lines`, `receipts`, `receipt_lines`, `return_orders`, `return_order_lines` |
+| Nhập kho & trả hàng | `inbound_orders`, `inbound_order_lines`, `receipts`, `receipt_lines`, `return_orders`, `return_order_lines`, `return_line_results` |
 | Xuất kho | `waves`, `outbound_orders`, `outbound_order_lines`, `reservations`, `shipments`, `packages`, `package_items` |
 | Tác vụ & hệ thống | `tasks`, `users`, `roles`, `permissions`, `role_permissions`, `user_roles`, `user_warehouses`, `settings`, `document_sequences`, `audit_logs` |
 

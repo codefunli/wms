@@ -14,7 +14,7 @@ import type { OutboundOrder, PackingView, ShippingPackage } from "@/lib/types";
 import { useWarehouseId } from "@/lib/warehouse";
 
 /**
- * Packing station (design doc 8.8): scan the order (or marketplace reference) from the pick list, open a carton,
+ * Packing station (design doc 8.17): scan the order (or marketplace reference) from the pick list, open a carton,
  * scan every unit or case into it, close it with its weight and print the shipping label. The server checks each
  * scan against what was picked, so nothing unpicked or extra can go into a box.
  */

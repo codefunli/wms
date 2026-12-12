@@ -175,3 +175,29 @@ export type AdjustmentView = {
   approvedByName?: string | null; approvedAt?: string | null; canApprove: boolean; version: number;
   lines: { id: number; locationId: number; locationCode: string; productId: number; sku: string; productName: string; lotId?: number | null; lotNo?: string | null; status: string; qtyBefore: number; qtyAfter: number; qtyDiff: number }[];
 };
+
+// Customer returns (design doc 8.17)
+export type ReturnSummary = {
+  id: number; returnNo: string; warehouseId: number; status: string; outboundOrderId?: number | null; orderNo?: string | null;
+  customerId?: number | null; customerName?: string | null; externalRef?: string | null; reason?: string | null;
+  lineCount: number; requestedQty: number; receivedQty: number; createdAt: string;
+};
+export type ReturnResult = {
+  id: number; qty: number; condition: "GOOD" | "DAMAGED"; disposition: "RESTOCK" | "SCRAP" | "RETURN_TO_VENDOR";
+  taskId?: number | null; taskNo?: string | null; taskStatus?: string | null;
+};
+export type ReturnLine = {
+  id: number; outboundOrderLineId?: number | null; productId: number; sku: string; productName: string; trackLot: boolean;
+  uomCode?: string | null; lotId?: number | null; lotNo?: string | null; expiryDate?: string | null; qty: number; receivedQty: number;
+  locationId?: number | null; locationCode?: string | null; inspectedByName?: string | null; inspectedAt?: string | null;
+  note?: string | null; results: ReturnResult[];
+};
+export type ReturnView = Omit<ReturnSummary, "lineCount" | "requestedQty" | "receivedQty"> & {
+  note?: string | null; receiveLocationId?: number | null; receiveLocationCode?: string | null; receivedByName?: string | null;
+  receivedAt?: string | null; closedAt?: string | null; createdByName?: string | null; lines: ReturnLine[]; version: number;
+};
+export type ReturnableLine = {
+  outboundOrderLineId: number; lineNo: number; productId: number; sku: string; productName: string; lotId?: number | null;
+  lotNo?: string | null; shippedQty: number; returnedQty: number; returnableQty: number;
+};
+export type ShippedOrder = { id: number; orderNo: string; customerId?: number | null; customerName?: string | null; shippedAt?: string | null };

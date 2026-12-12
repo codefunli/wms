@@ -19,6 +19,7 @@ const errors = {
   BARCODE_NOT_FOUND: ['Không tìm thấy mã', 'Mã {0} không khớp với dữ liệu nào.', 'Code not found', 'Code {0} does not match any record.'],
   INVALID_STATE: ['Trạng thái không phù hợp', '{0}', 'Invalid state', '{0}'],
   IN_USE: ['Dữ liệu đang được dùng', 'Bản ghi đang được dữ liệu khác tham chiếu nên không xóa được. Hãy ngừng dùng thay vì xóa.', 'Record in use', 'Other records still reference this one, so it cannot be deleted. Deactivate it instead.'],
+  RETURN_EXCEEDS_SHIPPED: ['Vượt số đã giao', 'Sản phẩm {0} chỉ còn được trả tối đa {1} theo đơn xuất gốc.', 'More than was shipped', 'At most {1} of {0} can still be returned against the original order.'],
   APPROVAL_SELF: ['Không được tự duyệt', 'Bạn đã lập phiếu {0} nên không được tự duyệt; cần người khác duyệt.', 'Self-approval not allowed', 'You created {0}; someone else must approve it.'],
   INSUFFICIENT_STOCK: ['Không đủ tồn khả dụng', 'SKU {0} cần {1}, khả dụng {2}.', 'Insufficient stock', 'SKU {0} needs {1}, available {2}.'],
   INVALID_QUANTITY: ['Số lượng không hợp lệ', 'Số lượng {0} phải lớn hơn 0 và có tối đa 3 chữ số thập phân.', 'Invalid quantity', 'Quantity {0} must be greater than 0 with at most 3 decimal places.'],
@@ -44,7 +45,7 @@ const entities = {
   lot: ['lô', 'Lot'], balance: ['dòng tồn', 'Stock row'],
   inboundOrder: ['phiếu nhập', 'Inbound order'], receipt: ['lần nhận', 'Receipt'], receiptLine: ['dòng nhận', 'Receipt line'],
   task: ['tác vụ', 'Task'], outboundOrder: ['đơn xuất', 'Outbound order'], wave: ['đợt soạn hàng', 'Pick wave'],
-  package: ['thùng hàng', 'Carton'], packageItem: ['dòng trong thùng', 'Carton line'], shipment: ['chuyến giao', 'Shipment'], abc: ['phân loại ABC', 'ABC classification'], putawayRule: ['luật cất hàng', 'Putaway rule'], allocationRule: ['luật phân bổ', 'Allocation rule'], pickFace: ['vị trí cố định', 'Fixed pick location'], cycleCount: ['phiếu kiểm kê', 'Stock count'], countLine: ['dòng kiểm kê', 'Count line'], adjustment: ['phiếu điều chỉnh', 'Stock adjustment'], user: ['người dùng', 'User'],
+  package: ['thùng hàng', 'Carton'], packageItem: ['dòng trong thùng', 'Carton line'], shipment: ['chuyến giao', 'Shipment'], abc: ['phân loại ABC', 'ABC classification'], putawayRule: ['luật cất hàng', 'Putaway rule'], allocationRule: ['luật phân bổ', 'Allocation rule'], pickFace: ['vị trí cố định', 'Fixed pick location'], cycleCount: ['phiếu kiểm kê', 'Stock count'], countLine: ['dòng kiểm kê', 'Count line'], adjustment: ['phiếu điều chỉnh', 'Stock adjustment'], returnOrder: ['phiếu trả hàng', 'Return order'], returnLine: ['dòng trả hàng', 'Return line'], user: ['người dùng', 'User'],
 };
 // Texts used inside INVALID_STATE details
 const states = {
@@ -92,6 +93,12 @@ const states = {
   'state.countLocationsOpen': ['Còn {0} vị trí chưa đếm xong.', '{0} location(s) are not finished yet.'],
   'state.countLocationNotOpen': ['Vị trí {0} không có trong phiếu hoặc đã đếm xong.', 'Location {0} is not in this count or is already finished.'],
   'state.lotNotFound': ['Không có lô {0} của SKU {1}.', 'Lot {0} does not exist for SKU {1}.'],
+  'state.returnOrderNotShipped': ['Chỉ tạo phiếu trả hàng cho đơn xuất đã giao.', 'Returns can only be raised against a shipped order.'],
+  'state.returnLineNotInOrder': ['Dòng hàng không thuộc đơn xuất gốc hoặc chưa được giao.', 'The line is not part of the original order or was not shipped.'],
+  'state.returnNeedsLocation': ['Hàng trả phải nhận vào vị trí thuộc khu nhận hàng hoặc khu cách ly.', 'Returns must be received into a receiving or quarantine location.'],
+  'state.returnLocationFixed': ['Phiếu {0} đang nhận tại vị trí {1}; mọi hàng của phiếu phải nhận cùng vị trí.', 'Return {0} is being received at {1}; receive all of it at the same location.'],
+  'state.returnNothingReceived': ['Chưa nhận được hàng nào của phiếu này.', 'Nothing has been received on this return.'],
+  'state.inspectQtyMismatch': ['Tổng số kiểm tra ({0}) phải bằng số đã nhận ({1}).', 'The inspected quantities ({0}) must add up to the received quantity ({1}).'],
   'state.countDiffManual': ['Lý do "Chênh lệch kiểm kê" chỉ được sinh từ phiếu kiểm kê.', 'Count differences can only come from a stock count.'],
   'state.adjustmentNoChange': ['Không có dòng nào thay đổi số lượng.', 'No line changes the quantity.'],
   'state.countAdjustment': ['Chênh lệch kiểm kê {0}, chờ duyệt.', 'Differences of count {0}, awaiting approval.'],

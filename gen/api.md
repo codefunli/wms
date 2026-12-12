@@ -159,10 +159,16 @@ Ký hiệu cột **Mã CN** là mã chức năng ở mục 3. Đường dẫn đ
 | POST | `/receipts/{id}/complete` | Hoàn tất lần nhận, **sinh tác vụ cất hàng** | `INBOUND_RECEIVE` | IN-02, IN-05 |
 | GET | `/putaway/suggestions?warehouseId=&productId=&lotId=&status=&qty=` | Gợi ý 3 vị trí cất hàng theo luật cất hàng, mỗi vị trí kèm lý do và tên luật (mục 8.4) | `INBOUND_RECEIVE` | IN-05 |
 | GET | `/receipts/{id}/labels?format=pdf\|zpl&lineId=&copies=` | In nhãn hàng 100 × 150 mm cho cả lần nhận hoặc một dòng (mục 8.16) | `INBOUND_VIEW` | IN-07 |
-| CRUD | `/return-orders` | Phiếu trả hàng | `RETURN_VIEW` / `RETURN_EDIT` | IN-08 |
-| POST | `/return-orders/{id}/receive` | Nhận hàng trả về khu cách ly | `RETURN_EDIT` | IN-08 |
-| POST | `/return-orders/{id}/inspect` | Ghi tình trạng và cách xử lý từng dòng | `RETURN_EDIT` | IN-08 |
-| POST | `/return-orders/{id}/close` | Thực hiện xử lý: nhập lại kho / hủy / trả NCC | `RETURN_EDIT` | IN-08 |
+| GET | `/return-orders?warehouseId=&status=&outboundOrderId=&q=` | Danh sách phiếu trả hàng | `RETURN_VIEW` | IN-08 |
+| GET | `/return-orders/shipped-orders?warehouseId=&q=` | Đơn đã giao để lập phiếu trả | `RETURN_EDIT` | IN-08 |
+| GET | `/return-orders/returnable?outboundOrderId=&excludeReturnId=` | Số còn được trả theo dòng đơn và lô | `RETURN_EDIT` | IN-08 |
+| POST / GET / PUT | `/return-orders`, `/return-orders/{id}` | Lập / xem / sửa (khi `REQUESTED`) | `RETURN_EDIT` / `RETURN_VIEW` | IN-08 |
+| POST | `/return-orders/{id}/cancel` | Hủy khi chưa nhận | `RETURN_EDIT` | IN-08 |
+| POST | `/return-orders/{id}/receive` | **Quét nhận:** `locationId`, `productId`, `lotNo`, `expiryDate`, `qty`; trả về dòng và cảnh báo | `RETURN_EDIT` | IN-08 |
+| POST | `/return-orders/{id}/lines/{lineId}/reset` | Hủy số đã nhận của một dòng | `RETURN_EDIT` | IN-08 |
+| POST | `/return-orders/{id}/finish-receiving` | Xong nhận hàng → `RECEIVED` | `RETURN_EDIT` | IN-08 |
+| POST | `/return-orders/{id}/lines/{lineId}/inspect` | Kết quả kiểm tra: `results[]` (`qty`, `condition`, `disposition`), `note` | `RETURN_EDIT` | IN-08 |
+| POST | `/return-orders/{id}/close` | Thực hiện xử lý: nhập lại kho / hủy / trả NCC (mục 8.17) | `RETURN_EDIT` | IN-08 |
 
 #### 7.4.4. Tồn kho, kiểm kê, điều chỉnh
 
@@ -299,7 +305,8 @@ Mọi API dưới đây chạy trong **một transaction** và đều đi qua `I
 | `POST /tasks/{id}/short` | − `qty_reserved` phần thiếu; dòng tồn chuyển `HOLD` chờ kiểm | `STATUS_CHANGE` | Phân bổ lại; sinh `cycle_counts` loại `SPOT` cho vị trí |
 | `POST /shipments/{id}/ship` | − `qty_on_hand` và − `qty_reserved` tại khu đóng gói | `SHIP` | `shipped_qty`; đơn → `SHIPPED`; chuyến → `SHIPPED` |
 | `POST /stock-adjustments/{id}/approve` | ± `qty_on_hand` theo `qty_diff` | `ADJUST_IN` / `ADJUST_OUT` | Phiếu → `APPROVED` |
-| `POST /return-orders/{id}/close` | + tồn (nhập lại) hoặc không đổi (hủy) | `RETURN` | Phiếu → `CLOSED` |
+| `POST /return-orders/{id}/receive` | + `QUARANTINE` tại vị trí nhận | `RETURN` | `received_qty`; phiếu → `RECEIVING` |
+| `POST /return-orders/{id}/close` | Nhập lại: `QUARANTINE` → `AVAILABLE` / `DAMAGED`; hủy, trả NCC: − tồn | `STATUS_CHANGE` / `ADJUST_OUT` | Tác vụ `PUTAWAY` cho phần nhập lại; phiếu → `CLOSED` |
 
 ### 7.6. Mẫu request / response các API lõi
 

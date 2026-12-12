@@ -46,6 +46,15 @@ export default function PdaHome() {
     refetchInterval: 20_000,
     queryFn: () => api<PageResponse<Task>>(`/tasks?warehouseId=${wh}&taskType=COUNT&status=PENDING&size=1`),
   });
+  const { data: returns } = useQuery({
+    queryKey: ["returns", "pda-count", wh],
+    enabled: !!wh && perms.includes("RETURN_EDIT"),
+    refetchInterval: 20_000,
+    queryFn: async () => {
+      const n = (status: string) => api<PageResponse<unknown>>(`/return-orders?warehouseId=${wh}&status=${status}&size=1`).then((p) => p.totalElements);
+      return (await n("REQUESTED")) + (await n("RECEIVING"));
+    },
+  });
   const { data: mine } = useQuery({
     queryKey: ["tasks", "my"],
     enabled: perms.includes("TASK_EXECUTE"),
@@ -77,6 +86,7 @@ export default function PdaHome() {
     { key: "pick", href: "/pda/pick", count: picks?.totalElements, ready: perms.includes("TASK_EXECUTE") },
     { key: "pack", ready: false },
     { key: "count", href: "/pda/count", count: countTasks?.totalElements, ready: perms.includes("COUNT_EXECUTE") },
+    { key: "return", href: "/pda/returns", count: returns, ready: perms.includes("RETURN_EDIT") },
     { key: "move", ready: false }, { key: "replenish", ready: false }, { key: "lookup", ready: false },
   ];
 

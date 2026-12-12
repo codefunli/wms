@@ -391,7 +391,7 @@ public class ReceiptService {
      * Finds or creates the lot. A product that tracks expiry but not lots still gets a lot, named after the expiry
      * date, because stock carries expiry only through its lot.
      */
-    private Lot resolveLot(Product p, String lotNo, LocalDate mfg, LocalDate expiry, Long supplierId) {
+    Lot resolveLot(Product p, String lotNo, LocalDate mfg, LocalDate expiry, Long supplierId) {
         boolean trackLot = Boolean.TRUE.equals(p.getTrackLot());
         boolean trackExpiry = Boolean.TRUE.equals(p.getTrackExpiry());
         if (trackLot && lotNo == null) {
@@ -433,7 +433,7 @@ public class ReceiptService {
         return lot;
     }
 
-    private Lot findLot(Long productId, String lotNo) {
+    Lot findLot(Long productId, String lotNo) {
         return lots.findOne(Specs.<Lot>eq("productId", productId).and(Specs.eq("lotNo", lotNo))).orElse(null);
     }
 

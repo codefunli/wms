@@ -476,29 +476,21 @@ create table return_orders (
   warehouse_id bigint not null references warehouses(id),
   outbound_order_id bigint references outbound_orders(id),
   customer_id bigint references partners(id),
+  external_ref varchar(50),
   reason varchar(255),
   status varchar(20) not null default 'REQUESTED',
+  receive_location_id bigint references locations(id),
+  received_by bigint references users(id),
+  received_at timestamptz,
+  closed_at timestamptz,
+  note text,
   version bigint not null default 0,
   created_at timestamptz not null default now(),
   created_by bigint,
   updated_at timestamptz,
   updated_by bigint
 );
-
--- Customer return lines
-create table return_order_lines (
-  id bigint generated always as identity primary key,
-  return_order_id bigint not null references return_orders(id),
-  product_id bigint not null references products(id),
-  lot_id bigint references lots(id),
-  qty numeric(18,3) not null check (qty > 0),
-  condition varchar(20),
-  disposition varchar(20),
-  created_at timestamptz not null default now(),
-  created_by bigint,
-  updated_at timestamptz,
-  updated_by bigint
-);
+create index ix_return_orders_outbound_order_id on return_orders (outbound_order_id);
 
 -- Outbound order lines
 create table outbound_order_lines (
@@ -519,6 +511,26 @@ create table outbound_order_lines (
   constraint uq_outbound_order_lines_outbound_order_line_no unique (outbound_order_id, line_no)
 );
 
+-- Customer return lines (requested and received)
+create table return_order_lines (
+  id bigint generated always as identity primary key,
+  return_order_id bigint not null references return_orders(id),
+  outbound_order_line_id bigint references outbound_order_lines(id),
+  product_id bigint not null references products(id),
+  lot_id bigint references lots(id),
+  qty numeric(18,3) not null check (qty >= 0),
+  received_qty numeric(18,3) not null default 0,
+  location_id bigint references locations(id),
+  inspected_by bigint references users(id),
+  inspected_at timestamptz,
+  note varchar(255),
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_return_order_lines_return_order_id on return_order_lines (return_order_id);
+
 -- Stock reserved for outbound order lines
 create table reservations (
   id bigint generated always as identity primary key,
@@ -537,6 +549,53 @@ create table reservations (
 create index ix_reservations_outbound_order_line_id on reservations (outbound_order_line_id);
 create index ix_reservations_inventory_balance_id on reservations (inventory_balance_id);
 create index ix_reservations_status on reservations (status);
+
+-- Warehouse task queue (putaway, pick, move, replenish, count)
+create table tasks (
+  id bigint generated always as identity primary key,
+  task_no varchar(30) not null unique,
+  warehouse_id bigint not null references warehouses(id),
+  task_type varchar(20) not null,
+  status varchar(20) not null default 'PENDING',
+  priority smallint not null default 5,
+  product_id bigint references products(id),
+  lot_id bigint references lots(id),
+  from_location_id bigint references locations(id),
+  to_location_id bigint references locations(id),
+  qty numeric(18,3) not null,
+  done_qty numeric(18,3) not null default 0,
+  reservation_id bigint references reservations(id),
+  ref_type varchar(30),
+  ref_id bigint,
+  assigned_to bigint references users(id),
+  started_at timestamptz,
+  completed_at timestamptz,
+  stock_status varchar(20),
+  version bigint not null default 0,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_tasks_warehouse_id_status_task_type on tasks (warehouse_id, status, task_type);
+create index ix_tasks_assigned_to_status on tasks (assigned_to, status);
+create index ix_tasks_ref_type_ref_id on tasks (ref_type, ref_id);
+create index ix_tasks_reservation_id on tasks (reservation_id);
+
+-- Inspection result and disposition per part of a return line
+create table return_line_results (
+  id bigint generated always as identity primary key,
+  return_order_line_id bigint not null references return_order_lines(id),
+  qty numeric(18,3) not null check (qty > 0),
+  condition varchar(20) not null,
+  disposition varchar(20) not null,
+  task_id bigint references tasks(id),
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_return_line_results_return_order_line_id on return_line_results (return_order_line_id);
 
 -- Allocation strategy rules per customer / product / order type
 create table allocation_rules (
@@ -611,38 +670,6 @@ create table package_items (
   updated_by bigint
 );
 create index ix_package_items_package_id on package_items (package_id);
-
--- Warehouse task queue (putaway, pick, move, replenish, count)
-create table tasks (
-  id bigint generated always as identity primary key,
-  task_no varchar(30) not null unique,
-  warehouse_id bigint not null references warehouses(id),
-  task_type varchar(20) not null,
-  status varchar(20) not null default 'PENDING',
-  priority smallint not null default 5,
-  product_id bigint references products(id),
-  lot_id bigint references lots(id),
-  from_location_id bigint references locations(id),
-  to_location_id bigint references locations(id),
-  qty numeric(18,3) not null,
-  done_qty numeric(18,3) not null default 0,
-  reservation_id bigint references reservations(id),
-  ref_type varchar(30),
-  ref_id bigint,
-  assigned_to bigint references users(id),
-  started_at timestamptz,
-  completed_at timestamptz,
-  stock_status varchar(20),
-  version bigint not null default 0,
-  created_at timestamptz not null default now(),
-  created_by bigint,
-  updated_at timestamptz,
-  updated_by bigint
-);
-create index ix_tasks_warehouse_id_status_task_type on tasks (warehouse_id, status, task_type);
-create index ix_tasks_assigned_to_status on tasks (assigned_to, status);
-create index ix_tasks_ref_type_ref_id on tasks (ref_type, ref_id);
-create index ix_tasks_reservation_id on tasks (reservation_id);
 
 -- Roles
 create table roles (

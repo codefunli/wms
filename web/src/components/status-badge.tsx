@@ -5,10 +5,10 @@ import { useEnumLabel } from "@/lib/enums";
 // Colour groups of design doc 9.4: the same status has the same colour on every document
 const GROUPS: Record<string, string> = {
   DRAFT: "gray", PENDING: "gray", PLANNED: "gray",
-  CONFIRMED: "blue", ALLOCATED: "blue", ASSIGNED: "blue", RELEASED: "blue", PENDING_APPROVAL: "blue",
+  CONFIRMED: "blue", ALLOCATED: "blue", INSPECTED: "blue", ASSIGNED: "blue", RELEASED: "blue", PENDING_APPROVAL: "blue",
   RECEIVING: "amber", PICKING: "amber", IN_PROGRESS: "amber", PACKING: "amber", REVIEW: "amber", QUARANTINE: "amber", HOLD: "amber", RECOUNT: "amber",
   RECEIVED: "green", PICKED: "green", PACKED: "green", SHIPPED: "green", DELIVERED: "green", COMPLETED: "green", DONE: "green",
-  APPROVED: "green", COUNTED: "green", AVAILABLE: "green", PASSED: "green",
+  APPROVED: "green", COUNTED: "green", CLOSED: "green", GOOD: "green", AVAILABLE: "green", PASSED: "green",
   CANCELLED: "red", REJECTED: "red", DAMAGED: "red", EXPIRED: "red", BLOCKED: "red", FAILED: "red",
 };
 const STYLES: Record<string, string> = {

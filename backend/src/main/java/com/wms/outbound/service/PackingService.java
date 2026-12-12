@@ -42,7 +42,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Packing station (design doc 8.8): picked goods are scanned into cartons. Each carton line keeps the lot it came
+ * Packing station (design doc 8.17): picked goods are scanned into cartons. Each carton line keeps the lot it came
  * from, so the shipping step can consume exactly the reservations that were picked.
  */
 @Service

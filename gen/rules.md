@@ -483,6 +483,20 @@ RETURNING last_value;
 
 Định dạng: `{prefix}-{yyyyMMdd}-{số 4 chữ số}`, ví dụ `PN-20261210-0003`. Transaction bị hoàn tác thì số đó cũng không bị dùng, nên không có khoảng trống số.
 
+| Tiền tố | Chứng từ |
+|---|---|
+| `PN` | Phiếu nhập |
+| `NH` | Lần nhận hàng |
+| `PX` | Đơn xuất |
+| `DS` | Đợt soạn hàng |
+| `TH` | Thùng hàng |
+| `GH` | Chuyến giao |
+| `TR` | Phiếu trả hàng |
+| `KK` | Phiếu kiểm kê |
+| `DC` | Phiếu điều chỉnh |
+| `TS` | Tác vụ kho |
+| `GD` | Giao dịch tồn |
+
 ### 8.15. Chống gửi trùng (Idempotency-Key)
 
 Mạng Wi-Fi trong kho chập chờn: PDA gửi xác nhận, không nhận được trả lời, gửi lại. Không có cơ chế này thì hàng bị nhận hai lần. Cách làm theo kiểu Stripe, áp dụng cho mọi `POST`, `PUT`, `PATCH`, `DELETE` có header `Idempotency-Key` (bộ lọc chạy sau bước xác thực JWT).
@@ -536,4 +550,36 @@ Nhãn vị trí 100 × 50 mm: mã vị trí chữ lớn và mã vạch Code 128 
 |---|---|---|
 | PDF (`format=pdf`) | Máy in văn phòng hoặc máy in nhãn qua driver | Font Liberation Sans, hiển thị đầy đủ dấu tiếng Việt |
 | ZPL (`format=zpl`) | Máy in nhãn Zebra (203 dpi), gửi thẳng tới máy in | `^CI28` (UTF-8). Font có sẵn trong máy in (`wms.labels.zpl-font=0`) không có dấu nên chữ được bỏ dấu; nạp font TTF vào máy in rồi đổi cấu hình này để in có dấu |
+
+### 8.17. Trả hàng của khách (RMA)
+
+**Vòng đời phiếu trả hàng:**
+
+```mermaid
+stateDiagram-v2
+    [*] --> REQUESTED: Create
+    REQUESTED --> RECEIVING: First scan
+    REQUESTED --> CANCELLED: Cancel
+    RECEIVING --> REQUESTED: Undo all scans
+    RECEIVING --> RECEIVED: Finish receiving
+    RECEIVED --> INSPECTED: Every received line inspected
+    INSPECTED --> CLOSED: Close and dispose
+    CLOSED --> [*]
+    CANCELLED --> [*]
+```
+
+| Bước | Quy tắc |
+|---|---|
+| Lập phiếu theo đơn đã giao | Chỉ đơn `SHIPPED` cùng kho. Mỗi dòng trỏ tới dòng đơn xuất gốc và có thể kèm lô; số được trả còn lại = số đã giao của dòng (theo lô lấy từ `package_items`) trừ số các phiếu khác đã nhận hoặc đang yêu cầu (phiếu `REQUESTED` / `RECEIVING` tính số lớn hơn giữa yêu cầu và thực nhận; phiếu đã hủy không tính). Vượt thì báo `RETURN_EXCEEDS_SHIPPED`. Khách hàng lấy theo đơn gốc |
+| Lập phiếu không có đơn gốc | Chọn khách hàng (tùy chọn) và sản phẩm bất kỳ; dùng khi khách trả hàng mua qua kênh khác hoặc đơn quá cũ |
+| Sửa / hủy | Chỉ khi `REQUESTED` (chưa nhận gì). Sau khi đã nhận thì không hủy được: hàng đã vào tồn, phải xử lý bằng kiểm tra |
+| Nhận hàng (PDA) | Quét vị trí nhận: phải thuộc khu `RECEIVING` hoặc `QUARANTINE` của kho; **mọi hàng của một phiếu nhận cùng một vị trí** (vị trí đầu tiên được ghi vào `receive_location_id`). Quét hàng: số lượng theo đơn vị cơ sở (quét thùng nhân hệ số). Sản phẩm quản lý lô bắt buộc có lô **đã tồn tại** (hàng trả phải là lô kho đã giao); sản phẩm chỉ quản lý hạn dùng thì nhập hạn dùng |
+| Ghi tồn khi nhận | Mỗi lần quét cộng ngay vào tồn tại vị trí nhận với trạng thái `QUARANTINE` (giao dịch `RETURN`, tham chiếu `RETURN_ORDER`), nên hàng trả không thể bị phân bổ trước khi được kiểm tra |
+| Ghép dòng | Lần quét vào dòng cùng sản phẩm và lô; dòng yêu cầu chưa có lô nhận lô của lần quét đầu. Hàng không có trong yêu cầu tạo dòng mới với số yêu cầu 0 (cảnh báo `UNPLANNED`); nhận nhiều hơn số khách báo thì cảnh báo `OVER_REQUESTED`. Phiếu có đơn gốc: sản phẩm không có trong đơn bị từ chối (`WRONG_PRODUCT`), và tổng thực nhận của mọi phiếu không vượt số đã giao |
+| Quét nhầm | Khi `RECEIVING`, *Hủy lần nhận* của một dòng trừ lại toàn bộ số đã nhận (`ADJUST_OUT`, lý do `RETURN_REVERSAL`); dòng ngoài yêu cầu bị xóa |
+| Xong nhận hàng | `RECEIVING` → `RECEIVED`, ghi người và giờ nhận. Dòng nhận thiếu giữ nguyên chênh lệch để đối chiếu với khách |
+| Kiểm tra | Mỗi dòng đã nhận được tách thành một hay nhiều phần (`return_line_results`): số lượng, tình trạng `GOOD` / `DAMAGED`, cách xử lý `RESTOCK` / `SCRAP` / `RETURN_TO_VENDOR`. **Tổng các phần phải bằng số đã nhận.** Kiểm tra lại được cho tới khi đóng phiếu. Khi mọi dòng có hàng đều đã kiểm tra, phiếu → `INSPECTED` |
+| Đóng phiếu | `RESTOCK` + `GOOD`: `QUARANTINE` → `AVAILABLE` tại vị trí nhận; `RESTOCK` + `DAMAGED`: → `DAMAGED` (giao dịch `STATUS_CHANGE`, lý do `RESTOCK`). Mỗi phần nhập lại kho sinh một tác vụ `PUTAWAY` (tham chiếu `RETURN_RESULT`) với vị trí đích theo chiến lược cất hàng (mục 8.4), nên hàng hỏng đi về khu `DAMAGE`. `SCRAP` và `RETURN_TO_VENDOR`: trừ khỏi tồn (`ADJUST_OUT`, lý do là cách xử lý). Phiếu → `CLOSED` |
+
+> Hủy bỏ và trả nhà cung cấp trừ tồn ngay khi đóng phiếu, không qua phiếu điều chỉnh có duyệt (mục 8.10): quyền `RETURN_EDIT` đã là người chịu trách nhiệm kiểm tra hàng trả. Việc lập phiếu xuất trả nhà cung cấp và chứng từ hủy hàng thuộc ERP.
 
