@@ -78,7 +78,7 @@ export default function DashboardPage() {
             <div className="space-y-4">
               <Card className="p-4">
                 <Head title={t("alerts")} href="/inventory/stock?tab=alerts" />
-                <Rows rows={[[t("lowStock"), d.alerts.lowStock], [t("expiring"), d.alerts.expiring], [t("expired"), d.alerts.expired]]} warn />
+                <Rows rows={[[t("lowStock"), d.alerts.lowStock], [t("expiring", { days: d.alerts.expiringDays }), d.alerts.expiring], [t("expired"), d.alerts.expired]]} warn />
               </Card>
               <Card className="p-4">
                 <Head title={t("control")} />

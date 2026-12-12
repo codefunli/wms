@@ -104,7 +104,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </tr>
 </thead><tbody><tr>
 <td><strong>Phiên bản</strong></td>
-<td>0.16</td>
+<td>0.17</td>
 </tr>
 <tr>
 <td><strong>Cập nhật</strong></td>
@@ -1049,7 +1049,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <tr>
 <td>403</td>
 <td><code>ACCOUNT_LOCKED</code></td>
-<td>Tài khoản bị khóa</td>
+<td>Tài khoản bị khóa (do quản trị hoặc sai mật khẩu quá số lần cho phép)</td>
 </tr>
 <tr>
 <td>403</td>
@@ -1151,6 +1151,21 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <td><code>APPROVAL_SELF</code></td>
 <td>Người tạo phiếu điều chỉnh tự duyệt phiếu của mình</td>
 </tr>
+<tr>
+<td>422</td>
+<td><code>WEAK_PASSWORD</code></td>
+<td>Mật khẩu mới không đạt quy tắc (mục 8.19)</td>
+</tr>
+<tr>
+<td>422</td>
+<td><code>WRONG_PASSWORD</code></td>
+<td>Mật khẩu hiện tại sai khi đổi mật khẩu</td>
+</tr>
+<tr>
+<td>409</td>
+<td><code>LAST_ADMIN</code></td>
+<td>Khóa hoặc bỏ vai trò của quản trị viên cuối cùng đang hoạt động</td>
+</tr>
 </tbody></table></div>
 <p>Ví dụ:</p>
 <pre><code>{
@@ -1211,7 +1226,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <tr>
 <td>PUT</td>
 <td><code>/auth/me/password</code></td>
-<td>Đổi mật khẩu</td>
+<td>Đổi mật khẩu (<code>currentPassword</code>, <code>newPassword</code>); trả token mới vì các token cũ của người dùng bị thu hồi</td>
 <td>đã đăng nhập</td>
 <td>SYS-01</td>
 </tr>
@@ -1225,60 +1240,47 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <tr>
 <td>GET / POST</td>
 <td><code>/users</code></td>
-<td>Danh sách / tạo người dùng</td>
+<td>Danh sách (lọc <code>q</code>, <code>status</code>, <code>roleId</code>) / tạo người dùng; tạo trả <code>temporaryPassword</code> hiện một lần</td>
 <td><code>USER_MANAGE</code></td>
 <td>SYS-02</td>
 </tr>
 <tr>
 <td>GET / PUT</td>
 <td><code>/users/{id}</code></td>
-<td>Xem / sửa</td>
-<td><code>USER_MANAGE</code></td>
-<td>SYS-02</td>
-</tr>
-<tr>
-<td>PUT</td>
-<td><code>/users/{id}/roles</code></td>
-<td>Gán vai trò (<code>roleIds[]</code>)</td>
-<td><code>USER_MANAGE</code></td>
-<td>SYS-02</td>
-</tr>
-<tr>
-<td>PUT</td>
-<td><code>/users/{id}/warehouses</code></td>
-<td>Gán kho (<code>warehouseIds[]</code>)</td>
+<td>Xem / sửa hồ sơ, vai trò (<code>roleIds[]</code>) và kho (<code>warehouseIds[]</code>) cùng một lần, kèm <code>version</code></td>
 <td><code>USER_MANAGE</code></td>
 <td>SYS-02</td>
 </tr>
 <tr>
 <td>POST</td>
 <td><code>/users/{id}/lock</code>, <code>/unlock</code>, <code>/reset-password</code></td>
-<td>Khóa, mở khóa, đặt lại mật khẩu</td>
+<td>Khóa, mở khóa (xóa bộ đếm sai mật khẩu), đặt lại mật khẩu (trả <code>temporaryPassword</code>)</td>
 <td><code>USER_MANAGE</code></td>
 <td>SYS-01</td>
 </tr>
 <tr>
-<td>GET / POST / PUT</td>
-<td><code>/roles</code>, <code>/roles/{id}</code></td>
-<td>Quản lý vai trò</td>
-<td><code>ROLE_MANAGE</code></td>
+<td>GET</td>
+<td><code>/roles</code></td>
+<td>Danh sách vai trò, số người dùng, mã quyền</td>
+<td><code>ROLE_MANAGE</code> hoặc <code>USER_MANAGE</code></td>
 <td>SYS-02</td>
 </tr>
 <tr>
-<td>PUT</td>
-<td><code>/roles/{id}/permissions</code></td>
-<td>Gán quyền (<code>permissionIds[]</code>)</td>
+<td>POST / PUT / DELETE</td>
+<td><code>/roles</code>, <code>/roles/{id}</code></td>
+<td>Tạo, sửa (tên, mô tả, <code>permissions[]</code> là mã quyền, <code>version</code>), xóa vai trò không còn người dùng</td>
 <td><code>ROLE_MANAGE</code></td>
 <td>SYS-02</td>
 </tr>
 <tr>
 <td>GET</td>
 <td><code>/permissions</code></td>
-<td>Danh sách quyền, nhóm theo module</td>
-<td><code>ROLE_MANAGE</code></td>
+<td>Danh sách quyền theo module, nhãn theo ngôn ngữ</td>
+<td><code>ROLE_MANAGE</code> hoặc <code>USER_MANAGE</code></td>
 <td>SYS-02</td>
 </tr>
 </tbody></table></div>
+<p>Quy tắc phân quyền, khóa tài khoản và thu hồi phiên ở mục 8.19.</p>
 <h4 id="742-du-lieu-goc">7.4.2. Dữ liệu gốc</h4>
 <div class="tw"><table class="stack"><thead><tr>
 <th>Method</th>
@@ -2224,14 +2226,28 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <tr>
 <td>GET</td>
 <td><code>/audit-logs</code></td>
-<td>Nhật ký; lọc <code>userId</code>, <code>entityType</code>, <code>entityId</code>, <code>fromDate</code>, <code>toDate</code></td>
+<td>Nhật ký, mới nhất trước; lọc <code>userId</code>, <code>action</code>, <code>entityType</code>, <code>entityId</code>, <code>fromDate</code>, <code>toDate</code>; mỗi dòng có nhãn thao tác, đối tượng, giá trị trước / sau, IP</td>
 <td><code>AUDIT_VIEW</code></td>
 <td>SYS-03</td>
 </tr>
 <tr>
-<td>GET / PUT</td>
+<td>GET</td>
+<td><code>/audit-logs/facets</code></td>
+<td>Các thao tác và loại đối tượng có trong nhật ký (cho bộ lọc)</td>
+<td><code>AUDIT_VIEW</code></td>
+<td>SYS-03</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/settings?warehouseId=</code></td>
+<td>Mọi khóa cấu hình: kiểu, mặc định, giới hạn, giá trị chung, giá trị riêng của kho, giá trị đang áp dụng</td>
+<td><code>SETTINGS_MANAGE</code></td>
+<td>SYS-04</td>
+</tr>
+<tr>
+<td>PUT</td>
 <td><code>/settings</code></td>
-<td>Cấu hình (chiến lược xuất mặc định, ngưỡng nhận vượt, ngày cảnh báo hết hạn…)</td>
+<td><code>{ warehouseId?, values: { khóa: giá trị | null } }</code>; <code>null</code> xóa giá trị ở phạm vi đó</td>
 <td><code>SETTINGS_MANAGE</code></td>
 <td>SYS-04</td>
 </tr>
@@ -3402,7 +3418,7 @@ GROUP BY b.id, b.qty_reserved
 HAVING b.qty_reserved &lt;&gt; COALESCE(SUM(r.qty), 0);</code></pre>
 <p>Để truy vấn đối soát đúng, mọi giao dịch phải ghi đủ <code>from_status</code> / <code>to_status</code>: <code>RECEIPT</code> có <code>to_status</code>; <code>SHIP</code> và <code>ADJUST_OUT</code> có <code>from_status</code>; <code>MOVE</code>, <code>PUTAWAY</code>, <code>PICK</code>, <code>STATUS_CHANGE</code> có cả hai.</p>
 <h3 id="813-cau-hinh-he-thong-bang-settings">8.13. Cấu hình hệ thống (bảng <code>settings</code>)</h3>
-<p>Giá trị chung có <code>warehouse_id = NULL</code>; dòng có <code>warehouse_id</code> ghi đè cho kho đó.</p>
+<p>Giá trị chung có <code>warehouse_id = NULL</code>; dòng có <code>warehouse_id</code> ghi đè cho kho đó. Chỉ ghi được các khóa trong bảng dưới; giá trị được kiểm tra theo kiểu và giới hạn. Màn hình cấu hình (<code>/system/settings</code>) chọn phạm vi chung hoặc một kho; mỗi thay đổi ghi nhật ký (<code>SETTING</code>).</p>
 <div class="tw"><table class="stack"><thead><tr>
 <th>Khóa</th>
 <th>Kiểu</th>
@@ -3536,12 +3552,6 @@ HAVING b.qty_reserved &lt;&gt; COALESCE(SUM(r.qty), 0);</code></pre>
 <td>Tự lập phiếu kiểm đột xuất khi báo thiếu hàng</td>
 </tr>
 <tr>
-<td><code>replenish.intervalMinutes</code></td>
-<td>number</td>
-<td>30</td>
-<td>Chu kỳ job bổ sung hàng</td>
-</tr>
-<tr>
 <td><code>alert.expiringDays</code></td>
 <td>number</td>
 <td>60</td>
@@ -3552,6 +3562,18 @@ HAVING b.qty_reserved &lt;&gt; COALESCE(SUM(r.qty), 0);</code></pre>
 <td>number</td>
 <td>90</td>
 <td>Cảnh báo hàng chậm luân chuyển</td>
+</tr>
+<tr>
+<td><code>auth.maxFailedLogins</code></td>
+<td>number</td>
+<td>5</td>
+<td>Sai mật khẩu liên tiếp bao nhiêu lần thì khóa tài khoản (chỉ giá trị chung)</td>
+</tr>
+<tr>
+<td><code>auth.passwordMinLength</code></td>
+<td>number</td>
+<td>8</td>
+<td>Độ dài mật khẩu tối thiểu (chỉ giá trị chung)</td>
 </tr>
 </tbody></table></div>
 <h3 id="814-danh-so-chung-tu">8.14. Đánh số chứng từ</h3>
@@ -3801,6 +3823,61 @@ RETURNING last_value;</code></pre>
 <li>Biểu đồ cột 14 ngày: nhập (<code>RECEIPT</code> + <code>RETURN</code>) và xuất (<code>SHIP</code>) theo ngày, kèm bảng số liệu.</li>
 </ul>
 <p><strong>Xuất file (RPT-05)</strong>: Excel giữ số và ngày thật (định dạng số, dòng tiêu đề cố định, bộ lọc) để phân tích tiếp; PDF khổ A4 ngang, tiêu đề bảng lặp lại mỗi trang, chân trang ghi người lập và thời điểm lập.</p>
+<h3 id="819-nguoi-dung-phan-quyen-va-nhat-ky">8.19. Người dùng, phân quyền và nhật ký</h3>
+<p><strong>Tài khoản.</strong> Quản trị tạo tài khoản không đặt mật khẩu: hệ thống sinh mật khẩu tạm (hiện một lần, không lưu dạng đọc được) và đánh dấu <code>must_change_password</code>. Lần đăng nhập tới, giao diện chỉ cho vào trang đổi mật khẩu. Đặt lại mật khẩu cũng vậy.</p>
+<p><strong>Quy tắc mật khẩu.</strong> Ít nhất <code>auth.passwordMinLength</code> ký tự (mặc định 8), có cả chữ và số, khác tên đăng nhập, khác mật khẩu cũ; sai thì <code>422 WEAK_PASSWORD</code>. Lưu bằng BCrypt.</p>
+<p><strong>Khóa tài khoản.</strong></p>
+<ul>
+<li>Sai mật khẩu liên tiếp <code>auth.maxFailedLogins</code> lần (mặc định 5) thì tài khoản chuyển <code>LOCKED</code>; đăng nhập đúng thì bộ đếm về 0.</li>
+<li>Quản trị khóa / mở khóa bằng tay; mở khóa xóa bộ đếm. Không tự khóa mình; không khóa hoặc bỏ vai trò <code>ADMIN</code> của quản trị viên cuối cùng đang hoạt động (<code>409 LAST_ADMIN</code>).</li>
+</ul>
+<p><strong>Thu hồi phiên.</strong> Access token sống 15 phút, nên khóa hay đổi quyền phải có hiệu lực ngay chứ không chờ token hết hạn. Cột <code>users.tokens_revoked_at</code>: token cấp trước thời điểm này bị từ chối (<code>401</code>). Đặt cột khi khóa, đặt lại hoặc đổi mật khẩu, đổi vai trò hoặc kho của người dùng, đổi quyền của một vai trò (cho mọi người có vai trò đó). Token mang thời điểm cấp đến mili-giây (<code>iatMs</code>). Bộ lọc JWT tra trạng thái người dùng, có cache 10 giây mỗi người; máy chủ thực hiện thay đổi xóa cache ngay. Đổi mật khẩu trả token mới để phiên hiện tại tiếp tục, các phiên khác bị đăng xuất.</p>
+<p><strong>Không trao quyền vượt quyền mình.</strong> Người có <code>USER_MANAGE</code> / <code>ROLE_MANAGE</code> nhưng không phải <code>ADMIN</code>:</p>
+<ul>
+<li>chỉ gán hoặc gỡ vai trò mà mình có đủ mọi quyền của nó, không bao giờ gán <code>ADMIN</code>;</li>
+<li>chỉ gán kho mà mình được làm việc;</li>
+<li>chỉ sửa, khóa, đặt lại mật khẩu người dùng có vai trò mình gán được (nên không chiếm được tài khoản quản trị);</li>
+<li>chỉ đưa vào vai trò những quyền mình có. Vi phạm → <code>403 FORBIDDEN</code>.</li>
+</ul>
+<p>Vai trò <code>ADMIN</code> là vai trò hệ thống: luôn có mọi quyền, không xóa được. Vai trò còn người dùng không xóa được (<code>409 IN_USE</code>). Tên vai trò là dữ liệu, không dịch; nhãn quyền được dịch.</p>
+<p><strong>Nhật ký thao tác (<code>audit_logs</code>).</strong> Ghi trong cùng transaction với thay đổi (thay đổi bị hoàn tác thì không có dòng nhật ký), trừ đăng nhập thành công / thất bại được ghi riêng để vẫn còn khi đăng nhập lỗi. Không bao giờ ghi mật khẩu hay mã băm.</p>
+<div class="tw"><table class="stack"><thead><tr>
+<th>Thao tác</th>
+<th>Đối tượng</th>
+<th>Giá trị lưu</th>
+</tr>
+</thead><tbody><tr>
+<td><code>LOGIN</code>, <code>LOGIN_FAILED</code>, <code>ACCOUNT_LOCKED</code></td>
+<td><code>USER</code></td>
+<td>Số lần sai, ngưỡng; tên đăng nhập khi tài khoản không tồn tại</td>
+</tr>
+<tr>
+<td><code>CREATE</code>, <code>UPDATE</code></td>
+<td><code>USER</code>, <code>ROLE</code></td>
+<td>Ảnh chụp trước / sau: hồ sơ, vai trò, kho; mã quyền</td>
+</tr>
+<tr>
+<td><code>DELETE</code></td>
+<td><code>ROLE</code></td>
+<td>Ảnh chụp trước khi xóa</td>
+</tr>
+<tr>
+<td><code>LOCK</code>, <code>UNLOCK</code>, <code>PASSWORD_RESET</code>, <code>PASSWORD_CHANGE</code></td>
+<td><code>USER</code></td>
+<td>Trạng thái trước / sau</td>
+</tr>
+<tr>
+<td><code>UPDATE</code></td>
+<td><code>SETTING</code> (<code>entity_id</code> = kho, trống là giá trị chung)</td>
+<td>Khóa, phạm vi, giá trị trước / sau</td>
+</tr>
+<tr>
+<td><code>LOT_SUBSTITUTION</code></td>
+<td><code>TASK</code></td>
+<td>Lô trước / sau (mục 8.7)</td>
+</tr>
+</tbody></table></div>
+<p>Màn hình nhật ký (<code>/system/audit</code>) lọc theo thao tác, đối tượng, mã đối tượng và khoảng ngày, mở từng dòng để so sánh từng trường trước / sau.</p>
 
 <h2 id="9-thiet-ke-giao-dien">9. Thiết kế giao diện</h2>
 <h3 id="91-nguyen-tac">9.1. Nguyên tắc</h3>
@@ -4003,11 +4080,18 @@ RETURNING last_value;</code></pre>
 <td>RPT-02…RPT-05</td>
 </tr>
 <tr>
-<td><code>/system/users</code>, <code>/roles</code>, <code>/settings</code>, <code>/audit-logs</code></td>
-<td>Quản trị hệ thống</td>
-<td>theo từng quyền</td>
-<td><code>/users</code>, <code>/roles</code>, <code>/settings</code>, <code>/audit-logs</code></td>
-<td>SYS-02…SYS-04</td>
+<td><code>/system/users</code>, <code>/system/roles</code>, <code>/system/settings</code>, <code>/system/audit</code></td>
+<td>Quản trị hệ thống: người dùng, vai trò và ma trận quyền, cấu hình theo phạm vi, nhật ký</td>
+<td><code>USER_MANAGE</code>, <code>ROLE_MANAGE</code>, <code>SETTINGS_MANAGE</code>, <code>AUDIT_VIEW</code></td>
+<td><code>/users</code>, <code>/roles</code>, <code>/permissions</code>, <code>/settings</code>, <code>/audit-logs</code></td>
+<td>SYS-01…SYS-04</td>
+</tr>
+<tr>
+<td><code>/account/password</code></td>
+<td>Đổi mật khẩu; bắt buộc sau khi đăng nhập bằng mật khẩu tạm</td>
+<td>đã đăng nhập</td>
+<td><code>/auth/me/password</code></td>
+<td>SYS-01</td>
 </tr>
 </tbody></table></div>
 <h3 id="93-bo-cuc-va-ba-mau-trang">9.3. Bố cục và ba mẫu trang</h3>
@@ -4524,6 +4608,11 @@ RETURNING last_value;</code></pre>
 <td>Báo cáo: dashboard kho (tồn, lấp đầy vị trí, việc chờ, xu hướng nhập / xuất 14 ngày); nhập – xuất – tồn theo sản phẩm hoặc danh mục, ABC, sắp hết hạn, chậm luân chuyển, độ chính xác tồn kho, giao hàng đúng hạn, năng suất nhân viên; xuất Excel và PDF; endpoint <code>GET /reports</code> (mục 8.18, 7.4.7)</td>
 </tr>
 <tr>
+<td>0.17</td>
+<td>12/12/2026</td>
+<td>Hệ thống: quản trị người dùng (mật khẩu tạm, bắt đổi mật khẩu, khóa / mở khóa, đặt lại mật khẩu), tự khóa khi sai mật khẩu nhiều lần, thu hồi phiên ngay khi khóa hoặc đổi quyền (<code>tokens_revoked_at</code>), vai trò và ma trận quyền, quy tắc không trao quyền vượt quyền mình; màn hình cấu hình theo phạm vi chung / kho; nhật ký thao tác có so sánh trước / sau. Lỗi <code>WEAK_PASSWORD</code>, <code>WRONG_PASSWORD</code>, <code>LAST_ADMIN</code>. Khóa cấu hình <code>auth.*</code>; cảnh báo hết hạn / chậm luân chuyển đọc từ cấu hình. Flyway V9 (mục 8.19, 8.13, 7.4.1, 7.4.7)</td>
+</tr>
+<tr>
 <td>0.14</td>
 <td>12/12/2026</td>
 <td>Tồn kho, kiểm kê và điều chỉnh: tra cứu tồn theo sản phẩm / vị trí, sổ giao dịch, cảnh báo sắp hết hàng / sắp hết hạn / chậm luân chuyển; phiếu kiểm kê <code>FULL</code> / <code>CYCLE</code> (theo ABC, ưu tiên vị trí lâu chưa kiểm) / <code>SPOT</code>, kiểm mù, tác vụ <code>COUNT</code> theo vị trí, đếm trên PDA, chênh lệch tính cả biến động sau khi chụp số, đếm lại, tự duyệt chênh lệch nhỏ, khóa vị trí đang kiểm; phiếu điều chỉnh có duyệt hai người (<code>APPROVAL_SELF</code>); kiểm đột xuất tự động sau khi báo thiếu, nhả <code>HOLD</code> khi đếm thấy hàng. Flyway V7 (phạm vi kiểm kê, <code>started_at</code>, <code>recount_no</code>, <code>reject_reason</code>). Giao diện web và PDA (mục 8.7, 8.10, 8.13)</td>
@@ -4915,10 +5004,17 @@ email|varchar(150)|UQ|
 phone|varchar(20)||
 status|varchar(20)|NN|ACTIVE, LOCKED|default 'ACTIVE'
 locale|varchar(5)|NN|Ngôn ngữ giao diện: vi, en|default 'vi'
-last_login_at|timestamptz||`);
+last_login_at|timestamptz||
+failed_login_count|integer|NN|Số lần sai mật khẩu liên tiếp; đạt auth.maxFailedLogins thì khóa|default 0
+must_change_password|boolean|NN|Bắt đổi mật khẩu ở lần đăng nhập tới (tài khoản mới, mật khẩu vừa đặt lại)|default false
+password_changed_at|timestamptz||
+tokens_revoked_at|timestamptz||Token cấp trước thời điểm này bị từ chối (khóa, đặt lại mật khẩu, đổi vai trò hoặc kho)
+version|bigint|NN|@Version (optimistic lock)|default 0`);
 t('roles','sys','Vai trò.',`
 code|varchar(50)|NN UQ|ADMIN, WH_MANAGER, STOREKEEPER, PICKER, ACCOUNTANT
-name|varchar(100)|NN|`);
+name|varchar(100)|NN|
+description|varchar(255)||
+version|bigint|NN|@Version (optimistic lock)|default 0`);
 t('permissions','sys','Quyền chi tiết, kiểm tra bằng @PreAuthorize.',`
 code|varchar(100)|NN UQ|Ví dụ INBOUND_RECEIVE, STOCK_ADJUST_APPROVE
 name|varchar(150)|NN|
@@ -4948,7 +5044,7 @@ entity_type|varchar(50)|NN|
 entity_id|bigint||
 old_value|jsonb||
 new_value|jsonb||
-ip_address|varchar(45)||`,{i:['entity_type, entity_id','user_id']});
+ip_address|varchar(45)||`,{i:['entity_type, entity_id','user_id','created_at desc']});
 
 /* English table comments, used in the generated DDL */
 const EN={"categories":"Product categories (tree)","uoms":"Units of measure","products":"Products (SKU) and tracking flags","product_uoms":"Unit conversions per product","partners":"Suppliers, customers and carriers","warehouses":"Physical warehouses","zones":"Zones inside a warehouse","locations":"Storage locations (bins)","lots":"Lots with manufacturing and expiry dates","inventory_balances":"Current stock per location, product, lot and status (hot table)","inventory_transactions":"Append-only stock ledger","product_abc":"ABC classification per warehouse by pick velocity","pick_faces":"Fixed pick locations per product with min / max","putaway_rules":"Putaway strategy rules evaluated in sequence","cycle_counts":"Stock count headers","cycle_count_lines":"Stock count lines","stock_adjustments":"Stock adjustment headers (require approval)","stock_adjustment_lines":"Stock adjustment lines","inbound_orders":"Expected receipts (ASN / PO)","inbound_order_lines":"Expected receipt lines","receipts":"Physical receiving sessions","receipt_lines":"Scanned received goods with QC result","return_orders":"Customer returns (RMA)","return_order_lines":"Customer return lines (requested and received)","return_line_results":"Inspection result and disposition per part of a return line","waves":"Pick waves","outbound_orders":"Outbound orders (SO)","outbound_order_lines":"Outbound order lines","reservations":"Stock reserved for outbound order lines","allocation_rules":"Allocation strategy rules per customer / product / order type","shipments":"Shipments handed to carriers","packages":"Packed cartons","package_items":"Items inside each carton","tasks":"Warehouse task queue (putaway, pick, move, replenish, count)","users":"User accounts","roles":"Roles","permissions":"Fine-grained permissions","role_permissions":"Role to permission mapping","user_roles":"User to role mapping","user_warehouses":"Warehouses a user may operate in","settings":"System settings with optional per-warehouse override","document_sequences":"Document number counters per prefix and day","audit_logs":"User action audit log"};
@@ -4960,7 +5056,7 @@ for(const x of T)for(const c of x.c){const d=fkOf(c);if(!d||d===x.n)continue;con
 const nFk=T.reduce((a,x)=>a+x.c.filter(c=>fkOf(c)).length,0);
 const esc=s=>String(s).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const aid=n=>'t-'+n.replace(/_/g,'-');
-document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.16</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>148</b>dòng endpoint</span>`;
+document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.17</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>148</b>dòng endpoint</span>`;
 
 /* ---------- diagram ---------- */
 const CW=240,BW=190,BH=30,GAP=12,X0=20,Y0=58;const pos={};

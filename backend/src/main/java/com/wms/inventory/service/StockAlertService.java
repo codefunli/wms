@@ -2,6 +2,8 @@ package com.wms.inventory.service;
 
 import com.wms.auth.service.CurrentUser;
 import com.wms.inventory.web.CountDtos.StockAlert;
+import com.wms.system.service.SettingsService;
+import java.math.BigDecimal;
 import java.sql.Date;
 import java.sql.Timestamp;
 import java.time.LocalDate;
@@ -18,12 +20,24 @@ public class StockAlertService {
     public enum AlertType { LOW_STOCK, EXPIRING, SLOW_MOVING }
 
     private final JdbcTemplate jdbc;
+    private final SettingsService settings;
 
-    public StockAlertService(JdbcTemplate jdbc) {
+    public StockAlertService(JdbcTemplate jdbc, SettingsService settings) {
         this.jdbc = jdbc;
+        this.settings = settings;
     }
 
-    /** days: look-ahead for EXPIRING (default 30), look-back for SLOW_MOVING (default 90); ignored for LOW_STOCK. */
+    /** Look-ahead of expiry alerts of a warehouse: setting alert.expiringDays (default 60). */
+    public int expiringDays(Long warehouseId) {
+        return settings.number(SettingsService.ALERT_EXPIRING_DAYS, warehouseId, BigDecimal.valueOf(60)).intValue();
+    }
+
+    /** Look-back of slow-moving alerts of a warehouse: setting alert.slowMovingDays (default 90). */
+    public int slowMovingDays(Long warehouseId) {
+        return settings.number(SettingsService.ALERT_SLOW_MOVING_DAYS, warehouseId, BigDecimal.valueOf(90)).intValue();
+    }
+
+    /** days: look-ahead for EXPIRING, look-back for SLOW_MOVING (null: the warehouse settings); ignored for LOW_STOCK. */
     public List<StockAlert> alerts(Long warehouseId, AlertType type, Integer days) {
         CurrentUser.requireWarehouse(warehouseId);
         return switch (type) {
@@ -39,7 +53,7 @@ public class StockAlertService {
                     rs.getString(2), rs.getString(3), null, null, null, null, rs.getBigDecimal(4), rs.getBigDecimal(5), null),
                     warehouseId);
             case EXPIRING -> {
-                int d = days == null ? 30 : days;
+                int d = days == null ? expiringDays(warehouseId) : days;
                 yield jdbc.query("""
                         select p.id, p.sku, p.name, t.id, t.lot_no, t.expiry_date, sum(b.qty_on_hand)
                         from inventory_balances b join lots t on t.id = b.lot_id join products p on p.id = b.product_id
@@ -53,7 +67,7 @@ public class StockAlertService {
                 }, warehouseId, Date.valueOf(LocalDate.now().plusDays(d)));
             }
             case SLOW_MOVING -> {
-                int d = days == null ? 90 : days;
+                int d = days == null ? slowMovingDays(warehouseId) : days;
                 yield jdbc.query("""
                         select p.id, p.sku, p.name, sum(b.qty_on_hand),
                                (select max(x.performed_at) from inventory_transactions x

@@ -27,7 +27,7 @@ export default function LoginPage() {
       saveSession(res.accessToken, res.user);
       // The language saved on the account wins over the browser's
       await setLocaleCookie(res.user.locale);
-      router.replace("/dashboard");
+      router.replace(res.user.mustChangePassword ? "/account/password" : "/dashboard");
       router.refresh();
     } catch (err) {
       setError(err instanceof ApiError ? (err.problem.detail ?? err.problem.code) : String(err));

@@ -180,6 +180,11 @@ create table users (
   status varchar(20) not null default 'ACTIVE',
   locale varchar(5) not null default 'vi',
   last_login_at timestamptz,
+  failed_login_count integer not null default 0,
+  must_change_password boolean not null default false,
+  password_changed_at timestamptz,
+  tokens_revoked_at timestamptz,
+  version bigint not null default 0,
   created_at timestamptz not null default now(),
   created_by bigint,
   updated_at timestamptz,
@@ -676,6 +681,8 @@ create table roles (
   id bigint generated always as identity primary key,
   code varchar(50) not null unique,
   name varchar(100) not null,
+  description varchar(255),
+  version bigint not null default 0,
   created_at timestamptz not null default now(),
   created_by bigint,
   updated_at timestamptz,
@@ -754,3 +761,4 @@ create table audit_logs (
 );
 create index ix_audit_logs_entity_type_entity_id on audit_logs (entity_type, entity_id);
 create index ix_audit_logs_user_id on audit_logs (user_id);
+create index ix_audit_logs_created_at_desc on audit_logs (created_at desc);

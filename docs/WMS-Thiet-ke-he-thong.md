@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Phiên bản** | 0.16 |
+| **Phiên bản** | 0.17 |
 | **Cập nhật** | 12/12/2026 |
 | **Công nghệ** | Backend Spring Boot 3 (Java 21) · Frontend Next.js 15 · PostgreSQL 15+ |
 | **Trạng thái** | Đang triển khai. Đã xong: thiết kế, khung dự án, dữ liệu gốc, InventoryService, nhập kho (API và giao diện web + PDA), phân loại ABC, in nhãn GS1-128, chống gửi trùng, xuất kho (phân bổ, đợt soạn, soạn hàng, đóng gói, giao hàng; giao diện web + PDA). Tiếp theo: tồn kho, kiểm kê và điều chỉnh |
@@ -1159,6 +1159,11 @@ Tài khoản người dùng.
 | `status` | varchar(20) | NOT NULL; `default 'ACTIVE'` | ACTIVE, LOCKED |
 | `locale` | varchar(5) | NOT NULL; `default 'vi'` | Ngôn ngữ giao diện: vi, en |
 | `last_login_at` | timestamptz |  |  |
+| `failed_login_count` | integer | NOT NULL; `default 0` | Số lần sai mật khẩu liên tiếp; đạt auth.maxFailedLogins thì khóa |
+| `must_change_password` | boolean | NOT NULL; `default false` | Bắt đổi mật khẩu ở lần đăng nhập tới (tài khoản mới, mật khẩu vừa đặt lại) |
+| `password_changed_at` | timestamptz |  |  |
+| `tokens_revoked_at` | timestamptz |  | Token cấp trước thời điểm này bị từ chối (khóa, đặt lại mật khẩu, đổi vai trò hoặc kho) |
+| `version` | bigint | NOT NULL; `default 0` | @Version (optimistic lock) |
 
 #### `roles`
 
@@ -1169,6 +1174,8 @@ Vai trò.
 | `id` | bigint | PK |  |
 | `code` | varchar(50) | NOT NULL, UNIQUE | ADMIN, WH_MANAGER, STOREKEEPER, PICKER, ACCOUNTANT |
 | `name` | varchar(100) | NOT NULL |  |
+| `description` | varchar(255) |  |  |
+| `version` | bigint | NOT NULL; `default 0` | @Version (optimistic lock) |
 
 #### `permissions`
 
@@ -1247,7 +1254,7 @@ Nhật ký thao tác: ai làm gì, lúc nào.
 | `new_value` | jsonb |  |  |
 | `ip_address` | varchar(45) |  |  |
 
-Index: `(entity_type, entity_id)` · Index: `(user_id)`
+Index: `(entity_type, entity_id)` · Index: `(user_id)` · Index: `(created_at desc)`
 
 ---
 
@@ -1286,7 +1293,7 @@ API REST, tài liệu hóa bằng OpenAPI 3 (springdoc-openapi). Swagger UI tạ
 | 400 | `UNSUPPORTED_LOCALE` | Ngôn ngữ gửi lên không phải `vi` / `en` |
 | 401 | `UNAUTHORIZED` / `TOKEN_EXPIRED` | Chưa đăng nhập / token hết hạn (frontend gọi refresh) |
 | 401 | `INVALID_CREDENTIALS` | Sai tên đăng nhập hoặc mật khẩu |
-| 403 | `ACCOUNT_LOCKED` | Tài khoản bị khóa |
+| 403 | `ACCOUNT_LOCKED` | Tài khoản bị khóa (do quản trị hoặc sai mật khẩu quá số lần cho phép) |
 | 403 | `FORBIDDEN` / `WAREHOUSE_FORBIDDEN` | Thiếu quyền / không được thao tác ở kho này |
 | 404 | `NOT_FOUND` | Không có bản ghi |
 | 404 | `BARCODE_NOT_FOUND` | Mã quét không khớp sản phẩm hoặc vị trí nào |
@@ -1307,6 +1314,9 @@ API REST, tài liệu hóa bằng OpenAPI 3 (springdoc-openapi). Swagger UI tạ
 | 422 | `IDEMPOTENCY_KEY_REUSED` | Dùng lại `Idempotency-Key` cho một request có nội dung khác |
 | 400 | `IDEMPOTENCY_KEY_INVALID` | `Idempotency-Key` sai định dạng (8–64 ký tự chữ, số, `-`, `_`) |
 | 422 | `APPROVAL_SELF` | Người tạo phiếu điều chỉnh tự duyệt phiếu của mình |
+| 422 | `WEAK_PASSWORD` | Mật khẩu mới không đạt quy tắc (mục 8.19) |
+| 422 | `WRONG_PASSWORD` | Mật khẩu hiện tại sai khi đổi mật khẩu |
+| 409 | `LAST_ADMIN` | Khóa hoặc bỏ vai trò của quản trị viên cuối cùng đang hoạt động |
 
 Ví dụ:
 
@@ -1347,16 +1357,16 @@ Ký hiệu cột **Mã CN** là mã chức năng ở mục 3. Đường dẫn đ
 | POST | `/auth/refresh` | Cấp access token mới từ refresh token | công khai | SYS-01 |
 | POST | `/auth/logout` | Thu hồi refresh token | đã đăng nhập | SYS-01 |
 | GET | `/auth/me` | Thông tin người dùng, quyền, danh sách kho được gán | đã đăng nhập | SYS-02 |
-| PUT | `/auth/me/password` | Đổi mật khẩu | đã đăng nhập | SYS-01 |
+| PUT | `/auth/me/password` | Đổi mật khẩu (`currentPassword`, `newPassword`); trả token mới vì các token cũ của người dùng bị thu hồi | đã đăng nhập | SYS-01 |
 | PUT | `/auth/me/preferences` | Lưu ngôn ngữ (`locale`: `vi` / `en`) và kho mặc định | đã đăng nhập | SYS-07 |
-| GET / POST | `/users` | Danh sách / tạo người dùng | `USER_MANAGE` | SYS-02 |
-| GET / PUT | `/users/{id}` | Xem / sửa | `USER_MANAGE` | SYS-02 |
-| PUT | `/users/{id}/roles` | Gán vai trò (`roleIds[]`) | `USER_MANAGE` | SYS-02 |
-| PUT | `/users/{id}/warehouses` | Gán kho (`warehouseIds[]`) | `USER_MANAGE` | SYS-02 |
-| POST | `/users/{id}/lock`, `/unlock`, `/reset-password` | Khóa, mở khóa, đặt lại mật khẩu | `USER_MANAGE` | SYS-01 |
-| GET / POST / PUT | `/roles`, `/roles/{id}` | Quản lý vai trò | `ROLE_MANAGE` | SYS-02 |
-| PUT | `/roles/{id}/permissions` | Gán quyền (`permissionIds[]`) | `ROLE_MANAGE` | SYS-02 |
-| GET | `/permissions` | Danh sách quyền, nhóm theo module | `ROLE_MANAGE` | SYS-02 |
+| GET / POST | `/users` | Danh sách (lọc `q`, `status`, `roleId`) / tạo người dùng; tạo trả `temporaryPassword` hiện một lần | `USER_MANAGE` | SYS-02 |
+| GET / PUT | `/users/{id}` | Xem / sửa hồ sơ, vai trò (`roleIds[]`) và kho (`warehouseIds[]`) cùng một lần, kèm `version` | `USER_MANAGE` | SYS-02 |
+| POST | `/users/{id}/lock`, `/unlock`, `/reset-password` | Khóa, mở khóa (xóa bộ đếm sai mật khẩu), đặt lại mật khẩu (trả `temporaryPassword`) | `USER_MANAGE` | SYS-01 |
+| GET | `/roles` | Danh sách vai trò, số người dùng, mã quyền | `ROLE_MANAGE` hoặc `USER_MANAGE` | SYS-02 |
+| POST / PUT / DELETE | `/roles`, `/roles/{id}` | Tạo, sửa (tên, mô tả, `permissions[]` là mã quyền, `version`), xóa vai trò không còn người dùng | `ROLE_MANAGE` | SYS-02 |
+| GET | `/permissions` | Danh sách quyền theo module, nhãn theo ngôn ngữ | `ROLE_MANAGE` hoặc `USER_MANAGE` | SYS-02 |
+
+Quy tắc phân quyền, khóa tài khoản và thu hồi phiên ở mục 8.19.
 
 #### 7.4.2. Dữ liệu gốc
 
@@ -1514,8 +1524,10 @@ Ký hiệu cột **Mã CN** là mã chức năng ở mục 3. Đường dẫn đ
 | GET | `/reports/inventory-accuracy` | Độ chính xác tồn kho theo phiếu kiểm kê hoàn tất trong kỳ | `REPORT_VIEW` | RPT-04 |
 | GET | `/reports/on-time-shipping` | Tỷ lệ giao đúng hạn và tỷ lệ đáp ứng theo khách hàng | `REPORT_VIEW` | RPT-04 |
 | GET | `/reports/productivity` | Năng suất theo nhân viên, loại tác vụ | `REPORT_VIEW` | RPT-04, TSK-05 |
-| GET | `/audit-logs` | Nhật ký; lọc `userId`, `entityType`, `entityId`, `fromDate`, `toDate` | `AUDIT_VIEW` | SYS-03 |
-| GET / PUT | `/settings` | Cấu hình (chiến lược xuất mặc định, ngưỡng nhận vượt, ngày cảnh báo hết hạn…) | `SETTINGS_MANAGE` | SYS-04 |
+| GET | `/audit-logs` | Nhật ký, mới nhất trước; lọc `userId`, `action`, `entityType`, `entityId`, `fromDate`, `toDate`; mỗi dòng có nhãn thao tác, đối tượng, giá trị trước / sau, IP | `AUDIT_VIEW` | SYS-03 |
+| GET | `/audit-logs/facets` | Các thao tác và loại đối tượng có trong nhật ký (cho bộ lọc) | `AUDIT_VIEW` | SYS-03 |
+| GET | `/settings?warehouseId=` | Mọi khóa cấu hình: kiểu, mặc định, giới hạn, giá trị chung, giá trị riêng của kho, giá trị đang áp dụng | `SETTINGS_MANAGE` | SYS-04 |
+| PUT | `/settings` | `{ warehouseId?, values: { khóa: giá trị \| null } }`; `null` xóa giá trị ở phạm vi đó | `SETTINGS_MANAGE` | SYS-04 |
 | GET | `/lookups/enums` | Toàn bộ danh sách giá trị trạng thái và loại, kèm nhãn theo `Accept-Language` | đã đăng nhập | SYS-07 |
 
 Mọi báo cáo nhận `warehouseId` (bắt buộc), `fromDate` / `toDate` (mặc định 30 ngày gần nhất, tính theo giờ Việt Nam, cả hai ngày đều được tính) và `format=json|xlsx|pdf` (RPT-05). Kết quả JSON có dạng bảng chung: `title`, `subtitle`, `columns[]` (`key`, `label`, `type` = `TEXT` / `CODE` / `QTY` / `INT` / `PERCENT` / `DATE` / `DATETIME` / `DECIMAL`), `rows[][]` và `summary[]`; nhãn đã dịch theo `Accept-Language`. File trả về với `Content-Disposition: attachment`, tên `<mã báo cáo>-<mã kho>-<yyyymmdd>.xlsx|pdf`. Kỳ sai (từ ngày sau đến ngày) → 409 `INVALID_STATE`; mã báo cáo không có → 404.
@@ -2224,7 +2236,7 @@ HAVING b.qty_reserved <> COALESCE(SUM(r.qty), 0);
 
 ### 8.13. Cấu hình hệ thống (bảng `settings`)
 
-Giá trị chung có `warehouse_id = NULL`; dòng có `warehouse_id` ghi đè cho kho đó.
+Giá trị chung có `warehouse_id = NULL`; dòng có `warehouse_id` ghi đè cho kho đó. Chỉ ghi được các khóa trong bảng dưới; giá trị được kiểm tra theo kiểu và giới hạn. Màn hình cấu hình (`/system/settings`) chọn phạm vi chung hoặc một kho; mỗi thay đổi ghi nhật ký (`SETTING`).
 
 | Khóa | Kiểu | Mặc định | Ý nghĩa |
 |---|---|---|---|
@@ -2249,9 +2261,10 @@ Giá trị chung có `warehouse_id = NULL`; dòng có `warehouse_id` ghi đè ch
 | `count.recountPercent` | number | 5 | Ngưỡng lệch % để đếm lại |
 | `count.autoApproveQty` | number | 0 | Lệch không quá số này thì tự duyệt |
 | `count.spotOnShortPick` | boolean | true | Tự lập phiếu kiểm đột xuất khi báo thiếu hàng |
-| `replenish.intervalMinutes` | number | 30 | Chu kỳ job bổ sung hàng |
 | `alert.expiringDays` | number | 60 | Cảnh báo hàng sắp hết hạn |
 | `alert.slowMovingDays` | number | 90 | Cảnh báo hàng chậm luân chuyển |
+| `auth.maxFailedLogins` | number | 5 | Sai mật khẩu liên tiếp bao nhiêu lần thì khóa tài khoản (chỉ giá trị chung) |
+| `auth.passwordMinLength` | number | 8 | Độ dài mật khẩu tối thiểu (chỉ giá trị chung) |
 
 ### 8.14. Đánh số chứng từ
 
@@ -2391,6 +2404,41 @@ Mọi báo cáo chạy trên một kho và một kỳ `[fromDate, toDate]`; ranh
 - Biểu đồ cột 14 ngày: nhập (`RECEIPT` + `RETURN`) và xuất (`SHIP`) theo ngày, kèm bảng số liệu.
 
 **Xuất file (RPT-05)**: Excel giữ số và ngày thật (định dạng số, dòng tiêu đề cố định, bộ lọc) để phân tích tiếp; PDF khổ A4 ngang, tiêu đề bảng lặp lại mỗi trang, chân trang ghi người lập và thời điểm lập.
+
+### 8.19. Người dùng, phân quyền và nhật ký
+
+**Tài khoản.** Quản trị tạo tài khoản không đặt mật khẩu: hệ thống sinh mật khẩu tạm (hiện một lần, không lưu dạng đọc được) và đánh dấu `must_change_password`. Lần đăng nhập tới, giao diện chỉ cho vào trang đổi mật khẩu. Đặt lại mật khẩu cũng vậy.
+
+**Quy tắc mật khẩu.** Ít nhất `auth.passwordMinLength` ký tự (mặc định 8), có cả chữ và số, khác tên đăng nhập, khác mật khẩu cũ; sai thì `422 WEAK_PASSWORD`. Lưu bằng BCrypt.
+
+**Khóa tài khoản.**
+
+- Sai mật khẩu liên tiếp `auth.maxFailedLogins` lần (mặc định 5) thì tài khoản chuyển `LOCKED`; đăng nhập đúng thì bộ đếm về 0.
+- Quản trị khóa / mở khóa bằng tay; mở khóa xóa bộ đếm. Không tự khóa mình; không khóa hoặc bỏ vai trò `ADMIN` của quản trị viên cuối cùng đang hoạt động (`409 LAST_ADMIN`).
+
+**Thu hồi phiên.** Access token sống 15 phút, nên khóa hay đổi quyền phải có hiệu lực ngay chứ không chờ token hết hạn. Cột `users.tokens_revoked_at`: token cấp trước thời điểm này bị từ chối (`401`). Đặt cột khi khóa, đặt lại hoặc đổi mật khẩu, đổi vai trò hoặc kho của người dùng, đổi quyền của một vai trò (cho mọi người có vai trò đó). Token mang thời điểm cấp đến mili-giây (`iatMs`). Bộ lọc JWT tra trạng thái người dùng, có cache 10 giây mỗi người; máy chủ thực hiện thay đổi xóa cache ngay. Đổi mật khẩu trả token mới để phiên hiện tại tiếp tục, các phiên khác bị đăng xuất.
+
+**Không trao quyền vượt quyền mình.** Người có `USER_MANAGE` / `ROLE_MANAGE` nhưng không phải `ADMIN`:
+
+- chỉ gán hoặc gỡ vai trò mà mình có đủ mọi quyền của nó, không bao giờ gán `ADMIN`;
+- chỉ gán kho mà mình được làm việc;
+- chỉ sửa, khóa, đặt lại mật khẩu người dùng có vai trò mình gán được (nên không chiếm được tài khoản quản trị);
+- chỉ đưa vào vai trò những quyền mình có. Vi phạm → `403 FORBIDDEN`.
+
+Vai trò `ADMIN` là vai trò hệ thống: luôn có mọi quyền, không xóa được. Vai trò còn người dùng không xóa được (`409 IN_USE`). Tên vai trò là dữ liệu, không dịch; nhãn quyền được dịch.
+
+**Nhật ký thao tác (`audit_logs`).** Ghi trong cùng transaction với thay đổi (thay đổi bị hoàn tác thì không có dòng nhật ký), trừ đăng nhập thành công / thất bại được ghi riêng để vẫn còn khi đăng nhập lỗi. Không bao giờ ghi mật khẩu hay mã băm.
+
+| Thao tác | Đối tượng | Giá trị lưu |
+|---|---|---|
+| `LOGIN`, `LOGIN_FAILED`, `ACCOUNT_LOCKED` | `USER` | Số lần sai, ngưỡng; tên đăng nhập khi tài khoản không tồn tại |
+| `CREATE`, `UPDATE` | `USER`, `ROLE` | Ảnh chụp trước / sau: hồ sơ, vai trò, kho; mã quyền |
+| `DELETE` | `ROLE` | Ảnh chụp trước khi xóa |
+| `LOCK`, `UNLOCK`, `PASSWORD_RESET`, `PASSWORD_CHANGE` | `USER` | Trạng thái trước / sau |
+| `UPDATE` | `SETTING` (`entity_id` = kho, trống là giá trị chung) | Khóa, phạm vi, giá trị trước / sau |
+| `LOT_SUBSTITUTION` | `TASK` | Lô trước / sau (mục 8.7) |
+
+Màn hình nhật ký (`/system/audit`) lọc theo thao tác, đối tượng, mã đối tượng và khoảng ngày, mở từng dòng để so sánh từng trường trước / sau.
 ---
 
 ## 9. Thiết kế giao diện
@@ -2450,7 +2498,8 @@ Sau khi đăng nhập, người dùng có vai trò `PICKER` được đưa thẳ
 | `/master/partners` | Đối tác | `MASTER_VIEW` | `/partners` | MD-06 |
 | `/master/warehouses` | Kho và khu | `WAREHOUSE_MANAGE` | `/warehouses` | MD-05 |
 | `/reports/*` | Báo cáo nhập – xuất – tồn, ABC, hết hạn, chậm luân chuyển, năng suất | `REPORT_VIEW` | `/reports/*` | RPT-02…RPT-05 |
-| `/system/users`, `/roles`, `/settings`, `/audit-logs` | Quản trị hệ thống | theo từng quyền | `/users`, `/roles`, `/settings`, `/audit-logs` | SYS-02…SYS-04 |
+| `/system/users`, `/system/roles`, `/system/settings`, `/system/audit` | Quản trị hệ thống: người dùng, vai trò và ma trận quyền, cấu hình theo phạm vi, nhật ký | `USER_MANAGE`, `ROLE_MANAGE`, `SETTINGS_MANAGE`, `AUDIT_VIEW` | `/users`, `/roles`, `/permissions`, `/settings`, `/audit-logs` | SYS-01…SYS-04 |
+| `/account/password` | Đổi mật khẩu; bắt buộc sau khi đăng nhập bằng mật khẩu tạm | đã đăng nhập | `/auth/me/password` | SYS-01 |
 
 ### 9.3. Bố cục và ba mẫu trang
 
@@ -2975,6 +3024,11 @@ create table users (
   status varchar(20) not null default 'ACTIVE',
   locale varchar(5) not null default 'vi',
   last_login_at timestamptz,
+  failed_login_count integer not null default 0,
+  must_change_password boolean not null default false,
+  password_changed_at timestamptz,
+  tokens_revoked_at timestamptz,
+  version bigint not null default 0,
   created_at timestamptz not null default now(),
   created_by bigint,
   updated_at timestamptz,
@@ -3471,6 +3525,8 @@ create table roles (
   id bigint generated always as identity primary key,
   code varchar(50) not null unique,
   name varchar(100) not null,
+  description varchar(255),
+  version bigint not null default 0,
   created_at timestamptz not null default now(),
   created_by bigint,
   updated_at timestamptz,
@@ -3549,6 +3605,7 @@ create table audit_logs (
 );
 create index ix_audit_logs_entity_type_entity_id on audit_logs (entity_type, entity_id);
 create index ix_audit_logs_user_id on audit_logs (user_id);
+create index ix_audit_logs_created_at_desc on audit_logs (created_at desc);
 ```
 
 ---
@@ -3587,6 +3644,7 @@ create index ix_audit_logs_user_id on audit_logs (user_id);
 | 0.11 | 12/12/2026 | Xếp chỗ theo phân loại ABC: bảng `product_abc` (Flyway V4), job đêm 01:30, màn hình xem / tính lại / ghi đè; gợi ý vị trí trả kèm lý do (mục 8.4). Nhãn và mã vạch GS1-128: giải mã khi quét, nhãn hàng và nhãn vị trí PDF / ZPL (mục 8.16). Chống gửi trùng bằng `Idempotency-Key` lưu Redis (mục 8.15), thêm mã lỗi `IDEMPOTENCY_KEY_INVALID`. API mới: `/barcodes/resolve`, `/abc-classifications`, `/inbound/docks`, `/inbound-orders/{id}/tasks`, `/receipts/{id}/labels`, `/locations/labels`. Giao diện web nhập kho, điều phối tác vụ và giao diện PDA nhận hàng, cất hàng |
 | 0.15 | 12/12/2026 | Trả hàng (RMA): lập phiếu theo đơn đã giao (số còn được trả theo dòng và lô) hoặc không có đơn gốc; nhận trên PDA vào khu nhận / cách ly với trạng thái `QUARANTINE`, hàng ngoài yêu cầu, hủy lần nhận; kiểm tra tách từng dòng theo tình trạng và cách xử lý (bảng mới `return_line_results`); đóng phiếu nhập lại kho kèm tác vụ cất hàng, hủy bỏ, trả NCC. Lỗi `RETURN_EXCEEDS_SHIPPED`. Flyway V8. Giao diện web và PDA (mục 8.17) |
 | 0.16 | 12/12/2026 | Báo cáo: dashboard kho (tồn, lấp đầy vị trí, việc chờ, xu hướng nhập / xuất 14 ngày); nhập – xuất – tồn theo sản phẩm hoặc danh mục, ABC, sắp hết hạn, chậm luân chuyển, độ chính xác tồn kho, giao hàng đúng hạn, năng suất nhân viên; xuất Excel và PDF; endpoint `GET /reports` (mục 8.18, 7.4.7) |
+| 0.17 | 12/12/2026 | Hệ thống: quản trị người dùng (mật khẩu tạm, bắt đổi mật khẩu, khóa / mở khóa, đặt lại mật khẩu), tự khóa khi sai mật khẩu nhiều lần, thu hồi phiên ngay khi khóa hoặc đổi quyền (`tokens_revoked_at`), vai trò và ma trận quyền, quy tắc không trao quyền vượt quyền mình; màn hình cấu hình theo phạm vi chung / kho; nhật ký thao tác có so sánh trước / sau. Lỗi `WEAK_PASSWORD`, `WRONG_PASSWORD`, `LAST_ADMIN`. Khóa cấu hình `auth.*`; cảnh báo hết hạn / chậm luân chuyển đọc từ cấu hình. Flyway V9 (mục 8.19, 8.13, 7.4.1, 7.4.7) |
 | 0.14 | 12/12/2026 | Tồn kho, kiểm kê và điều chỉnh: tra cứu tồn theo sản phẩm / vị trí, sổ giao dịch, cảnh báo sắp hết hàng / sắp hết hạn / chậm luân chuyển; phiếu kiểm kê `FULL` / `CYCLE` (theo ABC, ưu tiên vị trí lâu chưa kiểm) / `SPOT`, kiểm mù, tác vụ `COUNT` theo vị trí, đếm trên PDA, chênh lệch tính cả biến động sau khi chụp số, đếm lại, tự duyệt chênh lệch nhỏ, khóa vị trí đang kiểm; phiếu điều chỉnh có duyệt hai người (`APPROVAL_SELF`); kiểm đột xuất tự động sau khi báo thiếu, nhả `HOLD` khi đếm thấy hàng. Flyway V7 (phạm vi kiểm kê, `started_at`, `recount_no`, `reject_reason`). Giao diện web và PDA (mục 8.7, 8.10, 8.13) |
 | 0.13 | 12/12/2026 | Chiến lược cất hàng và phân bổ cấu hình được, như các WMS thương mại: bảng `putaway_rules` (5 phương pháp, điều kiện theo SP / danh mục / ABC / trạng thái, giới hạn khu và % lấp đầy, tràn sang luật sau), `pick_faces` (vị trí cố định), `allocation_rules` (theo khách / SP / danh mục / loại đơn; FEFO / FIFO / LIFO, 4 thứ tự vị trí, khu lấy hàng, hạn dùng còn lại theo ngày và %, một lô mỗi dòng). Thử luật cất hàng và xem trước phân bổ. Flyway V6. Giao diện *Chiến lược kho* (mục 8.4, 8.5, 8.11) |
 | 0.12 | 12/12/2026 | Xuất kho: đơn xuất, phân bổ FEFO / FIFO / LIFO có khóa `SKIP LOCKED` và ngưỡng hạn dùng, phân bổ nhiều đơn, đợt soạn và lộ trình rắn bò, tác vụ `PICK` kiểm tra vị trí / sản phẩm / lô, đổi lô, báo thiếu hàng (khóa `HOLD` và phân bổ lại), giữ hàng đi theo hàng, đóng gói theo thùng, chuyến giao và xác nhận xuất, hủy đơn sinh tác vụ `MOVE` (mục 8.5–8.9). Flyway V5: `outbound_orders.note`, `outbound_order_lines.short_qty`, `version` cho `waves` và `shipments`. In danh sách soạn và nhãn giao hàng PDF / ZPL. Giao diện web: đơn xuất, đợt soạn, bàn đóng gói, chuyến giao; PDA soạn hàng |

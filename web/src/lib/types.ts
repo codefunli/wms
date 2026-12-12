@@ -210,7 +210,7 @@ export type DashboardSummary = {
   inbound: { openOrders: number; expectedToday: number; openReceipts: number; qcPending: number; receivedToday: number };
   outbound: { byStatus: Record<string, number>; dueToday: number; overdue: number; shippedToday: number };
   openTasks: Record<string, number>;
-  alerts: { lowStock: number; expiring: number; expired: number };
+  alerts: { lowStock: number; expiring: number; expired: number; expiringDays: number };
   control: { countsOpen: number; adjustmentsPending: number; returnsOpen: number };
   trend: { date: string; in: number; out: number }[];
 };
@@ -224,3 +224,25 @@ export type ReportResult = {
   summary: { key: string; label: string; value: string | number | null; type: ReportColumnType }[];
 };
 export type ReportInfo = { code: string; title: string; description: string };
+
+// ---------- system (SYS-01 … SYS-04)
+export type RoleRef = { id: number; code: string; name: string };
+export type UserView = {
+  id: number; username: string; fullName: string; email?: string; phone?: string; status: "ACTIVE" | "LOCKED";
+  locale: "vi" | "en"; lastLoginAt?: string; failedLoginCount: number; mustChangePassword: boolean; passwordChangedAt?: string;
+  roles: RoleRef[]; allWarehouses: boolean; warehouses: { id: number; code: string; name: string }[]; createdAt: string; version: number;
+};
+export type TemporaryPassword = { user: UserView; temporaryPassword: string };
+export type RoleView = { id: number; code: string; name: string; description?: string; system: boolean; userCount: number; permissions: string[]; version: number };
+export type PermissionView = { code: string; module: string; label: string };
+export type SettingValue = number | boolean | string;
+export type SettingView = {
+  key: string; group: string; label: string; help: string; type: "NUMBER" | "BOOLEAN" | "CHOICE" | "TEXT";
+  defaultValue: SettingValue; min?: number; max?: number; options?: string[]; perWarehouse: boolean;
+  globalValue?: SettingValue; warehouseValue?: SettingValue; effectiveValue: SettingValue;
+};
+export type AuditEntry = {
+  id: number; createdAt: string; userId?: number; username?: string; fullName?: string; action: string; actionLabel: string;
+  entityType: string; entityLabel: string; entityId?: number; oldValue?: unknown; newValue?: unknown; ipAddress?: string;
+};
+export type Option = { value: string; label: string };

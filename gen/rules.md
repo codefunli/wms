@@ -439,7 +439,7 @@ HAVING b.qty_reserved <> COALESCE(SUM(r.qty), 0);
 
 ### 8.13. Cấu hình hệ thống (bảng `settings`)
 
-Giá trị chung có `warehouse_id = NULL`; dòng có `warehouse_id` ghi đè cho kho đó.
+Giá trị chung có `warehouse_id = NULL`; dòng có `warehouse_id` ghi đè cho kho đó. Chỉ ghi được các khóa trong bảng dưới; giá trị được kiểm tra theo kiểu và giới hạn. Màn hình cấu hình (`/system/settings`) chọn phạm vi chung hoặc một kho; mỗi thay đổi ghi nhật ký (`SETTING`).
 
 | Khóa | Kiểu | Mặc định | Ý nghĩa |
 |---|---|---|---|
@@ -464,9 +464,10 @@ Giá trị chung có `warehouse_id = NULL`; dòng có `warehouse_id` ghi đè ch
 | `count.recountPercent` | number | 5 | Ngưỡng lệch % để đếm lại |
 | `count.autoApproveQty` | number | 0 | Lệch không quá số này thì tự duyệt |
 | `count.spotOnShortPick` | boolean | true | Tự lập phiếu kiểm đột xuất khi báo thiếu hàng |
-| `replenish.intervalMinutes` | number | 30 | Chu kỳ job bổ sung hàng |
 | `alert.expiringDays` | number | 60 | Cảnh báo hàng sắp hết hạn |
 | `alert.slowMovingDays` | number | 90 | Cảnh báo hàng chậm luân chuyển |
+| `auth.maxFailedLogins` | number | 5 | Sai mật khẩu liên tiếp bao nhiêu lần thì khóa tài khoản (chỉ giá trị chung) |
+| `auth.passwordMinLength` | number | 8 | Độ dài mật khẩu tối thiểu (chỉ giá trị chung) |
 
 ### 8.14. Đánh số chứng từ
 
@@ -606,3 +607,38 @@ Mọi báo cáo chạy trên một kho và một kỳ `[fromDate, toDate]`; ranh
 - Biểu đồ cột 14 ngày: nhập (`RECEIPT` + `RETURN`) và xuất (`SHIP`) theo ngày, kèm bảng số liệu.
 
 **Xuất file (RPT-05)**: Excel giữ số và ngày thật (định dạng số, dòng tiêu đề cố định, bộ lọc) để phân tích tiếp; PDF khổ A4 ngang, tiêu đề bảng lặp lại mỗi trang, chân trang ghi người lập và thời điểm lập.
+
+### 8.19. Người dùng, phân quyền và nhật ký
+
+**Tài khoản.** Quản trị tạo tài khoản không đặt mật khẩu: hệ thống sinh mật khẩu tạm (hiện một lần, không lưu dạng đọc được) và đánh dấu `must_change_password`. Lần đăng nhập tới, giao diện chỉ cho vào trang đổi mật khẩu. Đặt lại mật khẩu cũng vậy.
+
+**Quy tắc mật khẩu.** Ít nhất `auth.passwordMinLength` ký tự (mặc định 8), có cả chữ và số, khác tên đăng nhập, khác mật khẩu cũ; sai thì `422 WEAK_PASSWORD`. Lưu bằng BCrypt.
+
+**Khóa tài khoản.**
+
+- Sai mật khẩu liên tiếp `auth.maxFailedLogins` lần (mặc định 5) thì tài khoản chuyển `LOCKED`; đăng nhập đúng thì bộ đếm về 0.
+- Quản trị khóa / mở khóa bằng tay; mở khóa xóa bộ đếm. Không tự khóa mình; không khóa hoặc bỏ vai trò `ADMIN` của quản trị viên cuối cùng đang hoạt động (`409 LAST_ADMIN`).
+
+**Thu hồi phiên.** Access token sống 15 phút, nên khóa hay đổi quyền phải có hiệu lực ngay chứ không chờ token hết hạn. Cột `users.tokens_revoked_at`: token cấp trước thời điểm này bị từ chối (`401`). Đặt cột khi khóa, đặt lại hoặc đổi mật khẩu, đổi vai trò hoặc kho của người dùng, đổi quyền của một vai trò (cho mọi người có vai trò đó). Token mang thời điểm cấp đến mili-giây (`iatMs`). Bộ lọc JWT tra trạng thái người dùng, có cache 10 giây mỗi người; máy chủ thực hiện thay đổi xóa cache ngay. Đổi mật khẩu trả token mới để phiên hiện tại tiếp tục, các phiên khác bị đăng xuất.
+
+**Không trao quyền vượt quyền mình.** Người có `USER_MANAGE` / `ROLE_MANAGE` nhưng không phải `ADMIN`:
+
+- chỉ gán hoặc gỡ vai trò mà mình có đủ mọi quyền của nó, không bao giờ gán `ADMIN`;
+- chỉ gán kho mà mình được làm việc;
+- chỉ sửa, khóa, đặt lại mật khẩu người dùng có vai trò mình gán được (nên không chiếm được tài khoản quản trị);
+- chỉ đưa vào vai trò những quyền mình có. Vi phạm → `403 FORBIDDEN`.
+
+Vai trò `ADMIN` là vai trò hệ thống: luôn có mọi quyền, không xóa được. Vai trò còn người dùng không xóa được (`409 IN_USE`). Tên vai trò là dữ liệu, không dịch; nhãn quyền được dịch.
+
+**Nhật ký thao tác (`audit_logs`).** Ghi trong cùng transaction với thay đổi (thay đổi bị hoàn tác thì không có dòng nhật ký), trừ đăng nhập thành công / thất bại được ghi riêng để vẫn còn khi đăng nhập lỗi. Không bao giờ ghi mật khẩu hay mã băm.
+
+| Thao tác | Đối tượng | Giá trị lưu |
+|---|---|---|
+| `LOGIN`, `LOGIN_FAILED`, `ACCOUNT_LOCKED` | `USER` | Số lần sai, ngưỡng; tên đăng nhập khi tài khoản không tồn tại |
+| `CREATE`, `UPDATE` | `USER`, `ROLE` | Ảnh chụp trước / sau: hồ sơ, vai trò, kho; mã quyền |
+| `DELETE` | `ROLE` | Ảnh chụp trước khi xóa |
+| `LOCK`, `UNLOCK`, `PASSWORD_RESET`, `PASSWORD_CHANGE` | `USER` | Trạng thái trước / sau |
+| `UPDATE` | `SETTING` (`entity_id` = kho, trống là giá trị chung) | Khóa, phạm vi, giá trị trước / sau |
+| `LOT_SUBSTITUTION` | `TASK` | Lô trước / sau (mục 8.7) |
+
+Màn hình nhật ký (`/system/audit`) lọc theo thao tác, đối tượng, mã đối tượng và khoảng ngày, mở từng dòng để so sánh từng trường trước / sau.

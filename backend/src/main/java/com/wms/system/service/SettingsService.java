@@ -35,6 +35,10 @@ public class SettingsService {
     public static final String COUNT_RECOUNT_PERCENT = "count.recountPercent";
     public static final String COUNT_AUTO_APPROVE_QTY = "count.autoApproveQty";
     public static final String COUNT_SPOT_ON_SHORT_PICK = "count.spotOnShortPick";
+    public static final String ALERT_EXPIRING_DAYS = "alert.expiringDays";
+    public static final String ALERT_SLOW_MOVING_DAYS = "alert.slowMovingDays";
+    public static final String AUTH_MAX_FAILED_LOGINS = "auth.maxFailedLogins";
+    public static final String AUTH_PASSWORD_MIN_LENGTH = "auth.passwordMinLength";
 
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;

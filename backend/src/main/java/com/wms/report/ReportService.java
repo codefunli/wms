@@ -170,7 +170,7 @@ public class ReportService {
     }
 
     private ReportResult expiring(Params p) {
-        int days = p.days() != null ? p.days() : 30;
+        int days = p.days() != null ? p.days() : alerts.expiringDays(p.warehouseId());
         List<Column> cols = columns("sku:CODE", "productName:TEXT", "lotNo:CODE", "expiryDate:DATE", "daysLeft:INT", "qty:QTY");
         List<List<Object>> rows = alerts.alerts(p.warehouseId(), AlertType.EXPIRING, days).stream()
                 .map(a -> Arrays.<Object>asList(a.sku(), a.productName(), a.lotNo(), a.expiryDate(), a.daysLeft(), a.qty())).toList();
@@ -182,7 +182,7 @@ public class ReportService {
     }
 
     private ReportResult slowMoving(Params p) {
-        int days = p.days() != null ? p.days() : 90;
+        int days = p.days() != null ? p.days() : alerts.slowMovingDays(p.warehouseId());
         LocalDate today = LocalDate.now(BUSINESS_ZONE);
         List<Column> cols = columns("sku:CODE", "productName:TEXT", "qty:QTY", "lastPickAt:DATE", "daysIdle:INT");
         List<StockAlert> list = alerts.alerts(p.warehouseId(), AlertType.SLOW_MOVING, days);

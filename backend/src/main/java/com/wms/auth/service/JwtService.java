@@ -23,14 +23,16 @@ public class JwtService {
 
     private final SecretKey key;
     private final AuthProperties props;
+    private final SessionGuard guard;
 
-    public JwtService(AuthProperties props) {
+    public JwtService(AuthProperties props, SessionGuard guard) {
         byte[] secret = props.jwtSecret().getBytes(StandardCharsets.UTF_8);
         if (secret.length < 32) {
             throw new IllegalStateException("wms.auth.jwt-secret must be at least 32 bytes");
         }
         this.key = Keys.hmacShaKeyFor(secret);
         this.props = props;
+        this.guard = guard;
     }
 
     public String issue(Long userId, String username, Set<String> permissions, Set<Long> warehouseIds, boolean allWarehouses) {
@@ -42,6 +44,8 @@ public class JwtService {
                 .claim("warehouses", List.copyOf(warehouseIds))
                 .claim("allWarehouses", allWarehouses)
                 .issuedAt(Date.from(now))
+                // Millisecond issue time: the standard iat has whole seconds, too coarse to compare with a revocation
+                .claim("iatMs", now.toEpochMilli())
                 .expiration(Date.from(now.plus(props.accessTokenTtl())))
                 .signWith(key)
                 .compact();
@@ -61,6 +65,13 @@ public class JwtService {
             Set<Long> warehouseIds = new HashSet<>();
             if (whs != null) {
                 whs.forEach(n -> warehouseIds.add(n.longValue()));
+            }
+            Long userId = Long.valueOf(claims.getSubject());
+            Number iatMs = claims.get("iatMs", Number.class);
+            Instant issued = iatMs != null ? Instant.ofEpochMilli(iatMs.longValue())
+                    : claims.getIssuedAt() == null ? null : claims.getIssuedAt().toInstant();
+            if (guard != null && !guard.accepts(userId, issued)) {
+                return Optional.empty();
             }
             return Optional.of(new AuthenticatedUser(Long.valueOf(claims.getSubject()),
                     claims.get("username", String.class), new HashSet<>(perms == null ? List.of() : perms),

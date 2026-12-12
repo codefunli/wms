@@ -8,8 +8,8 @@ const GROUPS: Record<string, string> = {
   CONFIRMED: "blue", ALLOCATED: "blue", INSPECTED: "blue", ASSIGNED: "blue", RELEASED: "blue", PENDING_APPROVAL: "blue",
   RECEIVING: "amber", PICKING: "amber", IN_PROGRESS: "amber", PACKING: "amber", REVIEW: "amber", QUARANTINE: "amber", HOLD: "amber", RECOUNT: "amber",
   RECEIVED: "green", PICKED: "green", PACKED: "green", SHIPPED: "green", DELIVERED: "green", COMPLETED: "green", DONE: "green",
-  APPROVED: "green", COUNTED: "green", CLOSED: "green", GOOD: "green", AVAILABLE: "green", PASSED: "green",
-  CANCELLED: "red", REJECTED: "red", DAMAGED: "red", EXPIRED: "red", BLOCKED: "red", FAILED: "red",
+  ACTIVE: "green", APPROVED: "green", COUNTED: "green", CLOSED: "green", GOOD: "green", AVAILABLE: "green", PASSED: "green",
+  CANCELLED: "red", LOCKED: "red", REJECTED: "red", DAMAGED: "red", EXPIRED: "red", BLOCKED: "red", FAILED: "red",
 };
 const STYLES: Record<string, string> = {
   gray: "bg-slate-100 text-slate-700 ring-slate-300",

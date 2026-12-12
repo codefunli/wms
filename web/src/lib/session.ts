@@ -8,6 +8,7 @@ export type Me = {
   roles: string[];
   permissions: string[];
   warehouses: { id: number; code: string; name: string }[];
+  mustChangePassword?: boolean;
 };
 
 const TOKEN = "wms.token";

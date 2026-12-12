@@ -55,7 +55,8 @@ Sau khi đăng nhập, người dùng có vai trò `PICKER` được đưa thẳ
 | `/master/partners` | Đối tác | `MASTER_VIEW` | `/partners` | MD-06 |
 | `/master/warehouses` | Kho và khu | `WAREHOUSE_MANAGE` | `/warehouses` | MD-05 |
 | `/reports/*` | Báo cáo nhập – xuất – tồn, ABC, hết hạn, chậm luân chuyển, năng suất | `REPORT_VIEW` | `/reports/*` | RPT-02…RPT-05 |
-| `/system/users`, `/roles`, `/settings`, `/audit-logs` | Quản trị hệ thống | theo từng quyền | `/users`, `/roles`, `/settings`, `/audit-logs` | SYS-02…SYS-04 |
+| `/system/users`, `/system/roles`, `/system/settings`, `/system/audit` | Quản trị hệ thống: người dùng, vai trò và ma trận quyền, cấu hình theo phạm vi, nhật ký | `USER_MANAGE`, `ROLE_MANAGE`, `SETTINGS_MANAGE`, `AUDIT_VIEW` | `/users`, `/roles`, `/permissions`, `/settings`, `/audit-logs` | SYS-01…SYS-04 |
+| `/account/password` | Đổi mật khẩu; bắt buộc sau khi đăng nhập bằng mật khẩu tạm | đã đăng nhập | `/auth/me/password` | SYS-01 |
 
 ### 9.3. Bố cục và ba mẫu trang
 

@@ -19,7 +19,11 @@ public final class AuthDtos {
     }
 
     public record MeResponse(Long id, String username, String fullName, String locale,
-                             List<String> roles, List<String> permissions, List<WarehouseRef> warehouses) {
+                             List<String> roles, List<String> permissions, List<WarehouseRef> warehouses,
+                             boolean mustChangePassword) {
+    }
+
+    public record ChangePasswordRequest(@NotBlank String currentPassword, @NotBlank String newPassword) {
     }
 
     public record PreferencesRequest(@NotBlank String locale) {

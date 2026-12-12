@@ -41,8 +41,10 @@ const MENU: Group[] = [
   ] },
   { key: "reportsGroup", items: [{ key: "reports", href: "/reports", perm: "REPORT_VIEW", ready: true }] },
   { key: "system", items: [
-    { key: "users", href: "/system/users", perm: "USER_MANAGE" },
-    { key: "settings", href: "/system/settings", perm: "SETTINGS_MANAGE" },
+    { key: "users", href: "/system/users", perm: "USER_MANAGE", ready: true },
+    { key: "roles", href: "/system/roles", perm: "ROLE_MANAGE", ready: true },
+    { key: "settings", href: "/system/settings", perm: "SETTINGS_MANAGE", ready: true },
+    { key: "audit", href: "/system/audit", perm: "AUDIT_VIEW", ready: true },
   ] },
 ];
 
@@ -58,6 +60,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     if (!u) router.replace("/login");
     else setUser(u);
   }, [router]);
+
+  // A temporary password must be replaced before anything else
+  useEffect(() => {
+    if (user?.mustChangePassword && pathname !== "/account/password") router.replace("/account/password");
+  }, [user, pathname, router]);
 
   if (!user) return null;
   const can = (perm?: string) => !perm || user.permissions.includes(perm);
@@ -111,7 +118,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className="flex items-center gap-4">
             <Link href="/pda" className="rounded border border-slate-600 px-2 py-1 text-xs text-slate-200 hover:bg-slate-800">{t("nav.pda")}</Link>
             <LanguageSwitcher dark />
-            <span className="text-sm">{user.fullName}</span>
+            <Link href="/account/password" title={t("nav.changePassword")} className="text-sm hover:underline">{user.fullName}</Link>
             <button
               className="text-sm text-slate-300 hover:text-white"
               onClick={() => {

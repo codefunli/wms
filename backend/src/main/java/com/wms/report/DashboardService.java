@@ -32,7 +32,7 @@ public class DashboardService {
     public record Outbound(Map<String, Long> byStatus, long dueToday, long overdue, long shippedToday) {
     }
 
-    public record Alerts(long lowStock, long expiring, long expired) {
+    public record Alerts(long lowStock, long expiring, long expired, int expiringDays) {
     }
 
     public record Control(long countsOpen, long adjustmentsPending, long returnsOpen) {
@@ -106,9 +106,10 @@ public class DashboardService {
                     tasks.put(rs.getString(1), rs.getLong(2));
                 }, wh);
 
-        List<StockAlert> expiring = alerts.alerts(wh, AlertType.EXPIRING, 30);
+        int expiringDays = alerts.expiringDays(wh);
+        List<StockAlert> expiring = alerts.alerts(wh, AlertType.EXPIRING, expiringDays);
         long expired = expiring.stream().filter(a -> a.daysLeft() != null && a.daysLeft() < 0).count();
-        Alerts al = new Alerts(alerts.alerts(wh, AlertType.LOW_STOCK, null).size(), expiring.size() - expired, expired);
+        Alerts al = new Alerts(alerts.alerts(wh, AlertType.LOW_STOCK, null).size(), expiring.size() - expired, expired, expiringDays);
 
         Control control = new Control(
                 count("select count(*) from cycle_counts where warehouse_id = ? and status in ('IN_PROGRESS', 'REVIEW')", wh),

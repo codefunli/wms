@@ -2,6 +2,7 @@ package com.wms.auth.web;
 
 import com.wms.auth.service.AuthService;
 import com.wms.auth.service.CurrentUser;
+import com.wms.auth.web.AuthDtos.ChangePasswordRequest;
 import com.wms.auth.web.AuthDtos.LoginRequest;
 import com.wms.auth.web.AuthDtos.LoginResponse;
 import com.wms.auth.web.AuthDtos.MeResponse;
@@ -14,7 +15,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** Login and current-user endpoints. Refresh tokens (Redis) are not wired yet. */
+/** Login, current user and own password (SYS-01). Refresh tokens (Redis) are not wired yet. */
 @RestController
 @RequestMapping("/api/v1/auth")
 public class AuthController {
@@ -33,6 +34,12 @@ public class AuthController {
     @GetMapping("/me")
     public MeResponse me() {
         return auth.me(CurrentUser.idOrNull());
+    }
+
+    /** Changes the own password; the answer carries a new token because older tokens of the user are revoked. */
+    @PutMapping("/me/password")
+    public LoginResponse changePassword(@Valid @RequestBody ChangePasswordRequest body) {
+        return auth.changePassword(CurrentUser.require().id(), body.currentPassword(), body.newPassword());
     }
 
     @PutMapping("/me/preferences")
