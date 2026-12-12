@@ -41,6 +41,8 @@ wms:
   auth:
     jwt-secret: ${WMS_JWT_SECRET:dev-only-secret-change-me-0123456789abcdef}
     access-token-ttl: 15m
+    # Refresh cookie is Secure by default; browsers accept Secure cookies on http://localhost
+    cookie-secure: ${WMS_COOKIE_SECURE:true}
     admin-username: ${WMS_ADMIN_USERNAME:admin}
     admin-password: ${WMS_ADMIN_PASSWORD:}
   cors:

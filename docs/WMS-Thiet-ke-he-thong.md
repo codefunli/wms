@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Phiên bản** | 0.20 |
+| **Phiên bản** | 0.21 |
 | **Cập nhật** | 12/12/2026 |
 | **Công nghệ** | Backend Spring Boot 3 (Java 21) · Frontend Next.js 15 · PostgreSQL 15+ |
 | **Trạng thái** | Đang triển khai. Đã xong: thiết kế, khung dự án, dữ liệu gốc, InventoryService, nhập kho (API và giao diện web + PDA), phân loại ABC, in nhãn GS1-128, chống gửi trùng, xuất kho (phân bổ, đợt soạn, soạn hàng, đóng gói, giao hàng; giao diện web + PDA). Tiếp theo: tồn kho, kiểm kê và điều chỉnh |
@@ -1149,7 +1149,7 @@ Hàng nằm trong từng thùng.
 
 Index: `(package_id)`
 
-### 6.8. Tác vụ & hệ thống (10 bảng)
+### 6.8. Tác vụ & hệ thống (11 bảng)
 
 #### `tasks`
 
@@ -1200,6 +1200,26 @@ Tài khoản người dùng.
 | `password_changed_at` | timestamptz |  |  |
 | `tokens_revoked_at` | timestamptz |  | Token cấp trước thời điểm này bị từ chối (khóa, đặt lại mật khẩu, đổi vai trò hoặc kho) |
 | `version` | bigint | NOT NULL; `default 0` | @Version (optimistic lock) |
+
+#### `refresh_tokens`
+
+Refresh token của từng phiên đăng nhập; chỉ lưu mã băm, xoay vòng mỗi lần làm mới.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `user_id` | bigint | NOT NULL, FK → `users` |  |
+| `token_hash` | char(64) | NOT NULL, UNIQUE | SHA-256 của token; token gốc chỉ nằm trong cookie HttpOnly |
+| `family_id` | uuid | NOT NULL | Chuỗi token sinh ra từ một lần đăng nhập; dùng lại token cũ thì thu hồi cả chuỗi |
+| `client` | varchar(10) | NOT NULL; `default 'WEB'` | WEB, PDA — quyết định thời hạn |
+| `expires_at` | timestamptz | NOT NULL |  |
+| `last_used_at` | timestamptz |  |  |
+| `revoked_at` | timestamptz |  |  |
+| `revoke_reason` | varchar(20) |  | ROTATED, LOGOUT, REUSE, REVOKED |
+| `user_agent` | varchar(255) |  |  |
+| `ip` | varchar(45) |  |  |
+
+Index: `(user_id)` · Index: `(family_id)`
 
 #### `roles`
 
@@ -1305,7 +1325,7 @@ API REST, tài liệu hóa bằng OpenAPI 3 (springdoc-openapi). Swagger UI tạ
 | Đường dẫn gốc | `/api/v1`. Tài nguyên dạng danh từ số nhiều, `kebab-case`: `/inbound-orders`, `/cycle-counts` |
 | Định dạng | JSON, tên trường `camelCase`. Ngày `yyyy-MM-dd`, thời điểm ISO-8601 có múi giờ (`2026-12-10T08:30:00+07:00`) |
 | Số lượng | Kiểu `BigDecimal`, tối đa 3 chữ số thập phân. Trong JSON gửi dạng số, không gửi dạng chuỗi |
-| Xác thực | `Authorization: Bearer <accessToken>`. Access token sống 15 phút, refresh token sống 7 ngày (lưu trong cookie `HttpOnly`) |
+| Xác thực | `Authorization: Bearer <accessToken>`. Access token sống 15 phút; refresh token trong cookie `HttpOnly`, sống 7 ngày trên web / 12 giờ trên PDA tính từ lần dùng cuối, xoay vòng mỗi lần làm mới (mục 8.19) |
 | Phân quyền | Mỗi endpoint gắn một quyền (`@PreAuthorize("hasAuthority('INBOUND_RECEIVE')")`). Cột "Quyền" ở các bảng dưới là mã trong bảng `permissions` |
 | Phạm vi kho | Dữ liệu theo kho bắt buộc có `warehouseId` (trong query khi đọc, trong body khi tạo). Server kiểm tra `user_warehouses`; sai kho trả `403 WAREHOUSE_FORBIDDEN` |
 | CRUD chuẩn | `GET /x` (danh sách), `GET /x/{id}`, `POST /x`, `PUT /x/{id}`, `DELETE /x/{id}`. Dữ liệu gốc: `DELETE` là xóa mềm (đặt `isActive=false`) |
@@ -1389,9 +1409,9 @@ Ký hiệu cột **Mã CN** là mã chức năng ở mục 3. Đường dẫn đ
 
 | Method | Path | Mô tả | Quyền | Mã CN |
 |---|---|---|---|---|
-| POST | `/auth/login` | Đăng nhập, trả access token, đặt cookie refresh token | công khai | SYS-01 |
-| POST | `/auth/refresh` | Cấp access token mới từ refresh token | công khai | SYS-01 |
-| POST | `/auth/logout` | Thu hồi refresh token | đã đăng nhập | SYS-01 |
+| POST | `/auth/login` | Đăng nhập (`client`: `WEB` / `PDA`), trả access token, đặt cookie refresh token | công khai | SYS-01 |
+| POST | `/auth/refresh` | Đổi cookie refresh token lấy access token mới và cookie mới (xoay vòng); dùng lại token cũ thì thu hồi cả phiên | cookie | SYS-01 |
+| POST | `/auth/logout` | Thu hồi refresh token của phiên này, xóa cookie | cookie | SYS-01 |
 | GET | `/auth/me` | Thông tin người dùng, quyền, danh sách kho được gán | đã đăng nhập | SYS-02 |
 | PUT | `/auth/me/password` | Đổi mật khẩu (`currentPassword`, `newPassword`); trả token mới vì các token cũ của người dùng bị thu hồi | đã đăng nhập | SYS-01 |
 | PUT | `/auth/me/preferences` | Lưu ngôn ngữ (`locale`: `vi` / `en`) và kho mặc định | đã đăng nhập | SYS-07 |
@@ -2258,6 +2278,7 @@ Luật cất hàng `FIXED_LOCATION` cũng dùng bảng `pick_faces` và không c
 | Cảnh báo | 07:00 hằng ngày | Sắp hết hạn trong `{alert.expiringDays}` ngày; tồn dưới `min_stock`; không xuất trong `{alert.slowMovingDays}` ngày. Đẩy qua WebSocket và dashboard |
 | Bổ sung hàng | Mỗi phút xét từng kho; chạy khi đã qua `{replenish.intervalMinutes}` phút từ lần trước | Mục 8.11 |
 | Phân loại ABC | 01:30 hằng ngày (`wms.abc.cron`) | Tính lại nhóm A/B/C cho mọi kho đang hoạt động (mục 8.4) |
+| Dọn refresh token | 02:45 hằng ngày | Xóa token hết hạn hoặc bị thu hồi quá 30 ngày (mục 8.19) |
 | Dọn Idempotency-Key | Redis tự hết hạn sau 24 giờ | — |
 | Dọn dòng tồn bằng 0 | Hằng tháng | Xóa dòng `qty_on_hand = 0`, `qty_reserved = 0`, không reservation nào trỏ tới |
 
@@ -2333,6 +2354,8 @@ Giá trị chung có `warehouse_id = NULL`; dòng có `warehouse_id` ghi đè ch
 | `replenish.roundToCase` | boolean | true | Bổ sung theo thùng nguyên (mục 8.11) |
 | `auth.maxFailedLogins` | number | 5 | Sai mật khẩu liên tiếp bao nhiêu lần thì khóa tài khoản (chỉ giá trị chung) |
 | `auth.passwordMinLength` | number | 8 | Độ dài mật khẩu tối thiểu (chỉ giá trị chung) |
+| `auth.refreshTtlHours` | number | 168 | Giữ đăng nhập trên web bao nhiêu giờ không dùng (chỉ giá trị chung) |
+| `auth.pdaRefreshTtlHours` | number | 12 | Giữ đăng nhập trên PDA (chỉ giá trị chung) |
 
 ### 8.14. Đánh số chứng từ
 
@@ -2487,6 +2510,14 @@ Mọi báo cáo chạy trên một kho và một kỳ `[fromDate, toDate]`; ranh
 
 **Thu hồi phiên.** Access token sống 15 phút, nên khóa hay đổi quyền phải có hiệu lực ngay chứ không chờ token hết hạn. Cột `users.tokens_revoked_at`: token cấp trước thời điểm này bị từ chối (`401`). Đặt cột khi khóa, đặt lại hoặc đổi mật khẩu, đổi vai trò hoặc kho của người dùng, đổi quyền của một vai trò (cho mọi người có vai trò đó). Token mang thời điểm cấp đến mili-giây (`iatMs`). Bộ lọc JWT tra trạng thái người dùng, có cache 10 giây mỗi người; máy chủ thực hiện thay đổi xóa cache ngay. Đổi mật khẩu trả token mới để phiên hiện tại tiếp tục, các phiên khác bị đăng xuất.
 
+**Refresh token.** Đăng nhập trả access token (15 phút) trong thân response và refresh token trong cookie `refresh_token` (`HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth`), nên script trên trang không đọc được nó.
+
+- Bảng `refresh_tokens` chỉ lưu SHA-256 của token, kèm chuỗi phiên (`family_id`), loại máy, hạn, user agent, IP. Lưu ở PostgreSQL chứ không ở Redis: Redis gián đoạn không làm mọi người bị đăng xuất, và thu hồi được kiểm tra cùng chỗ với `tokens_revoked_at`.
+- Thời hạn tính từ lần dùng gần nhất: web `auth.refreshTtlHours` (mặc định 168 giờ = 7 ngày), PDA `auth.pdaRefreshTtlHours` (mặc định 12 giờ, một ca). Màn hình đăng nhập trên máy màn hình nhỏ (hoặc mở `/login?pda`) gửi `client = PDA`.
+- `POST /auth/refresh` **xoay vòng**: token cũ đánh dấu `ROTATED`, cấp token mới cùng chuỗi. Token đã xoay mà bị dùng lại sau 30 giây nghĩa là đã bị sao chép: **thu hồi cả chuỗi** (`REUSE`), ghi nhật ký `REFRESH_TOKEN_REUSE`, trả `401`. Trong 30 giây đầu (hai tab làm mới cùng lúc) vẫn cấp access token nhưng không đặt cookie mới.
+- Token hết hạn, người dùng bị khóa hoặc token tạo trước `tokens_revoked_at` → `401` và cookie bị xóa. Vì vậy khóa, đặt lại mật khẩu, đổi vai trò cũng chấm dứt các phiên đang giữ refresh token.
+- `POST /auth/logout` thu hồi token của phiên này (`LOGOUT`), xóa cookie, ghi nhật ký `LOGOUT`. Job 02:45 hằng ngày xóa token đã hết hạn hoặc bị thu hồi quá 30 ngày.
+
 **Không trao quyền vượt quyền mình.** Người có `USER_MANAGE` / `ROLE_MANAGE` nhưng không phải `ADMIN`:
 
 - chỉ gán hoặc gỡ vai trò mà mình có đủ mọi quyền của nó, không bao giờ gán `ADMIN`;
@@ -2500,7 +2531,8 @@ Vai trò `ADMIN` là vai trò hệ thống: luôn có mọi quyền, không xóa
 
 | Thao tác | Đối tượng | Giá trị lưu |
 |---|---|---|
-| `LOGIN`, `LOGIN_FAILED`, `ACCOUNT_LOCKED` | `USER` | Số lần sai, ngưỡng; tên đăng nhập khi tài khoản không tồn tại |
+| `LOGIN`, `LOGIN_FAILED`, `ACCOUNT_LOCKED` | `USER` | Số lần sai, ngưỡng; tên đăng nhập khi tài khoản không tồn tại; `client = PDA` khi đăng nhập trên PDA |
+| `LOGOUT`, `REFRESH_TOKEN_REUSE` | `USER` | — |
 | `CREATE`, `UPDATE` | `USER`, `ROLE` | Ảnh chụp trước / sau: hồ sơ, vai trò, kho; mã quyền |
 | `DELETE` | `ROLE` | Ảnh chụp trước khi xóa |
 | `LOCK`, `UNLOCK`, `PASSWORD_RESET`, `PASSWORD_CHANGE` | `USER` | Trạng thái trước / sau |
@@ -2683,7 +2715,7 @@ Wireframe vẽ ở giao diện tiếng Anh (nhãn trên hình là khóa dịch h
 | Ô quét | Luôn giữ focus (lấy lại focus sau mỗi lần bấm nút). Nhận Enter từ máy quét để gửi. Có nút mở camera. Bàn phím ảo chỉ bật khi người dùng chạm vào ô số lượng |
 | Phản hồi | Quét đúng: tiếng bíp ngắn + rung nhẹ + viền xanh. Quét sai: tiếng báo lỗi + rung dài + thông báo đỏ nêu rõ cần quét gì. Không dùng hộp thoại phải bấm đóng cho lỗi quét |
 | Mất mạng | Không làm việc ngoại tuyến ở giai đoạn 2. Khi request lỗi mạng, màn hình giữ nguyên dữ liệu đã nhập và tự thử lại với **cùng `Idempotency-Key`**, nên không bị ghi trùng |
-| Đăng nhập | Phiên dài theo ca (refresh token 12 giờ trên PDA). Màn hình khóa sau 10 phút không dùng, mở lại bằng mã PIN 4 số (giai đoạn 3) |
+| Đăng nhập | Phiên dài theo ca (refresh token 12 giờ trên PDA, cấu hình `auth.pdaRefreshTtlHours`); nút Đăng xuất ở chân màn hình PDA cho máy dùng chung. Màn hình khóa sau 10 phút không dùng, mở lại bằng mã PIN 4 số (giai đoạn 3) |
 
 **Luồng màn hình soạn hàng**
 
@@ -2754,7 +2786,7 @@ web/
 | Chủ đề | Cách làm |
 |---|---|
 | Client API | Sinh kiểu TypeScript từ `/v3/api-docs` (`openapi-typescript`) và gọi bằng `openapi-fetch`. Chạy lại khi API đổi, để lỗi kiểu lộ ra lúc build |
-| Access token | Giữ trong bộ nhớ (không lưu `localStorage`). Nhận `401 TOKEN_EXPIRED` thì gọi `/auth/refresh` một lần rồi gửi lại request |
+| Access token | Chỉ giữ trong bộ nhớ (không `localStorage` / `sessionStorage`); hồ sơ người dùng (tên, quyền, kho) để trong `sessionStorage` để màn hình đọc ngay. Tải lại trang hoặc mở tab mới: gọi `/auth/refresh` bằng cookie để lấy access token. Nhận `401`: gọi `/auth/refresh` một lần (nhiều request cùng lúc dùng chung một lần gọi) rồi gửi lại; refresh thất bại thì về trang đăng nhập |
 | Bảo vệ route | `middleware.ts` kiểm tra cookie phiên; component `<Can permission="…">` ẩn phần tử theo quyền; trang thiếu quyền hiện 403 |
 | Cache | TanStack Query, khóa dạng `['outbound-orders', warehouseId, filters]`. Sau mỗi hành động thành công, làm mới các khóa liên quan (ví dụ ship → đơn, chuyến giao, tồn) |
 | Realtime | STOMP qua WebSocket; sự kiện tác vụ và cảnh báo chỉ dùng để làm mới cache, không sửa dữ liệu trực tiếp trên màn hình |
@@ -2940,6 +2972,7 @@ erDiagram
   locations ||--o{ tasks : "to_location_id"
   reservations ||--o{ tasks : "reservation_id"
   users ||--o{ tasks : "assigned_to"
+  users ||--o{ refresh_tokens : "user_id"
   roles ||--o{ role_permissions : "role_id"
   permissions ||--o{ role_permissions : "permission_id"
   users ||--o{ user_roles : "user_id"
@@ -3672,6 +3705,27 @@ create table package_items (
 );
 create index ix_package_items_package_id on package_items (package_id);
 
+-- Refresh tokens per login session (hash only, rotated on use)
+create table refresh_tokens (
+  id bigint generated always as identity primary key,
+  user_id bigint not null references users(id),
+  token_hash char(64) not null unique,
+  family_id uuid not null,
+  client varchar(10) not null default 'WEB',
+  expires_at timestamptz not null,
+  last_used_at timestamptz,
+  revoked_at timestamptz,
+  revoke_reason varchar(20),
+  user_agent varchar(255),
+  ip varchar(45),
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_refresh_tokens_user_id on refresh_tokens (user_id);
+create index ix_refresh_tokens_family_id on refresh_tokens (family_id);
+
 -- Roles
 create table roles (
   id bigint generated always as identity primary key,
@@ -3767,7 +3821,7 @@ create index ix_audit_logs_created_at_desc on audit_logs (created_at desc);
 | # | Hạng mục | Ghi chú |
 |---|---|---|
 | 1 | Module xuất kho: đơn xuất, phân bổ tồn, sóng soạn hàng, tác vụ soạn, đóng gói, giao hàng (mục 8.5 trở đi) | **Đã xong** ở bản 0.12; kiểm đột xuất khi báo thiếu hàng xong ở 0.14. Còn thiếu: soạn gộp nhiều đơn rồi chia (batch picking) |
-| 2 | Lưu refresh token và API key tích hợp | Cần bảng `refresh_tokens`, `api_clients`, `webhooks` (chưa có trong ERD) |
+| 2 | API key tích hợp | Refresh token **đã xong** ở 0.21 (bảng `refresh_tokens`, mục 8.19); còn `api_clients`, `webhooks` |
 | 3 | ~~Cấu hình vị trí soạn hàng cố định~~ | Đã làm ở 0.13: bảng `pick_faces`, dùng cho luật cất hàng `FIXED_LOCATION` (mục 8.4, 8.11) |
 | 4 | Quản lý serial từng sản phẩm | Cờ `track_serial` đã có; bảng `serial_numbers` để giai đoạn sau |
 | 5 | Quản lý pallet / LPN | Chưa có bảng riêng |
@@ -3800,6 +3854,7 @@ create index ix_audit_logs_created_at_desc on audit_logs (created_at desc);
 | 0.18 | 12/12/2026 | Dữ liệu gốc: màn hình danh mục và đơn vị tính, đối tác, kho và khu, vị trí (sinh hàng loạt, khóa, in nhãn), lô hàng (tạm giữ, sửa ngày); sản phẩm thêm kích thước, ảnh, tồn tối đa, đơn vị quy đổi trên cùng hộp sửa; barcode không trùng giữa sản phẩm và đơn vị quy đổi. Nhập sản phẩm và vị trí từ Excel có chạy thử và báo lỗi từng dòng (mục 8.20, 7.4.2, 9.2) |
 | 0.19 | 12/12/2026 | Bổ sung hàng (TSK-04): kiểm tra định kỳ, sau phát hành đợt / đơn, sau mỗi lần soạn từ vị trí cố định và bấm tay; tính cả hàng đang mang tới; làm tròn theo thùng; nguồn FEFO ở khu lưu trữ; giữ hàng nguồn khi sinh tác vụ, trả lại khi hủy; báo thiếu khi kho không đủ; màn hình mức tồn và PDA 4 bước. Khóa cấu hình `replenish.intervalMinutes`, `replenish.roundToCase` (mục 8.11, 8.12, 8.13, 7.4.6, 9.2) |
 | 0.20 | 12/12/2026 | Chuyển kho (INV-04): bảng `transfer_orders`, `transfer_order_lines`; xác nhận sinh đơn xuất `TRANSFER`, giao sinh phiếu nhập `TRANSFER` theo lô thực xuất; trạng thái đang vận chuyển, hao hụt khi đóng phiếu nhập thiếu; hủy theo đơn xuất; phiếu nhập chuyển kho không hủy được; nhận hàng tự lấy lô khi phiếu nhập chỉ báo một lô. Tiền tố `CK` (mục 8.14, 8.21, 7.4.4, 9.2) |
+| 0.21 | 12/12/2026 | Refresh token (SYS-01): bảng `refresh_tokens` chỉ lưu mã băm; cookie `HttpOnly`; xoay vòng mỗi lần làm mới, dùng lại token cũ thì thu hồi cả phiên; thời hạn web / PDA cấu hình được; đăng xuất thu hồi phiên; web giữ access token trong bộ nhớ và tự làm mới; nút đăng xuất trên PDA. Lưu ở PostgreSQL thay vì Redis (mục 8.19, 8.13, 9.8) |
 | 0.14 | 12/12/2026 | Tồn kho, kiểm kê và điều chỉnh: tra cứu tồn theo sản phẩm / vị trí, sổ giao dịch, cảnh báo sắp hết hàng / sắp hết hạn / chậm luân chuyển; phiếu kiểm kê `FULL` / `CYCLE` (theo ABC, ưu tiên vị trí lâu chưa kiểm) / `SPOT`, kiểm mù, tác vụ `COUNT` theo vị trí, đếm trên PDA, chênh lệch tính cả biến động sau khi chụp số, đếm lại, tự duyệt chênh lệch nhỏ, khóa vị trí đang kiểm; phiếu điều chỉnh có duyệt hai người (`APPROVAL_SELF`); kiểm đột xuất tự động sau khi báo thiếu, nhả `HOLD` khi đếm thấy hàng. Flyway V7 (phạm vi kiểm kê, `started_at`, `recount_no`, `reject_reason`). Giao diện web và PDA (mục 8.7, 8.10, 8.13) |
 | 0.13 | 12/12/2026 | Chiến lược cất hàng và phân bổ cấu hình được, như các WMS thương mại: bảng `putaway_rules` (5 phương pháp, điều kiện theo SP / danh mục / ABC / trạng thái, giới hạn khu và % lấp đầy, tràn sang luật sau), `pick_faces` (vị trí cố định), `allocation_rules` (theo khách / SP / danh mục / loại đơn; FEFO / FIFO / LIFO, 4 thứ tự vị trí, khu lấy hàng, hạn dùng còn lại theo ngày và %, một lô mỗi dòng). Thử luật cất hàng và xem trước phân bổ. Flyway V6. Giao diện *Chiến lược kho* (mục 8.4, 8.5, 8.11) |
 | 0.12 | 12/12/2026 | Xuất kho: đơn xuất, phân bổ FEFO / FIFO / LIFO có khóa `SKIP LOCKED` và ngưỡng hạn dùng, phân bổ nhiều đơn, đợt soạn và lộ trình rắn bò, tác vụ `PICK` kiểm tra vị trí / sản phẩm / lô, đổi lô, báo thiếu hàng (khóa `HOLD` và phân bổ lại), giữ hàng đi theo hàng, đóng gói theo thùng, chuyến giao và xác nhận xuất, hủy đơn sinh tác vụ `MOVE` (mục 8.5–8.9). Flyway V5: `outbound_orders.note`, `outbound_order_lines.short_qty`, `version` cho `waves` và `shipments`. In danh sách soạn và nhãn giao hàng PDF / ZPL. Giao diện web: đơn xuất, đợt soạn, bàn đóng gói, chuyến giao; PDA soạn hàng |

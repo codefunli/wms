@@ -417,6 +417,7 @@ Luật cất hàng `FIXED_LOCATION` cũng dùng bảng `pick_faces` và không c
 | Cảnh báo | 07:00 hằng ngày | Sắp hết hạn trong `{alert.expiringDays}` ngày; tồn dưới `min_stock`; không xuất trong `{alert.slowMovingDays}` ngày. Đẩy qua WebSocket và dashboard |
 | Bổ sung hàng | Mỗi phút xét từng kho; chạy khi đã qua `{replenish.intervalMinutes}` phút từ lần trước | Mục 8.11 |
 | Phân loại ABC | 01:30 hằng ngày (`wms.abc.cron`) | Tính lại nhóm A/B/C cho mọi kho đang hoạt động (mục 8.4) |
+| Dọn refresh token | 02:45 hằng ngày | Xóa token hết hạn hoặc bị thu hồi quá 30 ngày (mục 8.19) |
 | Dọn Idempotency-Key | Redis tự hết hạn sau 24 giờ | — |
 | Dọn dòng tồn bằng 0 | Hằng tháng | Xóa dòng `qty_on_hand = 0`, `qty_reserved = 0`, không reservation nào trỏ tới |
 
@@ -492,6 +493,8 @@ Giá trị chung có `warehouse_id = NULL`; dòng có `warehouse_id` ghi đè ch
 | `replenish.roundToCase` | boolean | true | Bổ sung theo thùng nguyên (mục 8.11) |
 | `auth.maxFailedLogins` | number | 5 | Sai mật khẩu liên tiếp bao nhiêu lần thì khóa tài khoản (chỉ giá trị chung) |
 | `auth.passwordMinLength` | number | 8 | Độ dài mật khẩu tối thiểu (chỉ giá trị chung) |
+| `auth.refreshTtlHours` | number | 168 | Giữ đăng nhập trên web bao nhiêu giờ không dùng (chỉ giá trị chung) |
+| `auth.pdaRefreshTtlHours` | number | 12 | Giữ đăng nhập trên PDA (chỉ giá trị chung) |
 
 ### 8.14. Đánh số chứng từ
 
@@ -646,6 +649,14 @@ Mọi báo cáo chạy trên một kho và một kỳ `[fromDate, toDate]`; ranh
 
 **Thu hồi phiên.** Access token sống 15 phút, nên khóa hay đổi quyền phải có hiệu lực ngay chứ không chờ token hết hạn. Cột `users.tokens_revoked_at`: token cấp trước thời điểm này bị từ chối (`401`). Đặt cột khi khóa, đặt lại hoặc đổi mật khẩu, đổi vai trò hoặc kho của người dùng, đổi quyền của một vai trò (cho mọi người có vai trò đó). Token mang thời điểm cấp đến mili-giây (`iatMs`). Bộ lọc JWT tra trạng thái người dùng, có cache 10 giây mỗi người; máy chủ thực hiện thay đổi xóa cache ngay. Đổi mật khẩu trả token mới để phiên hiện tại tiếp tục, các phiên khác bị đăng xuất.
 
+**Refresh token.** Đăng nhập trả access token (15 phút) trong thân response và refresh token trong cookie `refresh_token` (`HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth`), nên script trên trang không đọc được nó.
+
+- Bảng `refresh_tokens` chỉ lưu SHA-256 của token, kèm chuỗi phiên (`family_id`), loại máy, hạn, user agent, IP. Lưu ở PostgreSQL chứ không ở Redis: Redis gián đoạn không làm mọi người bị đăng xuất, và thu hồi được kiểm tra cùng chỗ với `tokens_revoked_at`.
+- Thời hạn tính từ lần dùng gần nhất: web `auth.refreshTtlHours` (mặc định 168 giờ = 7 ngày), PDA `auth.pdaRefreshTtlHours` (mặc định 12 giờ, một ca). Màn hình đăng nhập trên máy màn hình nhỏ (hoặc mở `/login?pda`) gửi `client = PDA`.
+- `POST /auth/refresh` **xoay vòng**: token cũ đánh dấu `ROTATED`, cấp token mới cùng chuỗi. Token đã xoay mà bị dùng lại sau 30 giây nghĩa là đã bị sao chép: **thu hồi cả chuỗi** (`REUSE`), ghi nhật ký `REFRESH_TOKEN_REUSE`, trả `401`. Trong 30 giây đầu (hai tab làm mới cùng lúc) vẫn cấp access token nhưng không đặt cookie mới.
+- Token hết hạn, người dùng bị khóa hoặc token tạo trước `tokens_revoked_at` → `401` và cookie bị xóa. Vì vậy khóa, đặt lại mật khẩu, đổi vai trò cũng chấm dứt các phiên đang giữ refresh token.
+- `POST /auth/logout` thu hồi token của phiên này (`LOGOUT`), xóa cookie, ghi nhật ký `LOGOUT`. Job 02:45 hằng ngày xóa token đã hết hạn hoặc bị thu hồi quá 30 ngày.
+
 **Không trao quyền vượt quyền mình.** Người có `USER_MANAGE` / `ROLE_MANAGE` nhưng không phải `ADMIN`:
 
 - chỉ gán hoặc gỡ vai trò mà mình có đủ mọi quyền của nó, không bao giờ gán `ADMIN`;
@@ -659,7 +670,8 @@ Vai trò `ADMIN` là vai trò hệ thống: luôn có mọi quyền, không xóa
 
 | Thao tác | Đối tượng | Giá trị lưu |
 |---|---|---|
-| `LOGIN`, `LOGIN_FAILED`, `ACCOUNT_LOCKED` | `USER` | Số lần sai, ngưỡng; tên đăng nhập khi tài khoản không tồn tại |
+| `LOGIN`, `LOGIN_FAILED`, `ACCOUNT_LOCKED` | `USER` | Số lần sai, ngưỡng; tên đăng nhập khi tài khoản không tồn tại; `client = PDA` khi đăng nhập trên PDA |
+| `LOGOUT`, `REFRESH_TOKEN_REUSE` | `USER` | — |
 | `CREATE`, `UPDATE` | `USER`, `ROLE` | Ảnh chụp trước / sau: hồ sơ, vai trò, kho; mã quyền |
 | `DELETE` | `ROLE` | Ảnh chụp trước khi xóa |
 | `LOCK`, `UNLOCK`, `PASSWORD_RESET`, `PASSWORD_CHANGE` | `USER` | Trạng thái trước / sau |

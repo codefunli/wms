@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { LanguageSwitcher } from "./language-switcher";
-import { clearSession, getUser, type Me } from "@/lib/session";
+import { ensureSession, logout, type Me } from "@/lib/session";
 import { setWarehouseId, useWarehouseId } from "@/lib/warehouse";
 
 type Item = { key: string; href: string; perm?: string; ready?: boolean };
@@ -67,9 +67,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     .sort((x, y) => y.length - x.length)[0];
 
   useEffect(() => {
-    const u = getUser();
-    if (!u) router.replace("/login");
-    else setUser(u);
+    ensureSession().then((u) => (u ? setUser(u) : router.replace("/login")));
   }, [router]);
 
   // A temporary password must be replaced before anything else
@@ -132,8 +130,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <Link href="/account/password" title={t("nav.changePassword")} className="text-sm hover:underline">{user.fullName}</Link>
             <button
               className="text-sm text-slate-300 hover:text-white"
-              onClick={() => {
-                clearSession();
+              onClick={async () => {
+                await logout();
                 router.replace("/login");
               }}
             >

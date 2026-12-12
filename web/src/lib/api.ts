@@ -1,7 +1,7 @@
 // Thin fetch wrapper for /api/v1. Every call sends the UI language so the backend localizes
 // error messages and enum labels. To be replaced by openapi-fetch once types are generated
 // from /v3/api-docs (npm run api:types).
-import { getAccessToken, clearSession } from "./session";
+import { clearSession, getAccessToken, getUser, refreshSession } from "./session";
 
 export type Problem = {
   status: number;
@@ -65,11 +65,25 @@ async function send(path: string, init: ApiInit): Promise<Response> {
   }
 }
 
+const AUTH_CALLS = ["/auth/login", "/auth/refresh", "/auth/logout"];
+
+/**
+ * Sends with the access token. After a reload the token is gone from memory: it is restored from the refresh cookie
+ * first. A 401 means the access token expired (15 minutes): refresh once and send again; if the session itself is
+ * over, go to the login page.
+ */
+async function authed(path: string, init: ApiInit): Promise<Response> {
+  if (AUTH_CALLS.includes(path)) return send(path, init);
+  if (!getAccessToken() && getUser()) await refreshSession();
+  const res = await send(path, init);
+  if (res.status !== 401) return res;
+  if (await refreshSession()) return send(path, init);
+  clearSession();
+  window.location.href = "/login";
+  return res;
+}
+
 async function check(res: Response): Promise<Response> {
-  if (res.status === 401 && getAccessToken()) {
-    clearSession();
-    window.location.href = "/login";
-  }
   if (!res.ok) {
     const body = await res.json().catch(() => ({ code: "INTERNAL_ERROR" }));
     throw new ApiError({ status: res.status, ...body });
@@ -78,14 +92,14 @@ async function check(res: Response): Promise<Response> {
 }
 
 export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
-  const res = await check(await send(path, init));
+  const res = await check(await authed(path, init));
   return (res.status === 204 ? undefined : await res.json()) as T;
 }
 
 /** Opens a server-generated PDF in a new tab (labels, pick lists); auth needs a header, so no plain link. */
 export async function openPdf(path: string) {
   const tab = window.open("", "_blank");
-  const res = await check(await send(path, {}));
+  const res = await check(await authed(path, {}));
   const url = URL.createObjectURL(await res.blob());
   if (tab) tab.location.href = url;
   else window.location.href = url;
@@ -93,7 +107,7 @@ export async function openPdf(path: string) {
 
 /** Downloads a file (for example ZPL to send to a thermal printer). */
 export async function download(path: string, fileName: string) {
-  const res = await check(await send(path, {}));
+  const res = await check(await authed(path, {}));
   const url = URL.createObjectURL(await res.blob());
   const a = document.createElement("a");
   a.href = url;

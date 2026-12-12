@@ -104,7 +104,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </tr>
 </thead><tbody><tr>
 <td><strong>Phiên bản</strong></td>
-<td>0.20</td>
+<td>0.21</td>
 </tr>
 <tr>
 <td><strong>Cập nhật</strong></td>
@@ -960,7 +960,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </tr>
 <tr>
 <td>Xác thực</td>
-<td><code>Authorization: Bearer &lt;accessToken&gt;</code>. Access token sống 15 phút, refresh token sống 7 ngày (lưu trong cookie <code>HttpOnly</code>)</td>
+<td><code>Authorization: Bearer &lt;accessToken&gt;</code>. Access token sống 15 phút; refresh token trong cookie <code>HttpOnly</code>, sống 7 ngày trên web / 12 giờ trên PDA tính từ lần dùng cuối, xoay vòng mỗi lần làm mới (mục 8.19)</td>
 </tr>
 <tr>
 <td>Phân quyền</td>
@@ -1198,22 +1198,22 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </thead><tbody><tr>
 <td>POST</td>
 <td><code>/auth/login</code></td>
-<td>Đăng nhập, trả access token, đặt cookie refresh token</td>
+<td>Đăng nhập (<code>client</code>: <code>WEB</code> / <code>PDA</code>), trả access token, đặt cookie refresh token</td>
 <td>công khai</td>
 <td>SYS-01</td>
 </tr>
 <tr>
 <td>POST</td>
 <td><code>/auth/refresh</code></td>
-<td>Cấp access token mới từ refresh token</td>
-<td>công khai</td>
+<td>Đổi cookie refresh token lấy access token mới và cookie mới (xoay vòng); dùng lại token cũ thì thu hồi cả phiên</td>
+<td>cookie</td>
 <td>SYS-01</td>
 </tr>
 <tr>
 <td>POST</td>
 <td><code>/auth/logout</code></td>
-<td>Thu hồi refresh token</td>
-<td>đã đăng nhập</td>
+<td>Thu hồi refresh token của phiên này, xóa cookie</td>
+<td>cookie</td>
 <td>SYS-01</td>
 </tr>
 <tr>
@@ -3445,6 +3445,11 @@ line.setAllocatedQty(line.getOrderedQtyBase().subtract(remaining));</code></pre>
 <td>Tính lại nhóm A/B/C cho mọi kho đang hoạt động (mục 8.4)</td>
 </tr>
 <tr>
+<td>Dọn refresh token</td>
+<td>02:45 hằng ngày</td>
+<td>Xóa token hết hạn hoặc bị thu hồi quá 30 ngày (mục 8.19)</td>
+</tr>
+<tr>
 <td>Dọn Idempotency-Key</td>
 <td>Redis tự hết hạn sau 24 giờ</td>
 <td>—</td>
@@ -3658,6 +3663,18 @@ HAVING b.qty_reserved &lt;&gt; COALESCE(SUM(r.qty), 0);</code></pre>
 <td>number</td>
 <td>8</td>
 <td>Độ dài mật khẩu tối thiểu (chỉ giá trị chung)</td>
+</tr>
+<tr>
+<td><code>auth.refreshTtlHours</code></td>
+<td>number</td>
+<td>168</td>
+<td>Giữ đăng nhập trên web bao nhiêu giờ không dùng (chỉ giá trị chung)</td>
+</tr>
+<tr>
+<td><code>auth.pdaRefreshTtlHours</code></td>
+<td>number</td>
+<td>12</td>
+<td>Giữ đăng nhập trên PDA (chỉ giá trị chung)</td>
 </tr>
 </tbody></table></div>
 <h3 id="814-danh-so-chung-tu">8.14. Đánh số chứng từ</h3>
@@ -3920,6 +3937,14 @@ RETURNING last_value;</code></pre>
 <li>Quản trị khóa / mở khóa bằng tay; mở khóa xóa bộ đếm. Không tự khóa mình; không khóa hoặc bỏ vai trò <code>ADMIN</code> của quản trị viên cuối cùng đang hoạt động (<code>409 LAST_ADMIN</code>).</li>
 </ul>
 <p><strong>Thu hồi phiên.</strong> Access token sống 15 phút, nên khóa hay đổi quyền phải có hiệu lực ngay chứ không chờ token hết hạn. Cột <code>users.tokens_revoked_at</code>: token cấp trước thời điểm này bị từ chối (<code>401</code>). Đặt cột khi khóa, đặt lại hoặc đổi mật khẩu, đổi vai trò hoặc kho của người dùng, đổi quyền của một vai trò (cho mọi người có vai trò đó). Token mang thời điểm cấp đến mili-giây (<code>iatMs</code>). Bộ lọc JWT tra trạng thái người dùng, có cache 10 giây mỗi người; máy chủ thực hiện thay đổi xóa cache ngay. Đổi mật khẩu trả token mới để phiên hiện tại tiếp tục, các phiên khác bị đăng xuất.</p>
+<p><strong>Refresh token.</strong> Đăng nhập trả access token (15 phút) trong thân response và refresh token trong cookie <code>refresh_token</code> (<code>HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth</code>), nên script trên trang không đọc được nó.</p>
+<ul>
+<li>Bảng <code>refresh_tokens</code> chỉ lưu SHA-256 của token, kèm chuỗi phiên (<code>family_id</code>), loại máy, hạn, user agent, IP. Lưu ở PostgreSQL chứ không ở Redis: Redis gián đoạn không làm mọi người bị đăng xuất, và thu hồi được kiểm tra cùng chỗ với <code>tokens_revoked_at</code>.</li>
+<li>Thời hạn tính từ lần dùng gần nhất: web <code>auth.refreshTtlHours</code> (mặc định 168 giờ = 7 ngày), PDA <code>auth.pdaRefreshTtlHours</code> (mặc định 12 giờ, một ca). Màn hình đăng nhập trên máy màn hình nhỏ (hoặc mở <code>/login?pda</code>) gửi <code>client = PDA</code>.</li>
+<li><code>POST /auth/refresh</code> <strong>xoay vòng</strong>: token cũ đánh dấu <code>ROTATED</code>, cấp token mới cùng chuỗi. Token đã xoay mà bị dùng lại sau 30 giây nghĩa là đã bị sao chép: <strong>thu hồi cả chuỗi</strong> (<code>REUSE</code>), ghi nhật ký <code>REFRESH_TOKEN_REUSE</code>, trả <code>401</code>. Trong 30 giây đầu (hai tab làm mới cùng lúc) vẫn cấp access token nhưng không đặt cookie mới.</li>
+<li>Token hết hạn, người dùng bị khóa hoặc token tạo trước <code>tokens_revoked_at</code> → <code>401</code> và cookie bị xóa. Vì vậy khóa, đặt lại mật khẩu, đổi vai trò cũng chấm dứt các phiên đang giữ refresh token.</li>
+<li><code>POST /auth/logout</code> thu hồi token của phiên này (<code>LOGOUT</code>), xóa cookie, ghi nhật ký <code>LOGOUT</code>. Job 02:45 hằng ngày xóa token đã hết hạn hoặc bị thu hồi quá 30 ngày.</li>
+</ul>
 <p><strong>Không trao quyền vượt quyền mình.</strong> Người có <code>USER_MANAGE</code> / <code>ROLE_MANAGE</code> nhưng không phải <code>ADMIN</code>:</p>
 <ul>
 <li>chỉ gán hoặc gỡ vai trò mà mình có đủ mọi quyền của nó, không bao giờ gán <code>ADMIN</code>;</li>
@@ -3937,7 +3962,12 @@ RETURNING last_value;</code></pre>
 </thead><tbody><tr>
 <td><code>LOGIN</code>, <code>LOGIN_FAILED</code>, <code>ACCOUNT_LOCKED</code></td>
 <td><code>USER</code></td>
-<td>Số lần sai, ngưỡng; tên đăng nhập khi tài khoản không tồn tại</td>
+<td>Số lần sai, ngưỡng; tên đăng nhập khi tài khoản không tồn tại; <code>client = PDA</code> khi đăng nhập trên PDA</td>
+</tr>
+<tr>
+<td><code>LOGOUT</code>, <code>REFRESH_TOKEN_REUSE</code></td>
+<td><code>USER</code></td>
+<td>—</td>
 </tr>
 <tr>
 <td><code>CREATE</code>, <code>UPDATE</code></td>
@@ -4403,7 +4433,7 @@ RETURNING last_value;</code></pre>
 </tr>
 <tr>
 <td>Đăng nhập</td>
-<td>Phiên dài theo ca (refresh token 12 giờ trên PDA). Màn hình khóa sau 10 phút không dùng, mở lại bằng mã PIN 4 số (giai đoạn 3)</td>
+<td>Phiên dài theo ca (refresh token 12 giờ trên PDA, cấu hình <code>auth.pdaRefreshTtlHours</code>); nút Đăng xuất ở chân màn hình PDA cho máy dùng chung. Màn hình khóa sau 10 phút không dùng, mở lại bằng mã PIN 4 số (giai đoạn 3)</td>
 </tr>
 </tbody></table></div>
 <p><strong>Luồng màn hình soạn hàng</strong></p>
@@ -4474,7 +4504,7 @@ RETURNING last_value;</code></pre>
 </tr>
 <tr>
 <td>Access token</td>
-<td>Giữ trong bộ nhớ (không lưu <code>localStorage</code>). Nhận <code>401 TOKEN_EXPIRED</code> thì gọi <code>/auth/refresh</code> một lần rồi gửi lại request</td>
+<td>Chỉ giữ trong bộ nhớ (không <code>localStorage</code> / <code>sessionStorage</code>); hồ sơ người dùng (tên, quyền, kho) để trong <code>sessionStorage</code> để màn hình đọc ngay. Tải lại trang hoặc mở tab mới: gọi <code>/auth/refresh</code> bằng cookie để lấy access token. Nhận <code>401</code>: gọi <code>/auth/refresh</code> một lần (nhiều request cùng lúc dùng chung một lần gọi) rồi gửi lại; refresh thất bại thì về trang đăng nhập</td>
 </tr>
 <tr>
 <td>Bảo vệ route</td>
@@ -4634,8 +4664,8 @@ RETURNING last_value;</code></pre>
 </tr>
 <tr>
 <td>2</td>
-<td>Lưu refresh token và API key tích hợp</td>
-<td>Cần bảng <code>refresh_tokens</code>, <code>api_clients</code>, <code>webhooks</code> (chưa có trong ERD)</td>
+<td>API key tích hợp</td>
+<td>Refresh token <strong>đã xong</strong> ở 0.21 (bảng <code>refresh_tokens</code>, mục 8.19); còn <code>api_clients</code>, <code>webhooks</code></td>
 </tr>
 <tr>
 <td>3</td>
@@ -4778,6 +4808,11 @@ RETURNING last_value;</code></pre>
 <td>0.20</td>
 <td>12/12/2026</td>
 <td>Chuyển kho (INV-04): bảng <code>transfer_orders</code>, <code>transfer_order_lines</code>; xác nhận sinh đơn xuất <code>TRANSFER</code>, giao sinh phiếu nhập <code>TRANSFER</code> theo lô thực xuất; trạng thái đang vận chuyển, hao hụt khi đóng phiếu nhập thiếu; hủy theo đơn xuất; phiếu nhập chuyển kho không hủy được; nhận hàng tự lấy lô khi phiếu nhập chỉ báo một lô. Tiền tố <code>CK</code> (mục 8.14, 8.21, 7.4.4, 9.2)</td>
+</tr>
+<tr>
+<td>0.21</td>
+<td>12/12/2026</td>
+<td>Refresh token (SYS-01): bảng <code>refresh_tokens</code> chỉ lưu mã băm; cookie <code>HttpOnly</code>; xoay vòng mỗi lần làm mới, dùng lại token cũ thì thu hồi cả phiên; thời hạn web / PDA cấu hình được; đăng xuất thu hồi phiên; web giữ access token trong bộ nhớ và tự làm mới; nút đăng xuất trên PDA. Lưu ở PostgreSQL thay vì Redis (mục 8.19, 8.13, 9.8)</td>
 </tr>
 <tr>
 <td>0.14</td>
@@ -5195,6 +5230,17 @@ must_change_password|boolean|NN|Bắt đổi mật khẩu ở lần đăng nhậ
 password_changed_at|timestamptz||
 tokens_revoked_at|timestamptz||Token cấp trước thời điểm này bị từ chối (khóa, đặt lại mật khẩu, đổi vai trò hoặc kho)
 version|bigint|NN|@Version (optimistic lock)|default 0`);
+t('refresh_tokens','sys','Refresh token của từng phiên đăng nhập; chỉ lưu mã băm, xoay vòng mỗi lần làm mới.',`
+user_id|bigint|NN FK:users|
+token_hash|char(64)|NN UQ|SHA-256 của token; token gốc chỉ nằm trong cookie HttpOnly
+family_id|uuid|NN|Chuỗi token sinh ra từ một lần đăng nhập; dùng lại token cũ thì thu hồi cả chuỗi
+client|varchar(10)|NN|WEB, PDA — quyết định thời hạn|default 'WEB'
+expires_at|timestamptz|NN|
+last_used_at|timestamptz||
+revoked_at|timestamptz||
+revoke_reason|varchar(20)||ROTATED, LOGOUT, REUSE, REVOKED
+user_agent|varchar(255)||
+ip|varchar(45)||`,{i:['user_id','family_id']});
 t('roles','sys','Vai trò.',`
 code|varchar(50)|NN UQ|ADMIN, WH_MANAGER, STOREKEEPER, PICKER, ACCOUNTANT
 name|varchar(100)|NN|
@@ -5232,7 +5278,7 @@ new_value|jsonb||
 ip_address|varchar(45)||`,{i:['entity_type, entity_id','user_id','created_at desc']});
 
 /* English table comments, used in the generated DDL */
-const EN={"categories":"Product categories (tree)","uoms":"Units of measure","products":"Products (SKU) and tracking flags","product_uoms":"Unit conversions per product","partners":"Suppliers, customers and carriers","warehouses":"Physical warehouses","zones":"Zones inside a warehouse","locations":"Storage locations (bins)","lots":"Lots with manufacturing and expiry dates","inventory_balances":"Current stock per location, product, lot and status (hot table)","inventory_transactions":"Append-only stock ledger","product_abc":"ABC classification per warehouse by pick velocity","pick_faces":"Fixed pick locations per product with min / max","putaway_rules":"Putaway strategy rules evaluated in sequence","cycle_counts":"Stock count headers","cycle_count_lines":"Stock count lines","stock_adjustments":"Stock adjustment headers (require approval)","stock_adjustment_lines":"Stock adjustment lines","transfer_orders":"Warehouse transfers between two warehouses","transfer_order_lines":"Warehouse transfer lines","inbound_orders":"Expected receipts (ASN / PO)","inbound_order_lines":"Expected receipt lines","receipts":"Physical receiving sessions","receipt_lines":"Scanned received goods with QC result","return_orders":"Customer returns (RMA)","return_order_lines":"Customer return lines (requested and received)","return_line_results":"Inspection result and disposition per part of a return line","waves":"Pick waves","outbound_orders":"Outbound orders (SO)","outbound_order_lines":"Outbound order lines","reservations":"Stock reserved for outbound order lines","allocation_rules":"Allocation strategy rules per customer / product / order type","shipments":"Shipments handed to carriers","packages":"Packed cartons","package_items":"Items inside each carton","tasks":"Warehouse task queue (putaway, pick, move, replenish, count)","users":"User accounts","roles":"Roles","permissions":"Fine-grained permissions","role_permissions":"Role to permission mapping","user_roles":"User to role mapping","user_warehouses":"Warehouses a user may operate in","settings":"System settings with optional per-warehouse override","document_sequences":"Document number counters per prefix and day","audit_logs":"User action audit log"};
+const EN={"categories":"Product categories (tree)","uoms":"Units of measure","products":"Products (SKU) and tracking flags","product_uoms":"Unit conversions per product","partners":"Suppliers, customers and carriers","warehouses":"Physical warehouses","zones":"Zones inside a warehouse","locations":"Storage locations (bins)","lots":"Lots with manufacturing and expiry dates","inventory_balances":"Current stock per location, product, lot and status (hot table)","inventory_transactions":"Append-only stock ledger","product_abc":"ABC classification per warehouse by pick velocity","pick_faces":"Fixed pick locations per product with min / max","putaway_rules":"Putaway strategy rules evaluated in sequence","cycle_counts":"Stock count headers","cycle_count_lines":"Stock count lines","stock_adjustments":"Stock adjustment headers (require approval)","stock_adjustment_lines":"Stock adjustment lines","transfer_orders":"Warehouse transfers between two warehouses","transfer_order_lines":"Warehouse transfer lines","inbound_orders":"Expected receipts (ASN / PO)","inbound_order_lines":"Expected receipt lines","receipts":"Physical receiving sessions","receipt_lines":"Scanned received goods with QC result","return_orders":"Customer returns (RMA)","return_order_lines":"Customer return lines (requested and received)","return_line_results":"Inspection result and disposition per part of a return line","waves":"Pick waves","outbound_orders":"Outbound orders (SO)","outbound_order_lines":"Outbound order lines","reservations":"Stock reserved for outbound order lines","allocation_rules":"Allocation strategy rules per customer / product / order type","shipments":"Shipments handed to carriers","packages":"Packed cartons","package_items":"Items inside each carton","tasks":"Warehouse task queue (putaway, pick, move, replenish, count)","users":"User accounts","roles":"Roles","permissions":"Fine-grained permissions","role_permissions":"Role to permission mapping","user_roles":"User to role mapping","user_warehouses":"Warehouses a user may operate in","settings":"System settings with optional per-warehouse override","document_sequences":"Document number counters per prefix and day","audit_logs":"User action audit log","refresh_tokens":"Refresh tokens per login session (hash only, rotated on use)"};
 
 /* ---------- derived ---------- */
 const by=Object.fromEntries(T.map(x=>[x.n,x]));
@@ -5241,7 +5287,7 @@ for(const x of T)for(const c of x.c){const d=fkOf(c);if(!d||d===x.n)continue;con
 const nFk=T.reduce((a,x)=>a+x.c.filter(c=>fkOf(c)).length,0);
 const esc=s=>String(s).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const aid=n=>'t-'+n.replace(/_/g,'-');
-document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.20</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>156</b>dòng endpoint</span>`;
+document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.21</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>156</b>dòng endpoint</span>`;
 
 /* ---------- diagram ---------- */
 const CW=240,BW=190,BH=30,GAP=12,X0=20,Y0=58;const pos={};

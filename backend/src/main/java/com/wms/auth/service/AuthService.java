@@ -41,9 +41,12 @@ public class AuthService {
     private final PasswordPolicy policy;
     private final AuditService audit;
     private final SessionGuard guard;
+    private final RefreshTokenService refreshTokens;
 
     public AuthService(UserRepository users, WarehouseRepository warehouses, PasswordEncoder encoder, JwtService jwt,
-                       JdbcTemplate jdbc, SettingsService settings, PasswordPolicy policy, AuditService audit, SessionGuard guard) {
+                       JdbcTemplate jdbc, SettingsService settings, PasswordPolicy policy, AuditService audit, SessionGuard guard,
+                       RefreshTokenService refreshTokens) {
+        this.refreshTokens = refreshTokens;
         this.users = users;
         this.warehouses = warehouses;
         this.encoder = encoder;
@@ -59,7 +62,7 @@ public class AuthService {
      * Not one transaction on purpose: the failure counter and the audit entries of a failed login must stay written
      * although the call ends with an error. Each statement commits on its own.
      */
-    public LoginResponse login(String username, String password) {
+    public Issued login(String username, String password, RefreshTokenService.Client client, String userAgent, String ip) {
         Optional<User> found = users.findWithAuthoritiesByUsername(username);
         if (found.isEmpty()) {
             audit.logSeparately(null, "LOGIN_FAILED", "USER", null, Map.of("username", username));
@@ -84,8 +87,8 @@ public class AuthService {
             throw new ApiException(locked ? ErrorCode.ACCOUNT_LOCKED : ErrorCode.INVALID_CREDENTIALS);
         }
         jdbc.update("update users set last_login_at = now(), failed_login_count = 0 where id = ?", user.getId());
-        audit.logSeparately(user.getId(), "LOGIN", "USER", user.getId(), null);
-        return issue(user);
+        audit.logSeparately(user.getId(), "LOGIN", "USER", user.getId(), client == RefreshTokenService.Client.PDA ? Map.of("client", "PDA") : null);
+        return withRefresh(issue(user), user.getId(), client, userAgent, ip);
     }
 
     @Transactional(readOnly = true)
@@ -109,7 +112,7 @@ public class AuthService {
      * token so this session continues.
      */
     @Transactional
-    public LoginResponse changePassword(Long userId, String current, String next) {
+    public Issued changePassword(Long userId, String current, String next, String userAgent, String ip) {
         User user = load(userId);
         if (!encoder.matches(current, user.getPasswordHash())) {
             throw new ApiException(ErrorCode.WRONG_PASSWORD);
@@ -126,7 +129,41 @@ public class AuthService {
         users.flush();
         guard.forget(userId);
         audit.log("PASSWORD_CHANGE", "USER", userId, null, null);
-        return issue(user);
+        return withRefresh(issue(user), userId, RefreshTokenService.Client.WEB, userAgent, ip);
+    }
+
+    /**
+     * Swaps a refresh token for a new access token and a new refresh token (rotation). In the grace case of two tabs
+     * refreshing together, the second one gets an access token but no new cookie: the first already set it.
+     */
+    // No transaction here: the rotation commits on its own so a detected reuse stays recorded although this answers 401
+    public Issued refresh(String raw, String userAgent, String ip) {
+        RefreshTokenService.Rotation r = refreshTokens.rotate(raw, userAgent, ip);
+        if (r.outcome() == RefreshTokenService.Outcome.REUSED) {
+            audit.logSeparately(r.session().userId(), "REFRESH_TOKEN_REUSE", "USER", r.session().userId(), null);
+        }
+        if (r.outcome() != RefreshTokenService.Outcome.ROTATED && r.outcome() != RefreshTokenService.Outcome.GRACE) {
+            throw new ApiException(ErrorCode.UNAUTHORIZED);
+        }
+        User user = load(r.session().userId());
+        return new Issued(issue(user), r.token(), r.ttl());
+    }
+
+    /** Ends this session: the refresh token is revoked; the short-lived access token simply runs out. */
+    public void logout(String raw) {
+        Long userId = refreshTokens.revoke(raw);
+        if (userId != null) {
+            audit.logSeparately(userId, "LOGOUT", "USER", userId, null);
+        }
+    }
+
+    /** A login answer plus the refresh token for the cookie (null: keep the cookie the browser has). */
+    public record Issued(LoginResponse body, String refreshToken, java.time.Duration refreshTtl) {
+    }
+
+    private Issued withRefresh(LoginResponse body, Long userId, RefreshTokenService.Client client, String userAgent, String ip) {
+        RefreshTokenService.Client c = client == null ? RefreshTokenService.Client.WEB : client;
+        return new Issued(body, refreshTokens.issue(userId, c, userAgent, ip), refreshTokens.ttl(c));
     }
 
     private LoginResponse issue(User user) {

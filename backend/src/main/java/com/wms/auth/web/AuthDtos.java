@@ -9,7 +9,9 @@ public final class AuthDtos {
     private AuthDtos() {
     }
 
-    public record LoginRequest(@NotBlank String username, @NotBlank String password) {
+    /** client: PDA sessions are kept for one shift (auth.pdaRefreshTtlHours), web sessions longer. */
+    public record LoginRequest(@NotBlank String username, @NotBlank String password,
+                               com.wms.auth.service.RefreshTokenService.Client client) {
     }
 
     public record LoginResponse(String accessToken, long expiresIn, MeResponse user) {

@@ -8,6 +8,10 @@ import { setLocaleCookie } from "@/i18n/actions";
 import { api, ApiError } from "@/lib/api";
 import { saveSession, type Me } from "@/lib/session";
 
+function isHandheld() {
+  return window.matchMedia("(max-width: 767px)").matches || new URLSearchParams(window.location.search).has("pda");
+}
+
 export default function LoginPage() {
   const t = useTranslations("login");
   const router = useRouter();
@@ -22,7 +26,8 @@ export default function LoginPage() {
     try {
       const res = await api<{ accessToken: string; user: Me }>("/auth/login", {
         method: "POST",
-        body: JSON.stringify({ username: form.get("username"), password: form.get("password") }),
+        // Handhelds get a session for one shift (auth.pdaRefreshTtlHours); desktops a longer one
+        body: JSON.stringify({ username: form.get("username"), password: form.get("password"), client: isHandheld() ? "PDA" : "WEB" }),
       });
       saveSession(res.accessToken, res.user);
       // The language saved on the account wins over the browser's

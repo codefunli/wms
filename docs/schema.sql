@@ -713,6 +713,27 @@ create table package_items (
 );
 create index ix_package_items_package_id on package_items (package_id);
 
+-- Refresh tokens per login session (hash only, rotated on use)
+create table refresh_tokens (
+  id bigint generated always as identity primary key,
+  user_id bigint not null references users(id),
+  token_hash char(64) not null unique,
+  family_id uuid not null,
+  client varchar(10) not null default 'WEB',
+  expires_at timestamptz not null,
+  last_used_at timestamptz,
+  revoked_at timestamptz,
+  revoke_reason varchar(20),
+  user_agent varchar(255),
+  ip varchar(45),
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_refresh_tokens_user_id on refresh_tokens (user_id);
+create index ix_refresh_tokens_family_id on refresh_tokens (family_id);
+
 -- Roles
 create table roles (
   id bigint generated always as identity primary key,
