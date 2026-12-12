@@ -174,16 +174,19 @@ Ký hiệu cột **Mã CN** là mã chức năng ở mục 3. Đường dẫn đ
 | GET | `/inventory/transactions` | Sổ giao dịch; lọc `productId`, `locationId`, `txnType`, `refType`, `refId`, `fromDate`, `toDate`, `performedBy` | `INVENTORY_VIEW` | INV-02 |
 | POST | `/inventory/moves` | Chuyển vị trí (từ, đến, sản phẩm, lô, số lượng) | `INVENTORY_MOVE` | INV-03 |
 | POST | `/inventory/status-changes` | Đổi trạng thái tồn (ví dụ `AVAILABLE` → `QUARANTINE`) | `INVENTORY_ADJUST` | INV-05 |
-| GET | `/inventory/alerts` | Cảnh báo; `type=LOW_STOCK\|EXPIRING\|SLOW_MOVING`, `days` | `INVENTORY_VIEW` | INV-08 |
+| GET | `/inventory/alerts?warehouseId=&type=&days=` | Cảnh báo; `type=LOW_STOCK\|EXPIRING\|SLOW_MOVING`, `days` (mục 8.10) | `INVENTORY_VIEW` | INV-08 |
 | GET / POST | `/cycle-counts` | Danh sách / lập phiếu kiểm kê (theo khu, vị trí, sản phẩm hoặc toàn kho) | `COUNT_VIEW` / `COUNT_MANAGE` | INV-06 |
 | GET | `/cycle-counts/{id}` | Chi tiết kèm dòng; kiểm mù thì ẩn `systemQty` với người đếm | `COUNT_VIEW` | INV-06 |
 | POST | `/cycle-counts/{id}/start` | Chụp số tồn vào dòng, sinh tác vụ `COUNT` | `COUNT_MANAGE` | INV-06 |
-| POST | `/cycle-counts/{id}/count` | **Quét đếm:** vị trí, sản phẩm, lô, số đếm được | `COUNT_EXECUTE` | INV-06 |
-| POST | `/cycle-counts/{id}/lines/{lineId}/recount` | Yêu cầu đếm lại một dòng | `COUNT_MANAGE` | INV-06 |
-| POST | `/cycle-counts/{id}/submit` | Chuyển sang `REVIEW`, tính chênh lệch | `COUNT_MANAGE` | INV-06 |
+| GET | `/cycle-counts/{id}/locations/{locationId}/lines` | Dòng của một vị trí cho màn hình đếm (kiểm mù thì không có số trên sổ) | `COUNT_EXECUTE` | INV-06 |
+| POST | `/cycle-counts/{id}/count` | **Quét đếm:** `locationId`, `productId`, `lotId` hoặc `lotNo`, `qty`, `mode=SET\|ADD` | `COUNT_EXECUTE` | INV-06 |
+| POST | `/cycle-counts/{id}/locations/{locationId}/close` | **Xong vị trí:** dòng chưa đếm ghi 0, đóng tác vụ `COUNT` | `COUNT_EXECUTE` | INV-06 |
+| POST | `/cycle-counts/{id}/recount` | Yêu cầu đếm lại `lineIds[]`; phiếu về `IN_PROGRESS`, sinh tác vụ mới | `COUNT_MANAGE` | INV-06 |
+| POST | `/cycle-counts/{id}/cancel` | Hủy phiếu, hủy tác vụ đang mở | `COUNT_MANAGE` | INV-06 |
+| POST | `/cycle-counts/{id}/submit` | Chuyển sang `REVIEW` khi mọi vị trí đã xong | `COUNT_MANAGE` | INV-06 |
 | POST | `/cycle-counts/{id}/complete` | Hoàn tất, **sinh phiếu điều chỉnh** cho các dòng lệch | `COUNT_MANAGE` | INV-06, INV-07 |
 | GET / POST | `/stock-adjustments` | Danh sách / tạo phiếu điều chỉnh | `INVENTORY_VIEW` / `INVENTORY_ADJUST` | INV-07 |
-| GET / PUT | `/stock-adjustments/{id}` | Xem / sửa (khi `DRAFT`) | `INVENTORY_VIEW` / `INVENTORY_ADJUST` | INV-07 |
+| GET / PUT / DELETE | `/stock-adjustments/{id}` | Xem / sửa / xóa (khi `DRAFT`) | `INVENTORY_VIEW` / `INVENTORY_ADJUST` | INV-07 |
 | POST | `/stock-adjustments/{id}/submit` | Gửi duyệt | `INVENTORY_ADJUST` | INV-07 |
 | POST | `/stock-adjustments/{id}/approve` | Duyệt, **ghi sổ tồn** | `ADJUST_APPROVE` | INV-07 |
 | POST | `/stock-adjustments/{id}/reject` | Từ chối (bắt buộc lý do) | `ADJUST_APPROVE` | INV-07 |

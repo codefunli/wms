@@ -134,3 +134,44 @@ export type ShipmentSummary = {
 export type ShortResult = {
   taskId: number; pickedQty: number; missingQty: number; heldQty: number; reallocatedQty: number; shortQty: number; newTaskIds: number[];
 };
+
+export type Balance = {
+  id: number; warehouseId: number; locationId: number; locationCode: string; productId: number; sku: string; productName: string;
+  lotId?: number | null; lotNo?: string | null; expiryDate?: string | null; status: string; qtyOnHand: number; qtyReserved: number; qtyAvailable: number;
+};
+export type StockSummary = { productId: number; sku: string; productName: string; qtyOnHand: number; qtyReserved: number; qtyAvailable: number; locationCount: number };
+export type Txn = {
+  id: number; txnNo: string; txnType: string; productId: number; sku: string; lotNo?: string | null; fromLocationCode?: string | null;
+  toLocationCode?: string | null; fromStatus?: string | null; toStatus?: string | null; qty: number; refType?: string | null; refId?: number | null;
+  reasonCode?: string | null; performedAt: string;
+};
+export type StockAlert = {
+  type: string; productId: number; sku: string; productName: string; lotId?: number | null; lotNo?: string | null; expiryDate?: string | null;
+  daysLeft?: number | null; qty: number; threshold?: number | null; lastPickAt?: string | null;
+};
+export type CountSummary = {
+  id: number; countNo: string; countType: string; blind: boolean; status: string; scope: string; scheduledDate?: string | null;
+  startedAt?: string | null; completedAt?: string | null; lineCount: number; countedLines: number; diffLines: number; createdAt: string;
+};
+export type CountLine = {
+  id: number; locationId: number; locationCode: string; productId: number; sku: string; productName: string; lotId?: number | null;
+  lotNo?: string | null; expiryDate?: string | null; systemQty?: number | null; expectedQty?: number | null; countedQty?: number | null;
+  diffQty?: number | null; status: string; recountNo: number; needsRecount: boolean; countedByName?: string | null; countedAt?: string | null;
+};
+export type CountView = {
+  id: number; countNo: string; warehouseId: number; countType: string; blind: boolean; status: string; zoneCode?: string | null;
+  locationCode?: string | null; sku?: string | null; abcClass?: string | null; maxLocations?: number | null; scheduledDate?: string | null;
+  startedAt?: string | null; completedAt?: string | null; note?: string | null; showSystemQty: boolean;
+  locations: { locationId: number; locationCode: string; taskId: number; taskStatus: string; lines: number; counted: number }[];
+  lines: CountLine[]; adjustments: { id: number; adjNo: string; status: string }[]; version: number;
+};
+export type AdjustmentSummary = {
+  id: number; adjNo: string; reasonCode: string; status: string; cycleCountId?: number | null; countNo?: string | null; lineCount: number;
+  qtyIn: number; qtyOut: number; createdByName?: string | null; createdAt: string;
+};
+export type AdjustmentView = {
+  id: number; adjNo: string; warehouseId: number; reasonCode: string; status: string; cycleCountId?: number | null; countNo?: string | null;
+  note?: string | null; rejectReason?: string | null; createdBy?: number | null; createdByName?: string | null; createdAt: string;
+  approvedByName?: string | null; approvedAt?: string | null; canApprove: boolean; version: number;
+  lines: { id: number; locationId: number; locationCode: string; productId: number; sku: string; productName: string; lotId?: number | null; lotNo?: string | null; status: string; qtyBefore: number; qtyAfter: number; qtyDiff: number }[];
+};

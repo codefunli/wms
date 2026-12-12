@@ -29,6 +29,12 @@ public class SettingsService {
     public static final String OUT_REQUIRE_PACKAGE_WEIGHT = "outbound.requirePackageWeight";
     public static final String OUT_PACKING_LOCATION_CODE = "outbound.packingLocationCode";
     public static final String WAVE_MAX_ORDERS = "wave.maxOrders";
+    public static final String COUNT_BLIND_DEFAULT = "count.blindDefault";
+    public static final String COUNT_FREEZE_LOCATIONS = "count.freezeLocations";
+    public static final String COUNT_RECOUNT_QTY = "count.recountQty";
+    public static final String COUNT_RECOUNT_PERCENT = "count.recountPercent";
+    public static final String COUNT_AUTO_APPROVE_QTY = "count.autoApproveQty";
+    public static final String COUNT_SPOT_ON_SHORT_PICK = "count.spotOnShortPick";
 
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;

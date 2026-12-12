@@ -98,3 +98,15 @@ export function Th({ children, right = false }: { children?: ReactNode; right?: 
 export function Td({ children, right = false, mono = false, className = "" }: { children?: ReactNode; right?: boolean; mono?: boolean; className?: string }) {
   return <td className={`px-3 py-2 ${right ? "text-right tabular-nums" : ""} ${mono ? "font-mono" : ""} ${className}`}>{children}</td>;
 }
+
+/** Previous / next pager for server-side pages (0-based page). */
+export function Pager({ page, totalPages, onPage, prev, next }: { page: number; totalPages: number; onPage: (p: number) => void; prev: string; next: string }) {
+  if (totalPages <= 1) return null;
+  return (
+    <div className="mt-3 flex items-center justify-end gap-2 text-sm">
+      <Button disabled={page === 0} onClick={() => onPage(page - 1)}>{prev}</Button>
+      <span className="tabular-nums">{page + 1} / {totalPages}</span>
+      <Button disabled={page + 1 >= totalPages} onClick={() => onPage(page + 1)}>{next}</Button>
+    </div>
+  );
+}

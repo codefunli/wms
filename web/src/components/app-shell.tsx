@@ -26,10 +26,10 @@ const MENU: Group[] = [
     { key: "shipments", href: "/outbound/shipments", perm: "SHIPMENT_VIEW", ready: true },
   ] },
   { key: "inventory", items: [
-    { key: "stock", href: "/inventory/stock", perm: "INVENTORY_VIEW" },
-    { key: "ledger", href: "/inventory/transactions", perm: "INVENTORY_VIEW" },
-    { key: "counts", href: "/inventory/counts", perm: "COUNT_VIEW" },
-    { key: "adjustments", href: "/inventory/adjustments", perm: "INVENTORY_VIEW" },
+    { key: "stock", href: "/inventory/stock", perm: "INVENTORY_VIEW", ready: true },
+    { key: "ledger", href: "/inventory/transactions", perm: "INVENTORY_VIEW", ready: true },
+    { key: "counts", href: "/inventory/counts", perm: "COUNT_VIEW", ready: true },
+    { key: "adjustments", href: "/inventory/adjustments", perm: "INVENTORY_VIEW", ready: true },
   ] },
   { key: "tasks", items: [{ key: "taskBoard", href: "/tasks", perm: "TASK_VIEW", ready: true }] },
   { key: "master", items: [

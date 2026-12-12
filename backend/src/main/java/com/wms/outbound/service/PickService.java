@@ -67,10 +67,14 @@ public class PickService implements TaskConfirmHandler {
     private final Messages messages;
     private final jakarta.persistence.EntityManager em;
 
+    private final com.wms.inventory.service.CycleCountService counts;
+
     public PickService(jakarta.persistence.EntityManager em, OutboundOrderService orders, OutboundOrderLineRepository lines, ReservationRepository reservations,
                        AllocationService allocation, WaveService waves, TaskService taskService, WarehouseTaskRepository tasks,
                        InventoryService inventory, LocationRepository locations, LotRepository lots, ProductRepository products,
-                       UomConversionService conversion, SettingsService settings, JdbcTemplate jdbc, Messages messages) {
+                       UomConversionService conversion, SettingsService settings, JdbcTemplate jdbc, Messages messages,
+                       com.wms.inventory.service.CycleCountService counts) {
+        this.counts = counts;
         this.orders = orders;
         this.lines = lines;
         this.reservations = reservations;
@@ -169,6 +173,12 @@ public class PickService implements TaskConfirmHandler {
         if (held.signum() > 0) {
             inventory.move(key, key.withStatus(StockStatus.HOLD), held, false, TxnType.STATUS_CHANGE,
                     new DocRef("TASK", t.getId(), null, "SHORT_PICK"));
+        }
+        if (settings.flag(SettingsService.COUNT_SPOT_ON_SHORT_PICK, t.getWarehouseId(), true)) {
+            // Spot count of the bin settles the held stock: lost goods become an adjustment, found goods go back to AVAILABLE
+            Location bin = locations.findById(t.getFromLocationId()).orElseThrow();
+            counts.spotAfterShortPick(t.getWarehouseId(), bin.getId(), t.getProductId(),
+                    messages.get("state.spotCountNote", t.getTaskNo(), bin.getCode()));
         }
         if (t.getStatus() != WarehouseTaskStatus.DONE) {
             taskService.finish(t);

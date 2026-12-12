@@ -33,11 +33,33 @@ public class CycleCount extends BaseEntity {
     @Column(name = "status", nullable = false, length = 20)
     private CycleCountStatus status;
 
+    @Column(name = "zone_id")
+    private Long zoneId;
+
+    @Column(name = "location_id")
+    private Long locationId;
+
+    @Column(name = "product_id")
+    private Long productId;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "abc_class", length = 1)
+    private AbcClass abcClass;
+
+    @Column(name = "max_locations")
+    private Integer maxLocations;
+
     @Column(name = "scheduled_date")
     private LocalDate scheduledDate;
 
+    @Column(name = "started_at")
+    private Instant startedAt;
+
     @Column(name = "completed_at")
     private Instant completedAt;
+
+    @Column(name = "note")
+    private String note;
 
     @Version
     @Column(name = "version", nullable = false)
@@ -83,6 +105,46 @@ public class CycleCount extends BaseEntity {
         this.status = status;
     }
 
+    public Long getZoneId() {
+        return zoneId;
+    }
+
+    public void setZoneId(Long zoneId) {
+        this.zoneId = zoneId;
+    }
+
+    public Long getLocationId() {
+        return locationId;
+    }
+
+    public void setLocationId(Long locationId) {
+        this.locationId = locationId;
+    }
+
+    public Long getProductId() {
+        return productId;
+    }
+
+    public void setProductId(Long productId) {
+        this.productId = productId;
+    }
+
+    public AbcClass getAbcClass() {
+        return abcClass;
+    }
+
+    public void setAbcClass(AbcClass abcClass) {
+        this.abcClass = abcClass;
+    }
+
+    public Integer getMaxLocations() {
+        return maxLocations;
+    }
+
+    public void setMaxLocations(Integer maxLocations) {
+        this.maxLocations = maxLocations;
+    }
+
     public LocalDate getScheduledDate() {
         return scheduledDate;
     }
@@ -91,12 +153,28 @@ public class CycleCount extends BaseEntity {
         this.scheduledDate = scheduledDate;
     }
 
+    public Instant getStartedAt() {
+        return startedAt;
+    }
+
+    public void setStartedAt(Instant startedAt) {
+        this.startedAt = startedAt;
+    }
+
     public Instant getCompletedAt() {
         return completedAt;
     }
 
     public void setCompletedAt(Instant completedAt) {
         this.completedAt = completedAt;
+    }
+
+    public String getNote() {
+        return note;
+    }
+
+    public void setNote(String note) {
+        this.note = note;
     }
 
     public Long getVersion() {

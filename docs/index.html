@@ -104,7 +104,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </tr>
 </thead><tbody><tr>
 <td><strong>Phiên bản</strong></td>
-<td>0.13</td>
+<td>0.14</td>
 </tr>
 <tr>
 <td><strong>Cập nhật</strong></td>
@@ -1692,8 +1692,8 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </tr>
 <tr>
 <td>GET</td>
-<td><code>/inventory/alerts</code></td>
-<td>Cảnh báo; <code>type=LOW_STOCK|EXPIRING|SLOW_MOVING</code>, <code>days</code></td>
+<td><code>/inventory/alerts?warehouseId=&amp;type=&amp;days=</code></td>
+<td>Cảnh báo; <code>type=LOW_STOCK|EXPIRING|SLOW_MOVING</code>, <code>days</code> (mục 8.10)</td>
 <td><code>INVENTORY_VIEW</code></td>
 <td>INV-08</td>
 </tr>
@@ -1719,23 +1719,44 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <td>INV-06</td>
 </tr>
 <tr>
-<td>POST</td>
-<td><code>/cycle-counts/{id}/count</code></td>
-<td><strong>Quét đếm:</strong> vị trí, sản phẩm, lô, số đếm được</td>
+<td>GET</td>
+<td><code>/cycle-counts/{id}/locations/{locationId}/lines</code></td>
+<td>Dòng của một vị trí cho màn hình đếm (kiểm mù thì không có số trên sổ)</td>
 <td><code>COUNT_EXECUTE</code></td>
 <td>INV-06</td>
 </tr>
 <tr>
 <td>POST</td>
-<td><code>/cycle-counts/{id}/lines/{lineId}/recount</code></td>
-<td>Yêu cầu đếm lại một dòng</td>
+<td><code>/cycle-counts/{id}/count</code></td>
+<td><strong>Quét đếm:</strong> <code>locationId</code>, <code>productId</code>, <code>lotId</code> hoặc <code>lotNo</code>, <code>qty</code>, <code>mode=SET|ADD</code></td>
+<td><code>COUNT_EXECUTE</code></td>
+<td>INV-06</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/cycle-counts/{id}/locations/{locationId}/close</code></td>
+<td><strong>Xong vị trí:</strong> dòng chưa đếm ghi 0, đóng tác vụ <code>COUNT</code></td>
+<td><code>COUNT_EXECUTE</code></td>
+<td>INV-06</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/cycle-counts/{id}/recount</code></td>
+<td>Yêu cầu đếm lại <code>lineIds[]</code>; phiếu về <code>IN_PROGRESS</code>, sinh tác vụ mới</td>
+<td><code>COUNT_MANAGE</code></td>
+<td>INV-06</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/cycle-counts/{id}/cancel</code></td>
+<td>Hủy phiếu, hủy tác vụ đang mở</td>
 <td><code>COUNT_MANAGE</code></td>
 <td>INV-06</td>
 </tr>
 <tr>
 <td>POST</td>
 <td><code>/cycle-counts/{id}/submit</code></td>
-<td>Chuyển sang <code>REVIEW</code>, tính chênh lệch</td>
+<td>Chuyển sang <code>REVIEW</code> khi mọi vị trí đã xong</td>
 <td><code>COUNT_MANAGE</code></td>
 <td>INV-06</td>
 </tr>
@@ -1754,9 +1775,9 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <td>INV-07</td>
 </tr>
 <tr>
-<td>GET / PUT</td>
+<td>GET / PUT / DELETE</td>
 <td><code>/stock-adjustments/{id}</code></td>
-<td>Xem / sửa (khi <code>DRAFT</code>)</td>
+<td>Xem / sửa / xóa (khi <code>DRAFT</code>)</td>
 <td><code>INVENTORY_VIEW</code> / <code>INVENTORY_ADJUST</code></td>
 <td>INV-07</td>
 </tr>
@@ -3092,7 +3113,7 @@ line.setAllocatedQty(line.getOrderedQtyBase().subtract(remaining));</code></pre>
     API--&gt;&gt;QL: notify order short
   end
   API--&gt;&gt;NV: task DONE + next task</pre>
-<p><strong>Bản 0.12 chưa tạo phiếu kiểm kê đột xuất</strong> cho vị trí bị báo thiếu (chờ module kiểm kê); phần hàng <code>HOLD</code> nằm lại vị trí, quản lý xử lý bằng tay. Khi có module kiểm kê: sau khi kiểm đột xuất, nếu hàng thật sự mất thì chênh lệch đi qua phiếu điều chỉnh như mục 8.10; nếu tìm thấy thì chuyển <code>HOLD</code> → <code>AVAILABLE</code>.</p>
+<p><strong>Kiểm đột xuất sau khi báo thiếu</strong> (từ bản 0.14, <code>{count.spotOnShortPick}</code> = true): hệ thống lập ngay phiếu kiểm kê <code>SPOT</code> cho đúng vị trí và sản phẩm, bắt đầu luôn và đưa tác vụ <code>COUNT</code> vào hàng đợi với ưu tiên 3. Khi hoàn tất: phần hàng thật sự mất được trừ từ <code>HOLD</code> trước qua phiếu điều chỉnh (mục 8.10); phần <code>HOLD</code> còn lại mà người đếm đã thấy được chuyển về <code>AVAILABLE</code> (giao dịch <code>STATUS_CHANGE</code>, lý do <code>COUNT_CONFIRMED</code>). Nếu vị trí đang thuộc một phiếu kiểm kê khác chưa xong thì không lập thêm.</p>
 <h3 id="88-dong-goi-va-giao-hang">8.8. Đóng gói và giao hàng</h3>
 <div class="tw"><table class="stack"><thead><tr>
 <th>Quy tắc</th>
@@ -3173,6 +3194,26 @@ line.setAllocatedQty(line.getOrderedQtyBase().subtract(remaining));</code></pre>
   else
     API--&gt;&gt;QL: awaiting approval
   end</pre>
+<p><strong>Vòng đời phiếu kiểm kê:</strong> <code>DRAFT</code> → <em>Bắt đầu</em> → <code>IN_PROGRESS</code> → mọi vị trí <em>Xong</em> → <code>REVIEW</code> → <em>Hoàn tất</em> → <code>COMPLETED</code>. Từ <code>REVIEW</code> có thể <em>Yêu cầu đếm lại</em> một số dòng: phiếu quay về <code>IN_PROGRESS</code>, dòng chuyển <code>RECOUNT</code> (tăng <code>recount_no</code>) và vị trí có tác vụ <code>COUNT</code> mới, ưu tiên 3. Hủy được khi chưa <code>COMPLETED</code> (tác vụ đang mở bị hủy).</p>
+<div class="tw"><table class="stack"><thead><tr>
+<th>Loại</th>
+<th>Phạm vi thường dùng</th>
+</tr>
+</thead><tbody><tr>
+<td><code>FULL</code></td>
+<td>Toàn kho hoặc một khu; mọi vị trí lưu trữ, kể cả vị trí trống</td>
+</tr>
+<tr>
+<td><code>CYCLE</code></td>
+<td>Kiểm xoay vòng: lọc theo khu, sản phẩm, nhóm ABC; <code>max_locations</code> giới hạn số vị trí, ưu tiên vị trí <strong>lâu chưa kiểm nhất</strong> (theo lần đếm gần nhất của phiếu đã hoàn tất)</td>
+</tr>
+<tr>
+<td><code>SPOT</code></td>
+<td>Một vị trí (và có thể một sản phẩm), thường sinh tự động sau khi báo thiếu</td>
+</tr>
+</tbody></table></div>
+<p><strong>Chọn vị trí khi bắt đầu:</strong> vị trí của kho trừ <code>DOCK</code>; khi không chỉ định vị trí cụ thể thì chỉ lấy vị trí <code>AVAILABLE</code> và bỏ các khu trung chuyển (<code>RECEIVING</code>, <code>STAGING</code>, <code>SHIPPING</code>). Vị trí đang thuộc phiếu kiểm kê khác chưa xong bị bỏ qua để hai phiếu không tranh nhau. Mỗi vị trí có một tác vụ <code>COUNT</code>; mỗi (vị trí, sản phẩm, lô) đang có hàng thành một dòng với <code>system_qty</code> = tổng <code>qty_on_hand</code> mọi trạng thái, chụp lúc <code>started_at</code>.</p>
+<p><strong>Đếm trên PDA:</strong> quét vị trí → quét hàng (quét thùng cộng theo hệ số; GS1 cho lô) → nhập số, chế độ <em>Cộng thêm</em> hoặc <em>Ghi đè</em> → <em>Xong vị trí</em>: mặt hàng chưa đếm ghi nhận 0. Hàng không có trên sổ tạo dòng mới (<code>system_qty</code> là số trên sổ lúc chụp, thường 0). Sản phẩm quản lý lô bắt buộc có lô.</p>
 <div class="tw"><table class="stack"><thead><tr>
 <th>Quy tắc</th>
 <th>Chi tiết</th>
@@ -3195,7 +3236,15 @@ line.setAllocatedQty(line.getOrderedQtyBase().subtract(remaining));</code></pre>
 </tr>
 <tr>
 <td>Tự duyệt</td>
-<td>Dòng có <code>abs(diff) ≤ {count.autoApproveQty}</code> (mặc định 0, tức luôn cần duyệt)</td>
+<td>Dòng có <code>abs(diff) ≤ {count.autoApproveQty}</code> (mặc định 0, tức luôn cần duyệt) gom vào một phiếu được ghi sổ ngay; các dòng còn lại vào phiếu <code>PENDING_APPROVAL</code></td>
+</tr>
+<tr>
+<td>Trừ hàng mất</td>
+<td>Phần thiếu trừ lần lượt từ <code>HOLD</code> → <code>AVAILABLE</code> (chỉ phần chưa giữ) → <code>QUARANTINE</code> → <code>DAMAGED</code>. Hàng đã giữ cho đơn xuất không bị trừ: nếu không đủ thì hoàn tất báo <code>INSUFFICIENT_STOCK</code>, quản lý nhả giữ trước. Phần thừa cộng vào <code>AVAILABLE</code></td>
+</tr>
+<tr>
+<td>Ghi sổ khi duyệt</td>
+<td>Phiếu ghi đúng <strong>chênh lệch đã duyệt</strong> (<code>ADJUST_IN</code> / <code>ADJUST_OUT</code>, tham chiếu <code>STOCK_ADJUSTMENT</code>), không tính lại từ sổ, để hàng di chuyển sau khi đếm không bị trừ nhầm; <code>qty_before</code> / <code>qty_after</code> được cập nhật theo số thực tế lúc ghi</td>
 </tr>
 <tr>
 <td>Duyệt điều chỉnh</td>
@@ -3203,7 +3252,15 @@ line.setAllocatedQty(line.getOrderedQtyBase().subtract(remaining));</code></pre>
 </tr>
 <tr>
 <td>Lý do bắt buộc</td>
-<td>Mỗi phiếu điều chỉnh có <code>reason_code</code>; phiếu từ kiểm kê tự gán <code>COUNT_DIFF</code></td>
+<td>Mỗi phiếu điều chỉnh có <code>reason_code</code>: <code>DAMAGE</code>, <code>LOSS</code>, <code>FOUND</code>, <code>EXPIRED</code>, <code>DATA_ERROR</code>; <code>COUNT_DIFF</code> chỉ sinh từ kiểm kê (lập tay bị từ chối)</td>
+</tr>
+<tr>
+<td>Phiếu điều chỉnh tay</td>
+<td><code>DRAFT</code> (sửa / xóa được) → <em>Gửi duyệt</em> → <code>PENDING_APPROVAL</code> → <em>Duyệt</em> (<code>APPROVED</code>, ghi sổ) hoặc <em>Từ chối</em> (<code>REJECTED</code>, bắt buộc lý do). Mỗi dòng nhập <strong>số đúng</strong> của một dòng tồn (vị trí, sản phẩm, lô, trạng thái); hệ thống tính chênh lệch so với số hiện có</td>
+</tr>
+<tr>
+<td>Cảnh báo tồn</td>
+<td><code>LOW_STOCK</code>: khả dụng &lt; <code>products.min_stock</code>; <code>EXPIRING</code>: lô còn hàng, hết hạn trong <code>days</code> ngày (mặc định 30, gồm lô đã hết hạn); <code>SLOW_MOVING</code>: còn hàng nhưng không có giao dịch <code>PICK</code> trong <code>days</code> ngày (mặc định 90)</td>
 </tr>
 </tbody></table></div>
 <h3 id="811-bo-sung-hang-cho-khu-soan-hang">8.11. Bổ sung hàng cho khu soạn hàng</h3>
@@ -3416,6 +3473,12 @@ HAVING b.qty_reserved &lt;&gt; COALESCE(SUM(r.qty), 0);</code></pre>
 <td>number</td>
 <td>0</td>
 <td>Lệch không quá số này thì tự duyệt</td>
+</tr>
+<tr>
+<td><code>count.spotOnShortPick</code></td>
+<td>boolean</td>
+<td>true</td>
+<td>Tự lập phiếu kiểm đột xuất khi báo thiếu hàng</td>
 </tr>
 <tr>
 <td><code>replenish.intervalMinutes</code></td>
@@ -4126,7 +4189,7 @@ RETURNING last_value;</code></pre>
 </thead><tbody><tr>
 <td>1</td>
 <td>Module xuất kho: đơn xuất, phân bổ tồn, sóng soạn hàng, tác vụ soạn, đóng gói, giao hàng (mục 8.5 trở đi)</td>
-<td><strong>Đã xong</strong> ở bản 0.12. Còn thiếu: kiểm kê đột xuất khi báo thiếu hàng (chờ module kiểm kê, mục 8.7), soạn gộp nhiều đơn rồi chia (batch picking)</td>
+<td><strong>Đã xong</strong> ở bản 0.12; kiểm đột xuất khi báo thiếu hàng xong ở 0.14. Còn thiếu: soạn gộp nhiều đơn rồi chia (batch picking)</td>
 </tr>
 <tr>
 <td>2</td>
@@ -4244,6 +4307,11 @@ RETURNING last_value;</code></pre>
 <td>0.11</td>
 <td>12/12/2026</td>
 <td>Xếp chỗ theo phân loại ABC: bảng <code>product_abc</code> (Flyway V4), job đêm 01:30, màn hình xem / tính lại / ghi đè; gợi ý vị trí trả kèm lý do (mục 8.4). Nhãn và mã vạch GS1-128: giải mã khi quét, nhãn hàng và nhãn vị trí PDF / ZPL (mục 8.16). Chống gửi trùng bằng <code>Idempotency-Key</code> lưu Redis (mục 8.15), thêm mã lỗi <code>IDEMPOTENCY_KEY_INVALID</code>. API mới: <code>/barcodes/resolve</code>, <code>/abc-classifications</code>, <code>/inbound/docks</code>, <code>/inbound-orders/{id}/tasks</code>, <code>/receipts/{id}/labels</code>, <code>/locations/labels</code>. Giao diện web nhập kho, điều phối tác vụ và giao diện PDA nhận hàng, cất hàng</td>
+</tr>
+<tr>
+<td>0.14</td>
+<td>12/12/2026</td>
+<td>Tồn kho, kiểm kê và điều chỉnh: tra cứu tồn theo sản phẩm / vị trí, sổ giao dịch, cảnh báo sắp hết hàng / sắp hết hạn / chậm luân chuyển; phiếu kiểm kê <code>FULL</code> / <code>CYCLE</code> (theo ABC, ưu tiên vị trí lâu chưa kiểm) / <code>SPOT</code>, kiểm mù, tác vụ <code>COUNT</code> theo vị trí, đếm trên PDA, chênh lệch tính cả biến động sau khi chụp số, đếm lại, tự duyệt chênh lệch nhỏ, khóa vị trí đang kiểm; phiếu điều chỉnh có duyệt hai người (<code>APPROVAL_SELF</code>); kiểm đột xuất tự động sau khi báo thiếu, nhả <code>HOLD</code> khi đếm thấy hàng. Flyway V7 (phạm vi kiểm kê, <code>started_at</code>, <code>recount_no</code>, <code>reject_reason</code>). Giao diện web và PDA (mục 8.7, 8.10, 8.13)</td>
 </tr>
 <tr>
 <td>0.13</td>
@@ -4411,8 +4479,15 @@ warehouse_id|bigint|NN FK:warehouses|
 count_type|varchar(20)|NN|FULL, CYCLE, SPOT
 blind|boolean|NN|Kiểm mù: không hiện số trên hệ thống|default true
 status|varchar(20)|NN|DRAFT, IN_PROGRESS, REVIEW, COMPLETED, CANCELLED|default 'DRAFT'
+zone_id|bigint|FK:zones|Phạm vi: chỉ một khu
+location_id|bigint|FK:locations|Phạm vi: một vị trí (kiểm đột xuất)
+product_id|bigint|FK:products|Phạm vi: một sản phẩm
+abc_class|char(1)||A, B, C — phạm vi kiểm xoay vòng theo nhóm ABC
+max_locations|integer||Kiểm xoay vòng: số vị trí tối đa, ưu tiên vị trí lâu chưa kiểm nhất
 scheduled_date|date||
+started_at|timestamptz||Thời điểm chụp số tồn
 completed_at|timestamptz||
+note|text||
 version|bigint|NN|@Version (optimistic lock)|default 0`);
 t('cycle_count_lines','inv','Dòng kiểm kê theo vị trí, sản phẩm và lô.',`
 cycle_count_id|bigint|NN FK:cycle_counts|
@@ -4423,16 +4498,18 @@ system_qty|numeric(18,3)|NN|Chụp lại số tồn lúc bắt đầu kiểm
 counted_qty|numeric(18,3)||
 diff_qty|numeric(18,3)||counted − system
 status|varchar(20)|NN|PENDING, COUNTED, RECOUNT|default 'PENDING'
+recount_no|integer|NN|Số lần đã đếm lại|default 0
 counted_by|bigint|FK:users|
-counted_at|timestamptz||`,{i:['cycle_count_id']});
+counted_at|timestamptz||`,{i:['cycle_count_id','location_id']});
 t('stock_adjustments','inv','Phiếu điều chỉnh tồn; cần duyệt trước khi ghi sổ.',`
 adj_no|varchar(30)|NN UQ|
 warehouse_id|bigint|NN FK:warehouses|
-reason_code|varchar(30)|NN|DAMAGE, LOSS, FOUND, COUNT_DIFF, EXPIRED
+reason_code|varchar(30)|NN|COUNT_DIFF, DAMAGE, LOSS, FOUND, EXPIRED, DATA_ERROR — lý do điều chỉnh
 cycle_count_id|bigint|FK:cycle_counts|Nếu phát sinh từ kiểm kê
 status|varchar(20)|NN|DRAFT, PENDING_APPROVAL, APPROVED, REJECTED|default 'DRAFT'
 approved_by|bigint|FK:users|
 approved_at|timestamptz||
+reject_reason|varchar(255)||Lý do từ chối
 note|text||
 version|bigint|NN|@Version (optimistic lock)|default 0`);
 t('stock_adjustment_lines','inv','Dòng điều chỉnh.',`
@@ -4652,7 +4729,7 @@ for(const x of T)for(const c of x.c){const d=fkOf(c);if(!d||d===x.n)continue;con
 const nFk=T.reduce((a,x)=>a+x.c.filter(c=>fkOf(c)).length,0);
 const esc=s=>String(s).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const aid=n=>'t-'+n.replace(/_/g,'-');
-document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.13</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>138</b>dòng endpoint</span>`;
+document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.14</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>141</b>dòng endpoint</span>`;
 
 /* ---------- diagram ---------- */
 const CW=240,BW=190,BH=30,GAP=12,X0=20,Y0=58;const pos={};

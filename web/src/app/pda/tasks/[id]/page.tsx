@@ -10,6 +10,7 @@ import { StatusBadge } from "@/components/status-badge";
 import { api, ApiError, errorText, newIdempotencyKey } from "@/lib/api";
 import { getUser } from "@/lib/session";
 import type { Resolved, Suggestion, Task } from "@/lib/types";
+import { taskHref } from "@/lib/task-route";
 
 /**
  * Putaway on the PDA, one question per step (design doc 9.6): 1 scan the goods, 2 scan the destination bin
@@ -35,7 +36,7 @@ export default function PdaTask({ params }: { params: Promise<{ id: string }> })
   const { data: task } = useQuery({ queryKey: ["task", Number(id)], queryFn: () => api<Task>(`/tasks/${id}`) });
   const remaining = task ? task.qty - task.doneQty : 0;
   // Pick tasks have their own screen (bin first, then goods)
-  useEffect(() => { if (task?.taskType === "PICK") router.replace(`/pda/pick/${task.id}`); }, [task, router]);
+  useEffect(() => { if (task && (task.taskType === "PICK" || task.taskType === "COUNT")) router.replace(taskHref(task)); }, [task, router]);
   const { data: alternatives } = useQuery({
     queryKey: ["suggestions", id, remaining],
     enabled: showAlt && !!task && remaining > 0 && task.status !== "DONE",

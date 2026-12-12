@@ -304,6 +304,16 @@ public class PutawayService {
                 .setParameter("wh", warehouseId).setParameter("open", LocationStatus.AVAILABLE)
                 .setParameter("dock", LocationType.DOCK).setParameter("types", types).setParameter("zone", zoneId)
                 .getResultList();
+        if (settings.flag(SettingsService.COUNT_FREEZE_LOCATIONS, warehouseId, false)) {
+            // Bins being counted take no new stock while frozen (design doc 8.10)
+            @SuppressWarnings("unchecked")
+            List<Number> frozen = em.createNativeQuery("""
+                    select from_location_id from tasks where warehouse_id = ?1 and task_type = 'COUNT'
+                      and status in ('PENDING', 'ASSIGNED', 'IN_PROGRESS')""").setParameter(1, warehouseId).getResultList();
+            Set<Long> ids = new HashSet<>();
+            frozen.forEach(x -> ids.add(x.longValue()));
+            rows = rows.stream().filter(r -> !ids.contains(((Location) r[0]).getId())).toList();
+        }
         int n = rows.size();
         List<Slot> out = new ArrayList<>();
         for (int i = 0; i < n; i++) {

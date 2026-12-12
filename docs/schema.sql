@@ -282,8 +282,15 @@ create table cycle_counts (
   count_type varchar(20) not null,
   blind boolean not null default true,
   status varchar(20) not null default 'DRAFT',
+  zone_id bigint references zones(id),
+  location_id bigint references locations(id),
+  product_id bigint references products(id),
+  abc_class char(1),
+  max_locations integer,
   scheduled_date date,
+  started_at timestamptz,
   completed_at timestamptz,
+  note text,
   version bigint not null default 0,
   created_at timestamptz not null default now(),
   created_by bigint,
@@ -302,6 +309,7 @@ create table cycle_count_lines (
   counted_qty numeric(18,3),
   diff_qty numeric(18,3),
   status varchar(20) not null default 'PENDING',
+  recount_no integer not null default 0,
   counted_by bigint references users(id),
   counted_at timestamptz,
   created_at timestamptz not null default now(),
@@ -310,6 +318,7 @@ create table cycle_count_lines (
   updated_by bigint
 );
 create index ix_cycle_count_lines_cycle_count_id on cycle_count_lines (cycle_count_id);
+create index ix_cycle_count_lines_location_id on cycle_count_lines (location_id);
 
 -- Stock adjustment headers (require approval)
 create table stock_adjustments (
@@ -321,6 +330,7 @@ create table stock_adjustments (
   status varchar(20) not null default 'DRAFT',
   approved_by bigint references users(id),
   approved_at timestamptz,
+  reject_reason varchar(255),
   note text,
   version bigint not null default 0,
   created_at timestamptz not null default now(),

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Phiên bản** | 0.13 |
+| **Phiên bản** | 0.14 |
 | **Cập nhật** | 12/12/2026 |
 | **Công nghệ** | Backend Spring Boot 3 (Java 21) · Frontend Next.js 15 · PostgreSQL 15+ |
 | **Trạng thái** | Đang triển khai. Đã xong: thiết kế, khung dự án, dữ liệu gốc, InventoryService, nhập kho (API và giao diện web + PDA), phân loại ABC, in nhãn GS1-128, chống gửi trùng, xuất kho (phân bổ, đợt soạn, soạn hàng, đóng gói, giao hàng; giao diện web + PDA). Tiếp theo: tồn kho, kiểm kê và điều chỉnh |
@@ -868,8 +868,15 @@ Phiếu kiểm kê: toàn bộ, xoay vòng hoặc đột xuất.
 | `count_type` | varchar(20) | NOT NULL | FULL, CYCLE, SPOT |
 | `blind` | boolean | NOT NULL; `default true` | Kiểm mù: không hiện số trên hệ thống |
 | `status` | varchar(20) | NOT NULL; `default 'DRAFT'` | DRAFT, IN_PROGRESS, REVIEW, COMPLETED, CANCELLED |
+| `zone_id` | bigint | FK → `zones` | Phạm vi: chỉ một khu |
+| `location_id` | bigint | FK → `locations` | Phạm vi: một vị trí (kiểm đột xuất) |
+| `product_id` | bigint | FK → `products` | Phạm vi: một sản phẩm |
+| `abc_class` | char(1) |  | A, B, C — phạm vi kiểm xoay vòng theo nhóm ABC |
+| `max_locations` | integer |  | Kiểm xoay vòng: số vị trí tối đa, ưu tiên vị trí lâu chưa kiểm nhất |
 | `scheduled_date` | date |  |  |
+| `started_at` | timestamptz |  | Thời điểm chụp số tồn |
 | `completed_at` | timestamptz |  |  |
+| `note` | text |  |  |
 | `version` | bigint | NOT NULL; `default 0` | @Version (optimistic lock) |
 
 #### `cycle_count_lines`
@@ -887,10 +894,11 @@ Dòng kiểm kê theo vị trí, sản phẩm và lô.
 | `counted_qty` | numeric(18,3) |  |  |
 | `diff_qty` | numeric(18,3) |  | counted − system |
 | `status` | varchar(20) | NOT NULL; `default 'PENDING'` | PENDING, COUNTED, RECOUNT |
+| `recount_no` | integer | NOT NULL; `default 0` | Số lần đã đếm lại |
 | `counted_by` | bigint | FK → `users` |  |
 | `counted_at` | timestamptz |  |  |
 
-Index: `(cycle_count_id)`
+Index: `(cycle_count_id)` · Index: `(location_id)`
 
 #### `stock_adjustments`
 
@@ -901,11 +909,12 @@ Phiếu điều chỉnh tồn; cần duyệt trước khi ghi sổ.
 | `id` | bigint | PK |  |
 | `adj_no` | varchar(30) | NOT NULL, UNIQUE |  |
 | `warehouse_id` | bigint | NOT NULL, FK → `warehouses` |  |
-| `reason_code` | varchar(30) | NOT NULL | DAMAGE, LOSS, FOUND, COUNT_DIFF, EXPIRED |
+| `reason_code` | varchar(30) | NOT NULL | COUNT_DIFF, DAMAGE, LOSS, FOUND, EXPIRED, DATA_ERROR — lý do điều chỉnh |
 | `cycle_count_id` | bigint | FK → `cycle_counts` | Nếu phát sinh từ kiểm kê |
 | `status` | varchar(20) | NOT NULL; `default 'DRAFT'` | DRAFT, PENDING_APPROVAL, APPROVED, REJECTED |
 | `approved_by` | bigint | FK → `users` |  |
 | `approved_at` | timestamptz |  |  |
+| `reject_reason` | varchar(255) |  | Lý do từ chối |
 | `note` | text |  |  |
 | `version` | bigint | NOT NULL; `default 0` | @Version (optimistic lock) |
 
@@ -1389,16 +1398,19 @@ Ký hiệu cột **Mã CN** là mã chức năng ở mục 3. Đường dẫn đ
 | GET | `/inventory/transactions` | Sổ giao dịch; lọc `productId`, `locationId`, `txnType`, `refType`, `refId`, `fromDate`, `toDate`, `performedBy` | `INVENTORY_VIEW` | INV-02 |
 | POST | `/inventory/moves` | Chuyển vị trí (từ, đến, sản phẩm, lô, số lượng) | `INVENTORY_MOVE` | INV-03 |
 | POST | `/inventory/status-changes` | Đổi trạng thái tồn (ví dụ `AVAILABLE` → `QUARANTINE`) | `INVENTORY_ADJUST` | INV-05 |
-| GET | `/inventory/alerts` | Cảnh báo; `type=LOW_STOCK\|EXPIRING\|SLOW_MOVING`, `days` | `INVENTORY_VIEW` | INV-08 |
+| GET | `/inventory/alerts?warehouseId=&type=&days=` | Cảnh báo; `type=LOW_STOCK\|EXPIRING\|SLOW_MOVING`, `days` (mục 8.10) | `INVENTORY_VIEW` | INV-08 |
 | GET / POST | `/cycle-counts` | Danh sách / lập phiếu kiểm kê (theo khu, vị trí, sản phẩm hoặc toàn kho) | `COUNT_VIEW` / `COUNT_MANAGE` | INV-06 |
 | GET | `/cycle-counts/{id}` | Chi tiết kèm dòng; kiểm mù thì ẩn `systemQty` với người đếm | `COUNT_VIEW` | INV-06 |
 | POST | `/cycle-counts/{id}/start` | Chụp số tồn vào dòng, sinh tác vụ `COUNT` | `COUNT_MANAGE` | INV-06 |
-| POST | `/cycle-counts/{id}/count` | **Quét đếm:** vị trí, sản phẩm, lô, số đếm được | `COUNT_EXECUTE` | INV-06 |
-| POST | `/cycle-counts/{id}/lines/{lineId}/recount` | Yêu cầu đếm lại một dòng | `COUNT_MANAGE` | INV-06 |
-| POST | `/cycle-counts/{id}/submit` | Chuyển sang `REVIEW`, tính chênh lệch | `COUNT_MANAGE` | INV-06 |
+| GET | `/cycle-counts/{id}/locations/{locationId}/lines` | Dòng của một vị trí cho màn hình đếm (kiểm mù thì không có số trên sổ) | `COUNT_EXECUTE` | INV-06 |
+| POST | `/cycle-counts/{id}/count` | **Quét đếm:** `locationId`, `productId`, `lotId` hoặc `lotNo`, `qty`, `mode=SET\|ADD` | `COUNT_EXECUTE` | INV-06 |
+| POST | `/cycle-counts/{id}/locations/{locationId}/close` | **Xong vị trí:** dòng chưa đếm ghi 0, đóng tác vụ `COUNT` | `COUNT_EXECUTE` | INV-06 |
+| POST | `/cycle-counts/{id}/recount` | Yêu cầu đếm lại `lineIds[]`; phiếu về `IN_PROGRESS`, sinh tác vụ mới | `COUNT_MANAGE` | INV-06 |
+| POST | `/cycle-counts/{id}/cancel` | Hủy phiếu, hủy tác vụ đang mở | `COUNT_MANAGE` | INV-06 |
+| POST | `/cycle-counts/{id}/submit` | Chuyển sang `REVIEW` khi mọi vị trí đã xong | `COUNT_MANAGE` | INV-06 |
 | POST | `/cycle-counts/{id}/complete` | Hoàn tất, **sinh phiếu điều chỉnh** cho các dòng lệch | `COUNT_MANAGE` | INV-06, INV-07 |
 | GET / POST | `/stock-adjustments` | Danh sách / tạo phiếu điều chỉnh | `INVENTORY_VIEW` / `INVENTORY_ADJUST` | INV-07 |
-| GET / PUT | `/stock-adjustments/{id}` | Xem / sửa (khi `DRAFT`) | `INVENTORY_VIEW` / `INVENTORY_ADJUST` | INV-07 |
+| GET / PUT / DELETE | `/stock-adjustments/{id}` | Xem / sửa / xóa (khi `DRAFT`) | `INVENTORY_VIEW` / `INVENTORY_ADJUST` | INV-07 |
 | POST | `/stock-adjustments/{id}/submit` | Gửi duyệt | `INVENTORY_ADJUST` | INV-07 |
 | POST | `/stock-adjustments/{id}/approve` | Duyệt, **ghi sổ tồn** | `ADJUST_APPROVE` | INV-07 |
 | POST | `/stock-adjustments/{id}/reject` | Từ chối (bắt buộc lý do) | `ADJUST_APPROVE` | INV-07 |
@@ -2038,7 +2050,7 @@ sequenceDiagram
   API-->>NV: task DONE + next task
 ```
 
-**Bản 0.12 chưa tạo phiếu kiểm kê đột xuất** cho vị trí bị báo thiếu (chờ module kiểm kê); phần hàng `HOLD` nằm lại vị trí, quản lý xử lý bằng tay. Khi có module kiểm kê: sau khi kiểm đột xuất, nếu hàng thật sự mất thì chênh lệch đi qua phiếu điều chỉnh như mục 8.10; nếu tìm thấy thì chuyển `HOLD` → `AVAILABLE`.
+**Kiểm đột xuất sau khi báo thiếu** (từ bản 0.14, `{count.spotOnShortPick}` = true): hệ thống lập ngay phiếu kiểm kê `SPOT` cho đúng vị trí và sản phẩm, bắt đầu luôn và đưa tác vụ `COUNT` vào hàng đợi với ưu tiên 3. Khi hoàn tất: phần hàng thật sự mất được trừ từ `HOLD` trước qua phiếu điều chỉnh (mục 8.10); phần `HOLD` còn lại mà người đếm đã thấy được chuyển về `AVAILABLE` (giao dịch `STATUS_CHANGE`, lý do `COUNT_CONFIRMED`). Nếu vị trí đang thuộc một phiếu kiểm kê khác chưa xong thì không lập thêm.
 
 ### 8.8. Đóng gói và giao hàng
 
@@ -2089,15 +2101,31 @@ sequenceDiagram
   end
 ```
 
+**Vòng đời phiếu kiểm kê:** `DRAFT` → *Bắt đầu* → `IN_PROGRESS` → mọi vị trí *Xong* → `REVIEW` → *Hoàn tất* → `COMPLETED`. Từ `REVIEW` có thể *Yêu cầu đếm lại* một số dòng: phiếu quay về `IN_PROGRESS`, dòng chuyển `RECOUNT` (tăng `recount_no`) và vị trí có tác vụ `COUNT` mới, ưu tiên 3. Hủy được khi chưa `COMPLETED` (tác vụ đang mở bị hủy).
+
+| Loại | Phạm vi thường dùng |
+|---|---|
+| `FULL` | Toàn kho hoặc một khu; mọi vị trí lưu trữ, kể cả vị trí trống |
+| `CYCLE` | Kiểm xoay vòng: lọc theo khu, sản phẩm, nhóm ABC; `max_locations` giới hạn số vị trí, ưu tiên vị trí **lâu chưa kiểm nhất** (theo lần đếm gần nhất của phiếu đã hoàn tất) |
+| `SPOT` | Một vị trí (và có thể một sản phẩm), thường sinh tự động sau khi báo thiếu |
+
+**Chọn vị trí khi bắt đầu:** vị trí của kho trừ `DOCK`; khi không chỉ định vị trí cụ thể thì chỉ lấy vị trí `AVAILABLE` và bỏ các khu trung chuyển (`RECEIVING`, `STAGING`, `SHIPPING`). Vị trí đang thuộc phiếu kiểm kê khác chưa xong bị bỏ qua để hai phiếu không tranh nhau. Mỗi vị trí có một tác vụ `COUNT`; mỗi (vị trí, sản phẩm, lô) đang có hàng thành một dòng với `system_qty` = tổng `qty_on_hand` mọi trạng thái, chụp lúc `started_at`.
+
+**Đếm trên PDA:** quét vị trí → quét hàng (quét thùng cộng theo hệ số; GS1 cho lô) → nhập số, chế độ *Cộng thêm* hoặc *Ghi đè* → *Xong vị trí*: mặt hàng chưa đếm ghi nhận 0. Hàng không có trên sổ tạo dòng mới (`system_qty` là số trên sổ lúc chụp, thường 0). Sản phẩm quản lý lô bắt buộc có lô.
+
 | Quy tắc | Chi tiết |
 |---|---|
 | Kiểm mù | `{count.blindDefault}` = true: người đếm không thấy `system_qty` |
 | Khóa vị trí khi kiểm | `{count.freezeLocations}` = true: không phân bổ và không cất hàng vào vị trí đang kiểm. Mặc định false để kho không phải dừng hoạt động |
 | Chênh lệch khi kho vẫn chạy | `diff = counted_qty − (system_qty + Σ biến động của vị trí đó từ lúc chụp đến lúc đếm)`, tính từ `inventory_transactions`. Nhờ vậy không cần dừng kho |
 | Ngưỡng đếm lại | Đếm lại khi `abs(diff) > max({count.recountQty}, system_qty × {count.recountPercent}/100)` |
-| Tự duyệt | Dòng có `abs(diff) ≤ {count.autoApproveQty}` (mặc định 0, tức luôn cần duyệt) |
+| Tự duyệt | Dòng có `abs(diff) ≤ {count.autoApproveQty}` (mặc định 0, tức luôn cần duyệt) gom vào một phiếu được ghi sổ ngay; các dòng còn lại vào phiếu `PENDING_APPROVAL` |
+| Trừ hàng mất | Phần thiếu trừ lần lượt từ `HOLD` → `AVAILABLE` (chỉ phần chưa giữ) → `QUARANTINE` → `DAMAGED`. Hàng đã giữ cho đơn xuất không bị trừ: nếu không đủ thì hoàn tất báo `INSUFFICIENT_STOCK`, quản lý nhả giữ trước. Phần thừa cộng vào `AVAILABLE` |
+| Ghi sổ khi duyệt | Phiếu ghi đúng **chênh lệch đã duyệt** (`ADJUST_IN` / `ADJUST_OUT`, tham chiếu `STOCK_ADJUSTMENT`), không tính lại từ sổ, để hàng di chuyển sau khi đếm không bị trừ nhầm; `qty_before` / `qty_after` được cập nhật theo số thực tế lúc ghi |
 | Duyệt điều chỉnh | Người duyệt khác người tạo (`APPROVAL_SELF`). Khi duyệt `ADJUST_OUT`, số trừ phải ≤ `qty_on_hand − qty_reserved` của dòng tồn; nếu không thì phải nhả giữ tồn trước (`INSUFFICIENT_STOCK`) |
-| Lý do bắt buộc | Mỗi phiếu điều chỉnh có `reason_code`; phiếu từ kiểm kê tự gán `COUNT_DIFF` |
+| Lý do bắt buộc | Mỗi phiếu điều chỉnh có `reason_code`: `DAMAGE`, `LOSS`, `FOUND`, `EXPIRED`, `DATA_ERROR`; `COUNT_DIFF` chỉ sinh từ kiểm kê (lập tay bị từ chối) |
+| Phiếu điều chỉnh tay | `DRAFT` (sửa / xóa được) → *Gửi duyệt* → `PENDING_APPROVAL` → *Duyệt* (`APPROVED`, ghi sổ) hoặc *Từ chối* (`REJECTED`, bắt buộc lý do). Mỗi dòng nhập **số đúng** của một dòng tồn (vị trí, sản phẩm, lô, trạng thái); hệ thống tính chênh lệch so với số hiện có |
+| Cảnh báo tồn | `LOW_STOCK`: khả dụng < `products.min_stock`; `EXPIRING`: lô còn hàng, hết hạn trong `days` ngày (mặc định 30, gồm lô đã hết hạn); `SLOW_MOVING`: còn hàng nhưng không có giao dịch `PICK` trong `days` ngày (mặc định 90) |
 
 ### 8.11. Bổ sung hàng cho khu soạn hàng
 
@@ -2183,6 +2211,7 @@ Giá trị chung có `warehouse_id = NULL`; dòng có `warehouse_id` ghi đè ch
 | `count.recountQty` | number | 0 | Ngưỡng lệch tuyệt đối để đếm lại |
 | `count.recountPercent` | number | 5 | Ngưỡng lệch % để đếm lại |
 | `count.autoApproveQty` | number | 0 | Lệch không quá số này thì tự duyệt |
+| `count.spotOnShortPick` | boolean | true | Tự lập phiếu kiểm đột xuất khi báo thiếu hàng |
 | `replenish.intervalMinutes` | number | 30 | Chu kỳ job bổ sung hàng |
 | `alert.expiringDays` | number | 60 | Cảnh báo hàng sắp hết hạn |
 | `alert.slowMovingDays` | number | 90 | Cảnh báo hàng chậm luân chuyển |
@@ -2564,6 +2593,9 @@ erDiagram
   categories ||--o{ putaway_rules : "category_id"
   zones ||--o{ putaway_rules : "target_zone_id"
   warehouses ||--o{ cycle_counts : "warehouse_id"
+  zones ||--o{ cycle_counts : "zone_id"
+  locations ||--o{ cycle_counts : "location_id"
+  products ||--o{ cycle_counts : "product_id"
   cycle_counts ||--o{ cycle_count_lines : "cycle_count_id"
   locations ||--o{ cycle_count_lines : "location_id"
   products ||--o{ cycle_count_lines : "product_id"
@@ -2932,8 +2964,15 @@ create table cycle_counts (
   count_type varchar(20) not null,
   blind boolean not null default true,
   status varchar(20) not null default 'DRAFT',
+  zone_id bigint references zones(id),
+  location_id bigint references locations(id),
+  product_id bigint references products(id),
+  abc_class char(1),
+  max_locations integer,
   scheduled_date date,
+  started_at timestamptz,
   completed_at timestamptz,
+  note text,
   version bigint not null default 0,
   created_at timestamptz not null default now(),
   created_by bigint,
@@ -2952,6 +2991,7 @@ create table cycle_count_lines (
   counted_qty numeric(18,3),
   diff_qty numeric(18,3),
   status varchar(20) not null default 'PENDING',
+  recount_no integer not null default 0,
   counted_by bigint references users(id),
   counted_at timestamptz,
   created_at timestamptz not null default now(),
@@ -2960,6 +3000,7 @@ create table cycle_count_lines (
   updated_by bigint
 );
 create index ix_cycle_count_lines_cycle_count_id on cycle_count_lines (cycle_count_id);
+create index ix_cycle_count_lines_location_id on cycle_count_lines (location_id);
 
 -- Stock adjustment headers (require approval)
 create table stock_adjustments (
@@ -2971,6 +3012,7 @@ create table stock_adjustments (
   status varchar(20) not null default 'DRAFT',
   approved_by bigint references users(id),
   approved_at timestamptz,
+  reject_reason varchar(255),
   note text,
   version bigint not null default 0,
   created_at timestamptz not null default now(),
@@ -3375,7 +3417,7 @@ create index ix_audit_logs_user_id on audit_logs (user_id);
 
 | # | Hạng mục | Ghi chú |
 |---|---|---|
-| 1 | Module xuất kho: đơn xuất, phân bổ tồn, sóng soạn hàng, tác vụ soạn, đóng gói, giao hàng (mục 8.5 trở đi) | **Đã xong** ở bản 0.12. Còn thiếu: kiểm kê đột xuất khi báo thiếu hàng (chờ module kiểm kê, mục 8.7), soạn gộp nhiều đơn rồi chia (batch picking) |
+| 1 | Module xuất kho: đơn xuất, phân bổ tồn, sóng soạn hàng, tác vụ soạn, đóng gói, giao hàng (mục 8.5 trở đi) | **Đã xong** ở bản 0.12; kiểm đột xuất khi báo thiếu hàng xong ở 0.14. Còn thiếu: soạn gộp nhiều đơn rồi chia (batch picking) |
 | 2 | Lưu refresh token và API key tích hợp | Cần bảng `refresh_tokens`, `api_clients`, `webhooks` (chưa có trong ERD) |
 | 3 | ~~Cấu hình vị trí soạn hàng cố định~~ | Đã làm ở 0.13: bảng `pick_faces`, dùng cho luật cất hàng `FIXED_LOCATION` (mục 8.4, 8.11) |
 | 4 | Quản lý serial từng sản phẩm | Cờ `track_serial` đã có; bảng `serial_numbers` để giai đoạn sau |
@@ -3403,5 +3445,6 @@ create index ix_audit_logs_user_id on audit_logs (user_id);
 | 0.9 | 11/12/2026 | Triển khai API dữ liệu gốc (kho, khu, vị trí sinh hàng loạt, đối tác, đơn vị tính, danh mục, đơn vị quy đổi) và `InventoryService` với khóa theo thứ tự id, tự thử lại khi tranh chấp, phạm vi kho; API tra cứu tồn và sổ giao dịch. Bổ sung mã lỗi `IN_USE`, `INVALID_QUANTITY`, `BULK_LIMIT_EXCEEDED`, `INVALID_CREDENTIALS`, `ACCOUNT_LOCKED`, `UNSUPPORTED_LOCALE`, `MALFORMED_REQUEST`; thêm bảng tình trạng triển khai ở mục 5.4 |
 | 0.10 | 11/12/2026 | Triển khai module nhập kho (phiếu nhập, quét nhận, tạo lô, QC, hoàn tất lần nhận) và hàng đợi tác vụ với xác nhận cất hàng; gợi ý vị trí cất hàng theo mục 8.4. Lược đồ: thêm cột `version` (khóa lạc quan) cho các bảng chứng từ và `tasks`, thêm `tasks.stock_status` (Flyway V3); phụ lục B nay là lược đồ đầy đủ `docs/schema.sql`. Bổ sung mã lỗi dùng thật: `WRONG_PRODUCT`, `OVER_RECEIPT`, `EXPIRY_REQUIRED`, `LOT_EXPIRY_MISMATCH`, `LOCATION_FULL` |
 | 0.11 | 12/12/2026 | Xếp chỗ theo phân loại ABC: bảng `product_abc` (Flyway V4), job đêm 01:30, màn hình xem / tính lại / ghi đè; gợi ý vị trí trả kèm lý do (mục 8.4). Nhãn và mã vạch GS1-128: giải mã khi quét, nhãn hàng và nhãn vị trí PDF / ZPL (mục 8.16). Chống gửi trùng bằng `Idempotency-Key` lưu Redis (mục 8.15), thêm mã lỗi `IDEMPOTENCY_KEY_INVALID`. API mới: `/barcodes/resolve`, `/abc-classifications`, `/inbound/docks`, `/inbound-orders/{id}/tasks`, `/receipts/{id}/labels`, `/locations/labels`. Giao diện web nhập kho, điều phối tác vụ và giao diện PDA nhận hàng, cất hàng |
+| 0.14 | 12/12/2026 | Tồn kho, kiểm kê và điều chỉnh: tra cứu tồn theo sản phẩm / vị trí, sổ giao dịch, cảnh báo sắp hết hàng / sắp hết hạn / chậm luân chuyển; phiếu kiểm kê `FULL` / `CYCLE` (theo ABC, ưu tiên vị trí lâu chưa kiểm) / `SPOT`, kiểm mù, tác vụ `COUNT` theo vị trí, đếm trên PDA, chênh lệch tính cả biến động sau khi chụp số, đếm lại, tự duyệt chênh lệch nhỏ, khóa vị trí đang kiểm; phiếu điều chỉnh có duyệt hai người (`APPROVAL_SELF`); kiểm đột xuất tự động sau khi báo thiếu, nhả `HOLD` khi đếm thấy hàng. Flyway V7 (phạm vi kiểm kê, `started_at`, `recount_no`, `reject_reason`). Giao diện web và PDA (mục 8.7, 8.10, 8.13) |
 | 0.13 | 12/12/2026 | Chiến lược cất hàng và phân bổ cấu hình được, như các WMS thương mại: bảng `putaway_rules` (5 phương pháp, điều kiện theo SP / danh mục / ABC / trạng thái, giới hạn khu và % lấp đầy, tràn sang luật sau), `pick_faces` (vị trí cố định), `allocation_rules` (theo khách / SP / danh mục / loại đơn; FEFO / FIFO / LIFO, 4 thứ tự vị trí, khu lấy hàng, hạn dùng còn lại theo ngày và %, một lô mỗi dòng). Thử luật cất hàng và xem trước phân bổ. Flyway V6. Giao diện *Chiến lược kho* (mục 8.4, 8.5, 8.11) |
 | 0.12 | 12/12/2026 | Xuất kho: đơn xuất, phân bổ FEFO / FIFO / LIFO có khóa `SKIP LOCKED` và ngưỡng hạn dùng, phân bổ nhiều đơn, đợt soạn và lộ trình rắn bò, tác vụ `PICK` kiểm tra vị trí / sản phẩm / lô, đổi lô, báo thiếu hàng (khóa `HOLD` và phân bổ lại), giữ hàng đi theo hàng, đóng gói theo thùng, chuyến giao và xác nhận xuất, hủy đơn sinh tác vụ `MOVE` (mục 8.5–8.9). Flyway V5: `outbound_orders.note`, `outbound_order_lines.short_qty`, `version` cho `waves` và `shipments`. In danh sách soạn và nhãn giao hàng PDF / ZPL. Giao diện web: đơn xuất, đợt soạn, bàn đóng gói, chuyến giao; PDA soạn hàng |

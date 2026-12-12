@@ -21,8 +21,9 @@ public class StockAdjustment extends BaseEntity {
     @Column(name = "warehouse_id", nullable = false)
     private Long warehouseId;
 
+    @Enumerated(EnumType.STRING)
     @Column(name = "reason_code", nullable = false, length = 30)
-    private String reasonCode;
+    private AdjustmentReason reasonCode;
 
     @Column(name = "cycle_count_id")
     private Long cycleCountId;
@@ -36,6 +37,9 @@ public class StockAdjustment extends BaseEntity {
 
     @Column(name = "approved_at")
     private Instant approvedAt;
+
+    @Column(name = "reject_reason", length = 255)
+    private String rejectReason;
 
     @Column(name = "note")
     private String note;
@@ -60,11 +64,11 @@ public class StockAdjustment extends BaseEntity {
         this.warehouseId = warehouseId;
     }
 
-    public String getReasonCode() {
+    public AdjustmentReason getReasonCode() {
         return reasonCode;
     }
 
-    public void setReasonCode(String reasonCode) {
+    public void setReasonCode(AdjustmentReason reasonCode) {
         this.reasonCode = reasonCode;
     }
 
@@ -98,6 +102,14 @@ public class StockAdjustment extends BaseEntity {
 
     public void setApprovedAt(Instant approvedAt) {
         this.approvedAt = approvedAt;
+    }
+
+    public String getRejectReason() {
+        return rejectReason;
+    }
+
+    public void setRejectReason(String rejectReason) {
+        this.rejectReason = rejectReason;
     }
 
     public String getNote() {

@@ -302,7 +302,7 @@ sequenceDiagram
   API-->>NV: task DONE + next task
 ```
 
-**Bản 0.12 chưa tạo phiếu kiểm kê đột xuất** cho vị trí bị báo thiếu (chờ module kiểm kê); phần hàng `HOLD` nằm lại vị trí, quản lý xử lý bằng tay. Khi có module kiểm kê: sau khi kiểm đột xuất, nếu hàng thật sự mất thì chênh lệch đi qua phiếu điều chỉnh như mục 8.10; nếu tìm thấy thì chuyển `HOLD` → `AVAILABLE`.
+**Kiểm đột xuất sau khi báo thiếu** (từ bản 0.14, `{count.spotOnShortPick}` = true): hệ thống lập ngay phiếu kiểm kê `SPOT` cho đúng vị trí và sản phẩm, bắt đầu luôn và đưa tác vụ `COUNT` vào hàng đợi với ưu tiên 3. Khi hoàn tất: phần hàng thật sự mất được trừ từ `HOLD` trước qua phiếu điều chỉnh (mục 8.10); phần `HOLD` còn lại mà người đếm đã thấy được chuyển về `AVAILABLE` (giao dịch `STATUS_CHANGE`, lý do `COUNT_CONFIRMED`). Nếu vị trí đang thuộc một phiếu kiểm kê khác chưa xong thì không lập thêm.
 
 ### 8.8. Đóng gói và giao hàng
 
@@ -353,15 +353,31 @@ sequenceDiagram
   end
 ```
 
+**Vòng đời phiếu kiểm kê:** `DRAFT` → *Bắt đầu* → `IN_PROGRESS` → mọi vị trí *Xong* → `REVIEW` → *Hoàn tất* → `COMPLETED`. Từ `REVIEW` có thể *Yêu cầu đếm lại* một số dòng: phiếu quay về `IN_PROGRESS`, dòng chuyển `RECOUNT` (tăng `recount_no`) và vị trí có tác vụ `COUNT` mới, ưu tiên 3. Hủy được khi chưa `COMPLETED` (tác vụ đang mở bị hủy).
+
+| Loại | Phạm vi thường dùng |
+|---|---|
+| `FULL` | Toàn kho hoặc một khu; mọi vị trí lưu trữ, kể cả vị trí trống |
+| `CYCLE` | Kiểm xoay vòng: lọc theo khu, sản phẩm, nhóm ABC; `max_locations` giới hạn số vị trí, ưu tiên vị trí **lâu chưa kiểm nhất** (theo lần đếm gần nhất của phiếu đã hoàn tất) |
+| `SPOT` | Một vị trí (và có thể một sản phẩm), thường sinh tự động sau khi báo thiếu |
+
+**Chọn vị trí khi bắt đầu:** vị trí của kho trừ `DOCK`; khi không chỉ định vị trí cụ thể thì chỉ lấy vị trí `AVAILABLE` và bỏ các khu trung chuyển (`RECEIVING`, `STAGING`, `SHIPPING`). Vị trí đang thuộc phiếu kiểm kê khác chưa xong bị bỏ qua để hai phiếu không tranh nhau. Mỗi vị trí có một tác vụ `COUNT`; mỗi (vị trí, sản phẩm, lô) đang có hàng thành một dòng với `system_qty` = tổng `qty_on_hand` mọi trạng thái, chụp lúc `started_at`.
+
+**Đếm trên PDA:** quét vị trí → quét hàng (quét thùng cộng theo hệ số; GS1 cho lô) → nhập số, chế độ *Cộng thêm* hoặc *Ghi đè* → *Xong vị trí*: mặt hàng chưa đếm ghi nhận 0. Hàng không có trên sổ tạo dòng mới (`system_qty` là số trên sổ lúc chụp, thường 0). Sản phẩm quản lý lô bắt buộc có lô.
+
 | Quy tắc | Chi tiết |
 |---|---|
 | Kiểm mù | `{count.blindDefault}` = true: người đếm không thấy `system_qty` |
 | Khóa vị trí khi kiểm | `{count.freezeLocations}` = true: không phân bổ và không cất hàng vào vị trí đang kiểm. Mặc định false để kho không phải dừng hoạt động |
 | Chênh lệch khi kho vẫn chạy | `diff = counted_qty − (system_qty + Σ biến động của vị trí đó từ lúc chụp đến lúc đếm)`, tính từ `inventory_transactions`. Nhờ vậy không cần dừng kho |
 | Ngưỡng đếm lại | Đếm lại khi `abs(diff) > max({count.recountQty}, system_qty × {count.recountPercent}/100)` |
-| Tự duyệt | Dòng có `abs(diff) ≤ {count.autoApproveQty}` (mặc định 0, tức luôn cần duyệt) |
+| Tự duyệt | Dòng có `abs(diff) ≤ {count.autoApproveQty}` (mặc định 0, tức luôn cần duyệt) gom vào một phiếu được ghi sổ ngay; các dòng còn lại vào phiếu `PENDING_APPROVAL` |
+| Trừ hàng mất | Phần thiếu trừ lần lượt từ `HOLD` → `AVAILABLE` (chỉ phần chưa giữ) → `QUARANTINE` → `DAMAGED`. Hàng đã giữ cho đơn xuất không bị trừ: nếu không đủ thì hoàn tất báo `INSUFFICIENT_STOCK`, quản lý nhả giữ trước. Phần thừa cộng vào `AVAILABLE` |
+| Ghi sổ khi duyệt | Phiếu ghi đúng **chênh lệch đã duyệt** (`ADJUST_IN` / `ADJUST_OUT`, tham chiếu `STOCK_ADJUSTMENT`), không tính lại từ sổ, để hàng di chuyển sau khi đếm không bị trừ nhầm; `qty_before` / `qty_after` được cập nhật theo số thực tế lúc ghi |
 | Duyệt điều chỉnh | Người duyệt khác người tạo (`APPROVAL_SELF`). Khi duyệt `ADJUST_OUT`, số trừ phải ≤ `qty_on_hand − qty_reserved` của dòng tồn; nếu không thì phải nhả giữ tồn trước (`INSUFFICIENT_STOCK`) |
-| Lý do bắt buộc | Mỗi phiếu điều chỉnh có `reason_code`; phiếu từ kiểm kê tự gán `COUNT_DIFF` |
+| Lý do bắt buộc | Mỗi phiếu điều chỉnh có `reason_code`: `DAMAGE`, `LOSS`, `FOUND`, `EXPIRED`, `DATA_ERROR`; `COUNT_DIFF` chỉ sinh từ kiểm kê (lập tay bị từ chối) |
+| Phiếu điều chỉnh tay | `DRAFT` (sửa / xóa được) → *Gửi duyệt* → `PENDING_APPROVAL` → *Duyệt* (`APPROVED`, ghi sổ) hoặc *Từ chối* (`REJECTED`, bắt buộc lý do). Mỗi dòng nhập **số đúng** của một dòng tồn (vị trí, sản phẩm, lô, trạng thái); hệ thống tính chênh lệch so với số hiện có |
+| Cảnh báo tồn | `LOW_STOCK`: khả dụng < `products.min_stock`; `EXPIRING`: lô còn hàng, hết hạn trong `days` ngày (mặc định 30, gồm lô đã hết hạn); `SLOW_MOVING`: còn hàng nhưng không có giao dịch `PICK` trong `days` ngày (mặc định 90) |
 
 ### 8.11. Bổ sung hàng cho khu soạn hàng
 
@@ -447,6 +463,7 @@ Giá trị chung có `warehouse_id = NULL`; dòng có `warehouse_id` ghi đè ch
 | `count.recountQty` | number | 0 | Ngưỡng lệch tuyệt đối để đếm lại |
 | `count.recountPercent` | number | 5 | Ngưỡng lệch % để đếm lại |
 | `count.autoApproveQty` | number | 0 | Lệch không quá số này thì tự duyệt |
+| `count.spotOnShortPick` | boolean | true | Tự lập phiếu kiểm đột xuất khi báo thiếu hàng |
 | `replenish.intervalMinutes` | number | 30 | Chu kỳ job bổ sung hàng |
 | `alert.expiringDays` | number | 60 | Cảnh báo hàng sắp hết hạn |
 | `alert.slowMovingDays` | number | 90 | Cảnh báo hàng chậm luân chuyển |

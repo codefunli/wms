@@ -334,6 +334,8 @@ public class AllocationService {
             case WALK_PATH -> walk;
         };
         boolean usesNeed = locations.contains("?");
+        // Bins being counted are skipped when the warehouse freezes them (design doc 8.10)
+        boolean frozen = settings.flag(SettingsService.COUNT_FREEZE_LOCATIONS, warehouseId, false);
         String sql = """
                 select b.id, b.location_id, l.code, z.zone_type, b.lot_id, t.lot_no, t.expiry_date, %s
                 from inventory_balances b
@@ -343,6 +345,8 @@ public class AllocationService {
                 where b.warehouse_id = ? and b.product_id = ? and b.status = 'AVAILABLE'
                   and %s > 0
                   and l.status = 'AVAILABLE' and z.zone_type in ('PICKING', 'STORAGE')
+                  and (not ? or not exists (select 1 from tasks ct where ct.task_type = 'COUNT' and ct.from_location_id = l.id
+                                            and ct.status in ('PENDING', 'ASSIGNED', 'IN_PROGRESS')))
                   and (b.lot_id is null or (t.status = 'ACTIVE' and (t.expiry_date is null or t.expiry_date >= ?)))
                   and b.id <> all(?)
                   and (?::bigint is null or z.id = ?::bigint)
@@ -357,6 +361,7 @@ public class AllocationService {
             int i = 1;
             ps.setLong(i++, warehouseId);
             ps.setLong(i++, productId);
+            ps.setBoolean(i++, frozen);
             ps.setDate(i++, Date.valueOf(policy.minExpiry()));
             ps.setArray(i++, con.createArrayOf("bigint", exclude.toArray()));
             ps.setObject(i++, policy.sourceZoneId(), java.sql.Types.BIGINT);

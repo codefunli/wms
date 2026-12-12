@@ -41,7 +41,11 @@ public class InventoryController {
     private final InventoryService inventory;
     private final TxRetry tx;
 
-    public InventoryController(InventoryQueryService queries, InventoryService inventory, TxRetry tx) {
+    private final com.wms.inventory.service.StockAlertService alerts;
+
+    public InventoryController(InventoryQueryService queries, InventoryService inventory, TxRetry tx,
+                               com.wms.inventory.service.StockAlertService alerts) {
+        this.alerts = alerts;
         this.queries = queries;
         this.inventory = inventory;
         this.tx = tx;
@@ -108,5 +112,13 @@ public class InventoryController {
         StockKey from = new StockKey(r.warehouseId(), r.locationId(), r.productId(), r.lotId(), r.fromStatus());
         return tx.run(() -> TxnResponse.of(inventory.move(from, from.withStatus(r.toStatus()), r.qty(), false,
                 TxnType.STATUS_CHANGE, DocRef.reason(r.reasonCode()))));
+    }
+
+    @GetMapping("/alerts")
+    @PreAuthorize("hasAuthority('INVENTORY_VIEW')")
+    public List<CountDtos.StockAlert> alerts(@RequestParam Long warehouseId,
+                                             @RequestParam com.wms.inventory.service.StockAlertService.AlertType type,
+                                             @RequestParam(required = false) @jakarta.validation.constraints.Min(1) Integer days) {
+        return alerts.alerts(warehouseId, type, days);
     }
 }

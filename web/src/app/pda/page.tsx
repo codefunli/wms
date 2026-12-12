@@ -10,6 +10,7 @@ import { api, errorText, type PageResponse } from "@/lib/api";
 import { getUser } from "@/lib/session";
 import type { Receipt, Task } from "@/lib/types";
 import { useWarehouseId } from "@/lib/warehouse";
+import { taskHref } from "@/lib/task-route";
 
 /** PDA home: function tiles with pending counts and a big "Get next task" button. */
 export default function PdaHome() {
@@ -39,6 +40,12 @@ export default function PdaHome() {
     refetchInterval: 20_000,
     queryFn: () => api<PageResponse<Task>>(`/tasks?warehouseId=${wh}&taskType=PICK&status=PENDING&size=1`),
   });
+  const { data: countTasks } = useQuery({
+    queryKey: ["tasks", "pda-count", wh],
+    enabled: !!wh && perms.includes("TASK_VIEW"),
+    refetchInterval: 20_000,
+    queryFn: () => api<PageResponse<Task>>(`/tasks?warehouseId=${wh}&taskType=COUNT&status=PENDING&size=1`),
+  });
   const { data: mine } = useQuery({
     queryKey: ["tasks", "my"],
     enabled: perms.includes("TASK_EXECUTE"),
@@ -55,7 +62,7 @@ export default function PdaHome() {
         setError(t("noTask"));
       } else {
         feedback(true);
-        router.push(res.taskType === "PICK" ? `/pda/pick/${res.id}` : `/pda/tasks/${res.id}`);
+        router.push(taskHref(res));
       }
     } catch (e) {
       setError(errorText(e, tc("error")));
@@ -68,7 +75,8 @@ export default function PdaHome() {
     { key: "receive", href: "/pda/receive", count: open?.totalElements, ready: perms.includes("INBOUND_RECEIVE") },
     { key: "putaway", href: "/pda/putaway", count: putaway?.totalElements, ready: perms.includes("TASK_EXECUTE") },
     { key: "pick", href: "/pda/pick", count: picks?.totalElements, ready: perms.includes("TASK_EXECUTE") },
-    { key: "pack", ready: false }, { key: "count", ready: false },
+    { key: "pack", ready: false },
+    { key: "count", href: "/pda/count", count: countTasks?.totalElements, ready: perms.includes("COUNT_EXECUTE") },
     { key: "move", ready: false }, { key: "replenish", ready: false }, { key: "lookup", ready: false },
   ];
 
@@ -100,7 +108,7 @@ export default function PdaHome() {
           <h2 className="mb-2 text-sm font-semibold uppercase text-slate-500">{t("myTasks")}</h2>
           <div className="space-y-2">
             {mine.map((k) => (
-              <Link key={k.id} href={k.taskType === "PICK" ? `/pda/pick/${k.id}` : `/pda/tasks/${k.id}`} className="block rounded-xl bg-white p-3 shadow-sm">
+              <Link key={k.id} href={taskHref(k)} className="block rounded-xl bg-white p-3 shadow-sm">
                 <div className="flex justify-between text-sm text-slate-500"><span>{k.taskNo}</span><span>{k.taskType}</span></div>
                 <div className="font-medium">{k.sku} · {k.productName}</div>
                 <div className="text-sm">{k.fromLocationCode} → <b className="font-mono">{k.toLocationCode ?? "?"}</b> · {k.qty - k.doneQty} {k.uomCode}</div>

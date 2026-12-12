@@ -6,9 +6,9 @@ import { useEnumLabel } from "@/lib/enums";
 const GROUPS: Record<string, string> = {
   DRAFT: "gray", PENDING: "gray", PLANNED: "gray",
   CONFIRMED: "blue", ALLOCATED: "blue", ASSIGNED: "blue", RELEASED: "blue", PENDING_APPROVAL: "blue",
-  RECEIVING: "amber", PICKING: "amber", IN_PROGRESS: "amber", PACKING: "amber", REVIEW: "amber", QUARANTINE: "amber", HOLD: "amber",
+  RECEIVING: "amber", PICKING: "amber", IN_PROGRESS: "amber", PACKING: "amber", REVIEW: "amber", QUARANTINE: "amber", HOLD: "amber", RECOUNT: "amber",
   RECEIVED: "green", PICKED: "green", PACKED: "green", SHIPPED: "green", DELIVERED: "green", COMPLETED: "green", DONE: "green",
-  APPROVED: "green", AVAILABLE: "green", PASSED: "green",
+  APPROVED: "green", COUNTED: "green", AVAILABLE: "green", PASSED: "green",
   CANCELLED: "red", REJECTED: "red", DAMAGED: "red", EXPIRED: "red", BLOCKED: "red", FAILED: "red",
 };
 const STYLES: Record<string, string> = {

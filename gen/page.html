@@ -274,8 +274,15 @@ warehouse_id|bigint|NN FK:warehouses|
 count_type|varchar(20)|NN|FULL, CYCLE, SPOT
 blind|boolean|NN|Kiểm mù: không hiện số trên hệ thống|default true
 status|varchar(20)|NN|DRAFT, IN_PROGRESS, REVIEW, COMPLETED, CANCELLED|default 'DRAFT'
+zone_id|bigint|FK:zones|Phạm vi: chỉ một khu
+location_id|bigint|FK:locations|Phạm vi: một vị trí (kiểm đột xuất)
+product_id|bigint|FK:products|Phạm vi: một sản phẩm
+abc_class|char(1)||A, B, C — phạm vi kiểm xoay vòng theo nhóm ABC
+max_locations|integer||Kiểm xoay vòng: số vị trí tối đa, ưu tiên vị trí lâu chưa kiểm nhất
 scheduled_date|date||
+started_at|timestamptz||Thời điểm chụp số tồn
 completed_at|timestamptz||
+note|text||
 version|bigint|NN|@Version (optimistic lock)|default 0`);
 t('cycle_count_lines','inv','Dòng kiểm kê theo vị trí, sản phẩm và lô.',`
 cycle_count_id|bigint|NN FK:cycle_counts|
@@ -286,16 +293,18 @@ system_qty|numeric(18,3)|NN|Chụp lại số tồn lúc bắt đầu kiểm
 counted_qty|numeric(18,3)||
 diff_qty|numeric(18,3)||counted − system
 status|varchar(20)|NN|PENDING, COUNTED, RECOUNT|default 'PENDING'
+recount_no|integer|NN|Số lần đã đếm lại|default 0
 counted_by|bigint|FK:users|
-counted_at|timestamptz||`,{i:['cycle_count_id']});
+counted_at|timestamptz||`,{i:['cycle_count_id','location_id']});
 t('stock_adjustments','inv','Phiếu điều chỉnh tồn; cần duyệt trước khi ghi sổ.',`
 adj_no|varchar(30)|NN UQ|
 warehouse_id|bigint|NN FK:warehouses|
-reason_code|varchar(30)|NN|DAMAGE, LOSS, FOUND, COUNT_DIFF, EXPIRED
+reason_code|varchar(30)|NN|COUNT_DIFF, DAMAGE, LOSS, FOUND, EXPIRED, DATA_ERROR — lý do điều chỉnh
 cycle_count_id|bigint|FK:cycle_counts|Nếu phát sinh từ kiểm kê
 status|varchar(20)|NN|DRAFT, PENDING_APPROVAL, APPROVED, REJECTED|default 'DRAFT'
 approved_by|bigint|FK:users|
 approved_at|timestamptz||
+reject_reason|varchar(255)||Lý do từ chối
 note|text||
 version|bigint|NN|@Version (optimistic lock)|default 0`);
 t('stock_adjustment_lines','inv','Dòng điều chỉnh.',`

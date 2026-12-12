@@ -223,7 +223,7 @@ class WarehouseFeaturesApiTest {
 
     long zone(String type) {
         return jdbc.queryForObject("insert into zones (warehouse_id, code, zone_type) values (?, ?, ?) returning id",
-                Long.class, wh, type + n, type);
+                Long.class, wh, type.substring(0, 3) + n, type);
     }
 
     long location(long zoneId, String code, Integer pickSequence) {
