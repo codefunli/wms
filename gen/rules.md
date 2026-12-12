@@ -381,10 +381,32 @@ sequenceDiagram
 
 ### 8.11. Bổ sung hàng cho khu soạn hàng
 
-1. Job chạy mỗi `{replenish.intervalMinutes}` phút (mặc định 30) và sau mỗi lần phát hành đợt soạn hàng.
-2. Với mỗi sản phẩm có tồn ở khu `PICKING`: nếu tồn khả dụng ở khu `PICKING` < `min_stock`, sinh tác vụ `REPLENISH` lấy từ khu `STORAGE` theo FEFO/FIFO, đưa về vị trí `PICKING` đang chứa sản phẩm đó, số lượng = `max_stock` − tồn hiện tại (làm tròn lên theo thùng nếu có đơn vị thùng).
-3. Không sinh trùng: bỏ qua nếu đã có tác vụ `REPLENISH` chưa xong cho cùng sản phẩm và vị trí.
-4. Bảng `pick_faces` khai báo vị trí cố định của từng sản phẩm (`min_qty`, `max_qty`, `priority`). Luật cất hàng `FIXED_LOCATION` dùng bảng này và không cất vượt `max_qty`; job bổ sung sẽ dùng `min_qty` / `max_qty` của vị trí thay cho `min_stock` / `max_stock` của sản phẩm.
+Vị trí cố định (pick face, bảng `pick_faces`) là nơi soạn hàng nhanh của một sản phẩm. Khi nó vơi, hệ thống sinh tác vụ `REPLENISH` mang hàng từ khu lưu trữ ra.
+
+**Khi nào kiểm tra.**
+
+- Định kỳ mỗi `{replenish.intervalMinutes}` phút cho từng kho (mặc định 30; `0` tắt kiểm tra định kỳ).
+- Ngay sau khi phát hành đợt soạn hoặc đơn: phân bổ đã giữ hàng ở vị trí cố định nên tồn khả dụng giảm.
+- Ngay sau khi xong một tác vụ `PICK` lấy từ vị trí cố định (chỉ kiểm tra vị trí đó).
+- Bấm tay trên màn hình Bổ sung hàng (`POST /tasks/replenishment/generate`).
+
+Hai lần chạy cùng một kho không chồng nhau (khóa theo kho trong transaction). Kiểm tra sau phát hành và sau soạn chạy sau khi giao dịch của người dùng đã ghi xong; nếu lỗi chỉ ghi log, không làm hỏng thao tác của người dùng.
+
+**Ngưỡng.** Mức tối thiểu / tối đa lấy từ `pick_faces.min_qty` / `max_qty`; vị trí cố định không khai báo thì dùng `products.min_stock` / `max_stock`. Thiếu một trong hai mức, sản phẩm ngừng dùng hoặc vị trí bị khóa thì bỏ qua.
+
+**Cách tính.**
+
+1. Mức hiện tại = tồn khả dụng (`AVAILABLE`, trừ phần đã giữ) ở vị trí cố định + **hàng đang mang tới** (phần chưa xong của các tác vụ `REPLENISH` chưa đóng tới vị trí đó). Nhờ vậy không sinh trùng tác vụ.
+2. Mức hiện tại ≥ tối thiểu → không làm gì. Ngược lại cần bổ sung = tối đa − mức hiện tại.
+3. Nếu `{replenish.roundToCase}` bật (mặc định) và sản phẩm có đơn vị quy đổi > 1: **làm tròn xuống** theo đơn vị lớn nhất (thùng) để không phải xé thùng và không vượt tối đa; chỗ trống chưa đủ một thùng thì lấy lẻ.
+4. Nguồn: tồn `AVAILABLE` ở khu `STORAGE`, vị trí không khóa, không phải vị trí cố định khác; lô `HOLD`, `EXPIRED` hoặc đã quá hạn không dùng. Thứ tự: hạn dùng sớm trước (FEFO), rồi lô cũ trước, rồi thứ tự đi soạn. Một tác vụ cho mỗi dòng tồn nguồn cho đến khi đủ.
+5. Tác vụ: `from` = vị trí nguồn, `to` = vị trí cố định, lô của dòng nguồn, `ref_type = PICK_FACE`, `ref_id` = id vị trí cố định. Ưu tiên **2 (gấp)** khi vị trí cố định đã hết hàng khả dụng, ngược lại 4 (trước cất hàng là 5).
+6. **Giữ hàng nguồn** ngay khi sinh tác vụ (`qty_reserved` tăng) để phân bổ xuất không lấy mất.
+7. Khu lưu trữ không đủ hàng → báo **thiếu** (sản phẩm, vị trí cố định, số thiếu) trên màn hình, không sinh tác vụ cho phần thiếu.
+
+**Thực hiện trên PDA** (`/pda/replenish/[id]`): quét vị trí nguồn → quét hàng (sai sản phẩm / sai lô bị chặn) → quét vị trí cố định → xác nhận số lượng. Máy chủ kiểm tra lại: vị trí quét phải là vị trí cố định của tác vụ (`WRONG_LOCATION`), barcode đúng sản phẩm (`WRONG_PRODUCT`), lô đúng lô của tác vụ (`WRONG_LOT`, không cho đổi lô). Khi xác nhận, phần giữ ở nguồn được trả và hàng chuyển sang vị trí cố định trong cùng giao dịch `MOVE`; làm từng phần được. **Hủy** tác vụ (chưa làm phần nào) trả lại phần đã giữ ở nguồn.
+
+Luật cất hàng `FIXED_LOCATION` cũng dùng bảng `pick_faces` và không cất vượt `max_qty` (mục 8.4).
 
 ### 8.12. Job định kỳ
 
@@ -393,7 +415,7 @@ sequenceDiagram
 | Đối soát tồn | 01:00 hằng ngày | So sánh sổ giao dịch với bảng tồn và reservation với `qty_reserved` (truy vấn bên dưới). **Chỉ báo cáo cho ADMIN, không tự sửa** |
 | Hết hạn lô | 00:15 hằng ngày | Lô có `expiry_date < hôm nay` → `EXPIRED`; tồn của lô chuyển `AVAILABLE` → `HOLD` (giao dịch `STATUS_CHANGE`) |
 | Cảnh báo | 07:00 hằng ngày | Sắp hết hạn trong `{alert.expiringDays}` ngày; tồn dưới `min_stock`; không xuất trong `{alert.slowMovingDays}` ngày. Đẩy qua WebSocket và dashboard |
-| Bổ sung hàng | Mỗi 30 phút | Mục 8.11 |
+| Bổ sung hàng | Mỗi phút xét từng kho; chạy khi đã qua `{replenish.intervalMinutes}` phút từ lần trước | Mục 8.11 |
 | Phân loại ABC | 01:30 hằng ngày (`wms.abc.cron`) | Tính lại nhóm A/B/C cho mọi kho đang hoạt động (mục 8.4) |
 | Dọn Idempotency-Key | Redis tự hết hạn sau 24 giờ | — |
 | Dọn dòng tồn bằng 0 | Hằng tháng | Xóa dòng `qty_on_hand = 0`, `qty_reserved = 0`, không reservation nào trỏ tới |
@@ -466,6 +488,8 @@ Giá trị chung có `warehouse_id = NULL`; dòng có `warehouse_id` ghi đè ch
 | `count.spotOnShortPick` | boolean | true | Tự lập phiếu kiểm đột xuất khi báo thiếu hàng |
 | `alert.expiringDays` | number | 60 | Cảnh báo hàng sắp hết hạn |
 | `alert.slowMovingDays` | number | 90 | Cảnh báo hàng chậm luân chuyển |
+| `replenish.intervalMinutes` | number | 30 | Chu kỳ kiểm tra bổ sung hàng; 0 tắt kiểm tra định kỳ (mục 8.11) |
+| `replenish.roundToCase` | boolean | true | Bổ sung theo thùng nguyên (mục 8.11) |
 | `auth.maxFailedLogins` | number | 5 | Sai mật khẩu liên tiếp bao nhiêu lần thì khóa tài khoản (chỉ giá trị chung) |
 | `auth.passwordMinLength` | number | 8 | Độ dài mật khẩu tối thiểu (chỉ giá trị chung) |
 

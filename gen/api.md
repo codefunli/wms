@@ -250,8 +250,9 @@ Quy tắc phân quyền, khóa tài khoản và thu hồi phiên ở mục 8.19.
 | POST | `/tasks/{id}/confirm` | **Xác nhận** sau khi quét vị trí, sản phẩm, lô, số lượng; làm từng phần được | `TASK_EXECUTE` | TSK-03, IN-06, OUT-04 |
 | POST | `/tasks/{id}/short` | Báo thiếu hàng ở vị trí (tác vụ `PICK`): hệ thống phân bổ lại hoặc báo quản lý | `TASK_EXECUTE` | OUT-05 |
 | POST | `/tasks/{id}/release` | Trả tác vụ về hàng đợi | `TASK_EXECUTE` | TSK-02 |
-| POST | `/tasks/{id}/cancel` | Hủy tác vụ | `TASK_ASSIGN` | TSK-01 |
-| POST | `/tasks/replenishment/generate` | Sinh tác vụ bổ sung hàng cho khu soạn hàng (job định kỳ cũng gọi) | `TASK_ASSIGN` | TSK-04 |
+| POST | `/tasks/{id}/cancel` | Hủy tác vụ (chưa làm phần nào); tác vụ `REPLENISH` trả lại hàng đã giữ ở nguồn | `TASK_ASSIGN` | TSK-01 |
+| GET | `/tasks/replenishment?warehouseId=` | Mức tồn các vị trí cố định: tối thiểu, tối đa, khả dụng, đang mang tới, dưới mức tối thiểu hay không | `TASK_VIEW` | TSK-04 |
+| POST | `/tasks/replenishment/generate?warehouseId=&locationId=` | Kiểm tra ngay và sinh tác vụ bổ sung (mục 8.11); trả `{checked, created[], shortfalls[]}` | `TASK_ASSIGN` | TSK-04 |
 
 #### 7.4.7. Báo cáo và hệ thống
 

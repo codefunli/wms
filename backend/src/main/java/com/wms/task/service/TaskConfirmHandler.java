@@ -14,4 +14,8 @@ public interface TaskConfirmHandler {
     boolean supports(TaskType type);
 
     WarehouseTask confirm(WarehouseTask task, ConfirmRequest request);
+
+    /** Called when a task of this type is cancelled before any of it was done (e.g. to release reserved stock). */
+    default void cancelled(WarehouseTask task) {
+    }
 }

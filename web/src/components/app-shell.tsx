@@ -31,7 +31,10 @@ const MENU: Group[] = [
     { key: "counts", href: "/inventory/counts", perm: "COUNT_VIEW", ready: true },
     { key: "adjustments", href: "/inventory/adjustments", perm: "INVENTORY_VIEW", ready: true },
   ] },
-  { key: "tasks", items: [{ key: "taskBoard", href: "/tasks", perm: "TASK_VIEW", ready: true }] },
+  { key: "tasks", items: [
+    { key: "taskBoard", href: "/tasks", perm: "TASK_VIEW", ready: true },
+    { key: "replenishment", href: "/tasks/replenishment", perm: "TASK_VIEW", ready: true },
+  ] },
   { key: "master", items: [
     { key: "products", href: "/master/products", perm: "MASTER_VIEW", ready: true },
     { key: "catalogs", href: "/master/catalogs", perm: "MASTER_VIEW", ready: true },
@@ -57,6 +60,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const [user, setUser] = useState<Me | null>(null);
   const warehouseId = useWarehouseId();
+  // The deepest menu entry that contains the current page is the active one (/tasks vs /tasks/replenishment)
+  const activeHref = MENU.flatMap((g) => g.items.map((i) => i.href))
+    .filter((h) => pathname === h || pathname.startsWith(h + "/"))
+    .sort((x, y) => y.length - x.length)[0];
 
   useEffect(() => {
     const u = getUser();
@@ -86,7 +93,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   <Link
                     key={i.key}
                     href={i.href}
-                    className={`mt-1 block rounded px-2 py-1.5 text-sm ${pathname === i.href || pathname.startsWith(i.href + "/") ? "bg-slate-900 text-white" : "text-slate-700 hover:bg-slate-100"}`}
+                    className={`mt-1 block rounded px-2 py-1.5 text-sm ${i.href === activeHref ? "bg-slate-900 text-white" : "text-slate-700 hover:bg-slate-100"}`}
                   >
                     {t(`nav.${i.key}`)}
                   </Link>

@@ -66,7 +66,8 @@
     "changePassword": "Đổi mật khẩu",
     "catalogs": "Danh mục và đơn vị",
     "lots": "Lô hàng",
-    "warehouses": "Kho và khu"
+    "warehouses": "Kho và khu",
+    "replenishment": "Bổ sung hàng"
   },
   "login": {
     "title": "Đăng nhập",
@@ -443,7 +444,13 @@
     "returnNone": "Không có phiếu trả hàng chờ nhận.",
     "returnUnplanned": "Hàng này không có trong yêu cầu trả; đã ghi thành dòng mới.",
     "returnOver": "Đã nhận nhiều hơn số khách báo.",
-    "returnScanNo": "Quét hoặc gõ số phiếu trả hàng"
+    "returnScanNo": "Quét hoặc gõ số phiếu trả hàng",
+    "urgent": "Gấp",
+    "replenishTitle": "Bổ sung hàng",
+    "stepFace": "Đến vị trí soạn hàng và quét mã",
+    "wrongFace": "Sai vị trí: cần bổ sung vào {expected}.",
+    "replenishDone": "Đã bổ sung vào {code}.",
+    "nextReplenish": "Tác vụ bổ sung tiếp theo"
   },
   "strategy": {
     "title": "Chiến lược kho",
@@ -938,5 +945,25 @@
     "daysLeft": "còn {days} ngày",
     "expiredDays": "quá hạn {days} ngày",
     "holdHelp": "Tạm giữ: lô vẫn ở vị trí nhưng không được phân bổ cho đơn xuất cho tới khi chuyển lại Đang hoạt động."
+  },
+  "replenish": {
+    "title": "Bổ sung hàng cho khu soạn",
+    "intro": "Vị trí cố định có tồn khả dụng cộng hàng đang được mang tới thấp hơn mức tối thiểu sẽ được bổ sung từ khu lưu trữ, lô hết hạn sớm trước, tới mức tối đa. Hệ thống tự kiểm tra định kỳ, sau mỗi lần phát hành đợt soạn và sau mỗi lần soạn từ vị trí cố định.",
+    "generate": "Kiểm tra và tạo tác vụ ngay",
+    "resultSummary": "Đã kiểm tra {checked} vị trí cố định, tạo {created} tác vụ.",
+    "urgent": "Gấp",
+    "shortfalls": "Không đủ hàng trong khu lưu trữ để bổ sung:",
+    "missing": "thiếu {qty}",
+    "onlyLow": "Chỉ vị trí dưới mức tối thiểu ({count})",
+    "manageFaces": "Khai báo vị trí cố định",
+    "face": "Vị trí cố định",
+    "level": "Mức tồn",
+    "available": "Khả dụng",
+    "inbound": "Đang mang tới",
+    "min": "Tối thiểu",
+    "max": "Tối đa",
+    "belowMin": "Dưới mức tối thiểu",
+    "noFaces": "Kho chưa có vị trí cố định có mức tối thiểu và tối đa.",
+    "legend": "Thanh mức tồn: xanh lá/đỏ là tồn khả dụng, xanh nhạt là hàng đang mang tới, vạch đen là mức tối thiểu; cả thanh là mức tối đa."
   }
 }

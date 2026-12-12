@@ -66,7 +66,8 @@
     "changePassword": "Change password",
     "catalogs": "Categories and units",
     "lots": "Lots",
-    "warehouses": "Warehouses and zones"
+    "warehouses": "Warehouses and zones",
+    "replenishment": "Replenishment"
   },
   "login": {
     "title": "Sign in",
@@ -443,7 +444,13 @@
     "returnNone": "No returns waiting to be received.",
     "returnUnplanned": "This item was not on the request; it was added as a new line.",
     "returnOver": "More received than the customer reported.",
-    "returnScanNo": "Scan or type the return number"
+    "returnScanNo": "Scan or type the return number",
+    "urgent": "Urgent",
+    "replenishTitle": "Replenishment",
+    "stepFace": "Go to the pick face and scan it",
+    "wrongFace": "Wrong location: replenish {expected}.",
+    "replenishDone": "Replenished {code}.",
+    "nextReplenish": "Next replenishment"
   },
   "strategy": {
     "title": "Warehouse strategies",
@@ -938,5 +945,25 @@
     "daysLeft": "{days} days left",
     "expiredDays": "expired {days} days ago",
     "holdHelp": "Hold: the lot stays in place but is not allocated to orders until set back to Active."
+  },
+  "replenish": {
+    "title": "Pick face replenishment",
+    "intro": "Pick faces whose available stock plus stock on its way is below their minimum are refilled from storage, earliest expiry first, up to their maximum. Checks run periodically, after each wave release and after each pick from a pick face.",
+    "generate": "Check and create tasks now",
+    "resultSummary": "Checked {checked} pick faces, created {created} tasks.",
+    "urgent": "Urgent",
+    "shortfalls": "Not enough storage stock to replenish:",
+    "missing": "{qty} missing",
+    "onlyLow": "Below minimum only ({count})",
+    "manageFaces": "Set up pick faces",
+    "face": "Pick face",
+    "level": "Level",
+    "available": "Available",
+    "inbound": "On its way",
+    "min": "Min",
+    "max": "Max",
+    "belowMin": "Below minimum",
+    "noFaces": "No pick faces with a minimum and maximum in this warehouse.",
+    "legend": "Level bar: green/red is available stock, light blue is stock on its way, the dark tick is the minimum; the full bar is the maximum."
   }
 }

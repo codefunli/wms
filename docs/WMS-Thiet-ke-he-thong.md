@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Phiên bản** | 0.18 |
+| **Phiên bản** | 0.19 |
 | **Cập nhật** | 12/12/2026 |
 | **Công nghệ** | Backend Spring Boot 3 (Java 21) · Frontend Next.js 15 · PostgreSQL 15+ |
 | **Trạng thái** | Đang triển khai. Đã xong: thiết kế, khung dự án, dữ liệu gốc, InventoryService, nhập kho (API và giao diện web + PDA), phân loại ABC, in nhãn GS1-128, chống gửi trùng, xuất kho (phân bổ, đợt soạn, soạn hàng, đóng gói, giao hàng; giao diện web + PDA). Tiếp theo: tồn kho, kiểm kê và điều chỉnh |
@@ -1510,8 +1510,9 @@ Quy tắc phân quyền, khóa tài khoản và thu hồi phiên ở mục 8.19.
 | POST | `/tasks/{id}/confirm` | **Xác nhận** sau khi quét vị trí, sản phẩm, lô, số lượng; làm từng phần được | `TASK_EXECUTE` | TSK-03, IN-06, OUT-04 |
 | POST | `/tasks/{id}/short` | Báo thiếu hàng ở vị trí (tác vụ `PICK`): hệ thống phân bổ lại hoặc báo quản lý | `TASK_EXECUTE` | OUT-05 |
 | POST | `/tasks/{id}/release` | Trả tác vụ về hàng đợi | `TASK_EXECUTE` | TSK-02 |
-| POST | `/tasks/{id}/cancel` | Hủy tác vụ | `TASK_ASSIGN` | TSK-01 |
-| POST | `/tasks/replenishment/generate` | Sinh tác vụ bổ sung hàng cho khu soạn hàng (job định kỳ cũng gọi) | `TASK_ASSIGN` | TSK-04 |
+| POST | `/tasks/{id}/cancel` | Hủy tác vụ (chưa làm phần nào); tác vụ `REPLENISH` trả lại hàng đã giữ ở nguồn | `TASK_ASSIGN` | TSK-01 |
+| GET | `/tasks/replenishment?warehouseId=` | Mức tồn các vị trí cố định: tối thiểu, tối đa, khả dụng, đang mang tới, dưới mức tối thiểu hay không | `TASK_VIEW` | TSK-04 |
+| POST | `/tasks/replenishment/generate?warehouseId=&locationId=` | Kiểm tra ngay và sinh tác vụ bổ sung (mục 8.11); trả `{checked, created[], shortfalls[]}` | `TASK_ASSIGN` | TSK-04 |
 
 #### 7.4.7. Báo cáo và hệ thống
 
@@ -2180,10 +2181,32 @@ sequenceDiagram
 
 ### 8.11. Bổ sung hàng cho khu soạn hàng
 
-1. Job chạy mỗi `{replenish.intervalMinutes}` phút (mặc định 30) và sau mỗi lần phát hành đợt soạn hàng.
-2. Với mỗi sản phẩm có tồn ở khu `PICKING`: nếu tồn khả dụng ở khu `PICKING` < `min_stock`, sinh tác vụ `REPLENISH` lấy từ khu `STORAGE` theo FEFO/FIFO, đưa về vị trí `PICKING` đang chứa sản phẩm đó, số lượng = `max_stock` − tồn hiện tại (làm tròn lên theo thùng nếu có đơn vị thùng).
-3. Không sinh trùng: bỏ qua nếu đã có tác vụ `REPLENISH` chưa xong cho cùng sản phẩm và vị trí.
-4. Bảng `pick_faces` khai báo vị trí cố định của từng sản phẩm (`min_qty`, `max_qty`, `priority`). Luật cất hàng `FIXED_LOCATION` dùng bảng này và không cất vượt `max_qty`; job bổ sung sẽ dùng `min_qty` / `max_qty` của vị trí thay cho `min_stock` / `max_stock` của sản phẩm.
+Vị trí cố định (pick face, bảng `pick_faces`) là nơi soạn hàng nhanh của một sản phẩm. Khi nó vơi, hệ thống sinh tác vụ `REPLENISH` mang hàng từ khu lưu trữ ra.
+
+**Khi nào kiểm tra.**
+
+- Định kỳ mỗi `{replenish.intervalMinutes}` phút cho từng kho (mặc định 30; `0` tắt kiểm tra định kỳ).
+- Ngay sau khi phát hành đợt soạn hoặc đơn: phân bổ đã giữ hàng ở vị trí cố định nên tồn khả dụng giảm.
+- Ngay sau khi xong một tác vụ `PICK` lấy từ vị trí cố định (chỉ kiểm tra vị trí đó).
+- Bấm tay trên màn hình Bổ sung hàng (`POST /tasks/replenishment/generate`).
+
+Hai lần chạy cùng một kho không chồng nhau (khóa theo kho trong transaction). Kiểm tra sau phát hành và sau soạn chạy sau khi giao dịch của người dùng đã ghi xong; nếu lỗi chỉ ghi log, không làm hỏng thao tác của người dùng.
+
+**Ngưỡng.** Mức tối thiểu / tối đa lấy từ `pick_faces.min_qty` / `max_qty`; vị trí cố định không khai báo thì dùng `products.min_stock` / `max_stock`. Thiếu một trong hai mức, sản phẩm ngừng dùng hoặc vị trí bị khóa thì bỏ qua.
+
+**Cách tính.**
+
+1. Mức hiện tại = tồn khả dụng (`AVAILABLE`, trừ phần đã giữ) ở vị trí cố định + **hàng đang mang tới** (phần chưa xong của các tác vụ `REPLENISH` chưa đóng tới vị trí đó). Nhờ vậy không sinh trùng tác vụ.
+2. Mức hiện tại ≥ tối thiểu → không làm gì. Ngược lại cần bổ sung = tối đa − mức hiện tại.
+3. Nếu `{replenish.roundToCase}` bật (mặc định) và sản phẩm có đơn vị quy đổi > 1: **làm tròn xuống** theo đơn vị lớn nhất (thùng) để không phải xé thùng và không vượt tối đa; chỗ trống chưa đủ một thùng thì lấy lẻ.
+4. Nguồn: tồn `AVAILABLE` ở khu `STORAGE`, vị trí không khóa, không phải vị trí cố định khác; lô `HOLD`, `EXPIRED` hoặc đã quá hạn không dùng. Thứ tự: hạn dùng sớm trước (FEFO), rồi lô cũ trước, rồi thứ tự đi soạn. Một tác vụ cho mỗi dòng tồn nguồn cho đến khi đủ.
+5. Tác vụ: `from` = vị trí nguồn, `to` = vị trí cố định, lô của dòng nguồn, `ref_type = PICK_FACE`, `ref_id` = id vị trí cố định. Ưu tiên **2 (gấp)** khi vị trí cố định đã hết hàng khả dụng, ngược lại 4 (trước cất hàng là 5).
+6. **Giữ hàng nguồn** ngay khi sinh tác vụ (`qty_reserved` tăng) để phân bổ xuất không lấy mất.
+7. Khu lưu trữ không đủ hàng → báo **thiếu** (sản phẩm, vị trí cố định, số thiếu) trên màn hình, không sinh tác vụ cho phần thiếu.
+
+**Thực hiện trên PDA** (`/pda/replenish/[id]`): quét vị trí nguồn → quét hàng (sai sản phẩm / sai lô bị chặn) → quét vị trí cố định → xác nhận số lượng. Máy chủ kiểm tra lại: vị trí quét phải là vị trí cố định của tác vụ (`WRONG_LOCATION`), barcode đúng sản phẩm (`WRONG_PRODUCT`), lô đúng lô của tác vụ (`WRONG_LOT`, không cho đổi lô). Khi xác nhận, phần giữ ở nguồn được trả và hàng chuyển sang vị trí cố định trong cùng giao dịch `MOVE`; làm từng phần được. **Hủy** tác vụ (chưa làm phần nào) trả lại phần đã giữ ở nguồn.
+
+Luật cất hàng `FIXED_LOCATION` cũng dùng bảng `pick_faces` và không cất vượt `max_qty` (mục 8.4).
 
 ### 8.12. Job định kỳ
 
@@ -2192,7 +2215,7 @@ sequenceDiagram
 | Đối soát tồn | 01:00 hằng ngày | So sánh sổ giao dịch với bảng tồn và reservation với `qty_reserved` (truy vấn bên dưới). **Chỉ báo cáo cho ADMIN, không tự sửa** |
 | Hết hạn lô | 00:15 hằng ngày | Lô có `expiry_date < hôm nay` → `EXPIRED`; tồn của lô chuyển `AVAILABLE` → `HOLD` (giao dịch `STATUS_CHANGE`) |
 | Cảnh báo | 07:00 hằng ngày | Sắp hết hạn trong `{alert.expiringDays}` ngày; tồn dưới `min_stock`; không xuất trong `{alert.slowMovingDays}` ngày. Đẩy qua WebSocket và dashboard |
-| Bổ sung hàng | Mỗi 30 phút | Mục 8.11 |
+| Bổ sung hàng | Mỗi phút xét từng kho; chạy khi đã qua `{replenish.intervalMinutes}` phút từ lần trước | Mục 8.11 |
 | Phân loại ABC | 01:30 hằng ngày (`wms.abc.cron`) | Tính lại nhóm A/B/C cho mọi kho đang hoạt động (mục 8.4) |
 | Dọn Idempotency-Key | Redis tự hết hạn sau 24 giờ | — |
 | Dọn dòng tồn bằng 0 | Hằng tháng | Xóa dòng `qty_on_hand = 0`, `qty_reserved = 0`, không reservation nào trỏ tới |
@@ -2265,6 +2288,8 @@ Giá trị chung có `warehouse_id = NULL`; dòng có `warehouse_id` ghi đè ch
 | `count.spotOnShortPick` | boolean | true | Tự lập phiếu kiểm đột xuất khi báo thiếu hàng |
 | `alert.expiringDays` | number | 60 | Cảnh báo hàng sắp hết hạn |
 | `alert.slowMovingDays` | number | 90 | Cảnh báo hàng chậm luân chuyển |
+| `replenish.intervalMinutes` | number | 30 | Chu kỳ kiểm tra bổ sung hàng; 0 tắt kiểm tra định kỳ (mục 8.11) |
+| `replenish.roundToCase` | boolean | true | Bổ sung theo thùng nguyên (mục 8.11) |
 | `auth.maxFailedLogins` | number | 5 | Sai mật khẩu liên tiếp bao nhiêu lần thì khóa tài khoản (chỉ giá trị chung) |
 | `auth.passwordMinLength` | number | 8 | Độ dài mật khẩu tối thiểu (chỉ giá trị chung) |
 
@@ -2505,6 +2530,8 @@ Sau khi đăng nhập, người dùng có vai trò `PICKER` được đưa thẳ
 | `/inventory/counts`, `/[id]` | Kiểm kê: lập phiếu, theo dõi, duyệt chênh lệch | `COUNT_VIEW` | `/cycle-counts` | INV-06 |
 | `/inventory/adjustments`, `/[id]` | Phiếu điều chỉnh, duyệt | `INVENTORY_VIEW` | `/stock-adjustments` | INV-07 |
 | `/tasks` | Điều phối tác vụ (bảng theo khu và nhân viên, cập nhật realtime) | `TASK_VIEW` | `GET /tasks`, WebSocket `/topic/warehouses/{id}/tasks` | TSK-01, TSK-02 |
+| `/tasks/replenishment` | Bổ sung hàng: thanh mức tồn từng vị trí cố định (khả dụng, đang mang tới, vạch tối thiểu), lọc vị trí dưới mức, nút kiểm tra ngay kèm danh sách tác vụ vừa tạo và vị trí thiếu hàng | `TASK_VIEW` (tạo: `TASK_ASSIGN`) | `/tasks/replenishment` | TSK-04 |
+| `/pda/replenish`, `/pda/replenish/[id]` | PDA: hàng đợi bổ sung (gấp trước), 4 bước quét nguồn → hàng → vị trí cố định → số lượng | `TASK_EXECUTE` | `/tasks/{id}/confirm` | TSK-03, TSK-04 |
 | `/master/products` | Sản phẩm: lọc theo danh mục, trạng thái; hộp sửa có thẻ thông tin chung (cờ lô / hạn / serial / QC, kích thước, tồn min–max) và thẻ đơn vị quy đổi; nhập Excel | `MASTER_VIEW` (sửa: `MASTER_EDIT`) | `/products`, `/products/{id}/uoms`, `/products/import` | MD-01…MD-03, MD-07 |
 | `/master/catalogs` | Cây danh mục và đơn vị tính | `MASTER_VIEW` | `/categories`, `/uoms` | MD-02, MD-04 |
 | `/master/lots` | Lô: tìm theo số lô / SKU, lọc hết hạn trước ngày, còn tồn; sửa ngày, tạm giữ | `MASTER_VIEW` (sửa: `INVENTORY_ADJUST`) | `/lots` | IN-03 |
@@ -3660,6 +3687,7 @@ create index ix_audit_logs_created_at_desc on audit_logs (created_at desc);
 | 0.16 | 12/12/2026 | Báo cáo: dashboard kho (tồn, lấp đầy vị trí, việc chờ, xu hướng nhập / xuất 14 ngày); nhập – xuất – tồn theo sản phẩm hoặc danh mục, ABC, sắp hết hạn, chậm luân chuyển, độ chính xác tồn kho, giao hàng đúng hạn, năng suất nhân viên; xuất Excel và PDF; endpoint `GET /reports` (mục 8.18, 7.4.7) |
 | 0.17 | 12/12/2026 | Hệ thống: quản trị người dùng (mật khẩu tạm, bắt đổi mật khẩu, khóa / mở khóa, đặt lại mật khẩu), tự khóa khi sai mật khẩu nhiều lần, thu hồi phiên ngay khi khóa hoặc đổi quyền (`tokens_revoked_at`), vai trò và ma trận quyền, quy tắc không trao quyền vượt quyền mình; màn hình cấu hình theo phạm vi chung / kho; nhật ký thao tác có so sánh trước / sau. Lỗi `WEAK_PASSWORD`, `WRONG_PASSWORD`, `LAST_ADMIN`. Khóa cấu hình `auth.*`; cảnh báo hết hạn / chậm luân chuyển đọc từ cấu hình. Flyway V9 (mục 8.19, 8.13, 7.4.1, 7.4.7) |
 | 0.18 | 12/12/2026 | Dữ liệu gốc: màn hình danh mục và đơn vị tính, đối tác, kho và khu, vị trí (sinh hàng loạt, khóa, in nhãn), lô hàng (tạm giữ, sửa ngày); sản phẩm thêm kích thước, ảnh, tồn tối đa, đơn vị quy đổi trên cùng hộp sửa; barcode không trùng giữa sản phẩm và đơn vị quy đổi. Nhập sản phẩm và vị trí từ Excel có chạy thử và báo lỗi từng dòng (mục 8.20, 7.4.2, 9.2) |
+| 0.19 | 12/12/2026 | Bổ sung hàng (TSK-04): kiểm tra định kỳ, sau phát hành đợt / đơn, sau mỗi lần soạn từ vị trí cố định và bấm tay; tính cả hàng đang mang tới; làm tròn theo thùng; nguồn FEFO ở khu lưu trữ; giữ hàng nguồn khi sinh tác vụ, trả lại khi hủy; báo thiếu khi kho không đủ; màn hình mức tồn và PDA 4 bước. Khóa cấu hình `replenish.intervalMinutes`, `replenish.roundToCase` (mục 8.11, 8.12, 8.13, 7.4.6, 9.2) |
 | 0.14 | 12/12/2026 | Tồn kho, kiểm kê và điều chỉnh: tra cứu tồn theo sản phẩm / vị trí, sổ giao dịch, cảnh báo sắp hết hàng / sắp hết hạn / chậm luân chuyển; phiếu kiểm kê `FULL` / `CYCLE` (theo ABC, ưu tiên vị trí lâu chưa kiểm) / `SPOT`, kiểm mù, tác vụ `COUNT` theo vị trí, đếm trên PDA, chênh lệch tính cả biến động sau khi chụp số, đếm lại, tự duyệt chênh lệch nhỏ, khóa vị trí đang kiểm; phiếu điều chỉnh có duyệt hai người (`APPROVAL_SELF`); kiểm đột xuất tự động sau khi báo thiếu, nhả `HOLD` khi đếm thấy hàng. Flyway V7 (phạm vi kiểm kê, `started_at`, `recount_no`, `reject_reason`). Giao diện web và PDA (mục 8.7, 8.10, 8.13) |
 | 0.13 | 12/12/2026 | Chiến lược cất hàng và phân bổ cấu hình được, như các WMS thương mại: bảng `putaway_rules` (5 phương pháp, điều kiện theo SP / danh mục / ABC / trạng thái, giới hạn khu và % lấp đầy, tràn sang luật sau), `pick_faces` (vị trí cố định), `allocation_rules` (theo khách / SP / danh mục / loại đơn; FEFO / FIFO / LIFO, 4 thứ tự vị trí, khu lấy hàng, hạn dùng còn lại theo ngày và %, một lô mỗi dòng). Thử luật cất hàng và xem trước phân bổ. Flyway V6. Giao diện *Chiến lược kho* (mục 8.4, 8.5, 8.11) |
 | 0.12 | 12/12/2026 | Xuất kho: đơn xuất, phân bổ FEFO / FIFO / LIFO có khóa `SKIP LOCKED` và ngưỡng hạn dùng, phân bổ nhiều đơn, đợt soạn và lộ trình rắn bò, tác vụ `PICK` kiểm tra vị trí / sản phẩm / lô, đổi lô, báo thiếu hàng (khóa `HOLD` và phân bổ lại), giữ hàng đi theo hàng, đóng gói theo thùng, chuyến giao và xác nhận xuất, hủy đơn sinh tác vụ `MOVE` (mục 8.5–8.9). Flyway V5: `outbound_orders.note`, `outbound_order_lines.short_qty`, `version` cho `waves` và `shipments`. In danh sách soạn và nhãn giao hàng PDF / ZPL. Giao diện web: đơn xuất, đợt soạn, bàn đóng gói, chuyến giao; PDA soạn hàng |

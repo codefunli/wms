@@ -60,10 +60,13 @@ public class WaveService {
     private final SettingsService settings;
     private final DocumentNumberService numbers;
     private final Messages messages;
+    private final org.springframework.context.ApplicationEventPublisher events;
 
     public WaveService(WaveRepository waves, OutboundOrderRepository orderRepo, OutboundOrderService orders,
                        AllocationService allocation, WarehouseTaskRepository tasks, LocationRepository locations,
-                       ZoneRepository zones, SettingsService settings, DocumentNumberService numbers, Messages messages) {
+                       ZoneRepository zones, SettingsService settings, DocumentNumberService numbers, Messages messages,
+                       org.springframework.context.ApplicationEventPublisher events) {
+        this.events = events;
         this.waves = waves;
         this.orderRepo = orderRepo;
         this.orders = orders;
@@ -143,6 +146,7 @@ public class WaveService {
         }
         w.setStatus(WaveStatus.RELEASED);
         w.setReleasedAt(Instant.now());
+        events.publishEvent(new com.wms.task.service.ReplenishmentDemandEvent(w.getWarehouseId()));
         return new ReleaseResult(w.getId(), w.getWaveNo(), ids.size(), ids);
     }
 

@@ -63,6 +63,8 @@ public class SettingsAdminService {
             num(COUNT_RECOUNT_PERCENT, "count", 5, ZERO, HUNDRED),
             num(COUNT_AUTO_APPROVE_QTY, "count", 0, ZERO, null),
             flag(COUNT_SPOT_ON_SHORT_PICK, "count", true),
+            num(REPLENISH_INTERVAL_MINUTES, "replenish", 30, ZERO, new BigDecimal("1440")),
+            flag(REPLENISH_ROUND_TO_CASE, "replenish", true),
             num(ABC_PERIOD_DAYS, "abc", 90, BigDecimal.ONE, new BigDecimal("730")),
             choice(ABC_BASIS, "abc", "LINES", List.of("LINES", "QTY")),
             num(ABC_A_PERCENT, "abc", 80, BigDecimal.ONE, HUNDRED),

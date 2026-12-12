@@ -104,7 +104,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </tr>
 </thead><tbody><tr>
 <td><strong>Phiên bản</strong></td>
-<td>0.18</td>
+<td>0.19</td>
 </tr>
 <tr>
 <td><strong>Cập nhật</strong></td>
@@ -2154,14 +2154,21 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <tr>
 <td>POST</td>
 <td><code>/tasks/{id}/cancel</code></td>
-<td>Hủy tác vụ</td>
+<td>Hủy tác vụ (chưa làm phần nào); tác vụ <code>REPLENISH</code> trả lại hàng đã giữ ở nguồn</td>
 <td><code>TASK_ASSIGN</code></td>
 <td>TSK-01</td>
 </tr>
 <tr>
+<td>GET</td>
+<td><code>/tasks/replenishment?warehouseId=</code></td>
+<td>Mức tồn các vị trí cố định: tối thiểu, tối đa, khả dụng, đang mang tới, dưới mức tối thiểu hay không</td>
+<td><code>TASK_VIEW</code></td>
+<td>TSK-04</td>
+</tr>
+<tr>
 <td>POST</td>
-<td><code>/tasks/replenishment/generate</code></td>
-<td>Sinh tác vụ bổ sung hàng cho khu soạn hàng (job định kỳ cũng gọi)</td>
+<td><code>/tasks/replenishment/generate?warehouseId=&amp;locationId=</code></td>
+<td>Kiểm tra ngay và sinh tác vụ bổ sung (mục 8.11); trả <code>{checked, created[], shortfalls[]}</code></td>
 <td><code>TASK_ASSIGN</code></td>
 <td>TSK-04</td>
 </tr>
@@ -3349,12 +3356,28 @@ line.setAllocatedQty(line.getOrderedQtyBase().subtract(remaining));</code></pre>
 </tr>
 </tbody></table></div>
 <h3 id="811-bo-sung-hang-cho-khu-soan-hang">8.11. Bổ sung hàng cho khu soạn hàng</h3>
+<p>Vị trí cố định (pick face, bảng <code>pick_faces</code>) là nơi soạn hàng nhanh của một sản phẩm. Khi nó vơi, hệ thống sinh tác vụ <code>REPLENISH</code> mang hàng từ khu lưu trữ ra.</p>
+<p><strong>Khi nào kiểm tra.</strong></p>
+<ul>
+<li>Định kỳ mỗi <code>{replenish.intervalMinutes}</code> phút cho từng kho (mặc định 30; <code>0</code> tắt kiểm tra định kỳ).</li>
+<li>Ngay sau khi phát hành đợt soạn hoặc đơn: phân bổ đã giữ hàng ở vị trí cố định nên tồn khả dụng giảm.</li>
+<li>Ngay sau khi xong một tác vụ <code>PICK</code> lấy từ vị trí cố định (chỉ kiểm tra vị trí đó).</li>
+<li>Bấm tay trên màn hình Bổ sung hàng (<code>POST /tasks/replenishment/generate</code>).</li>
+</ul>
+<p>Hai lần chạy cùng một kho không chồng nhau (khóa theo kho trong transaction). Kiểm tra sau phát hành và sau soạn chạy sau khi giao dịch của người dùng đã ghi xong; nếu lỗi chỉ ghi log, không làm hỏng thao tác của người dùng.</p>
+<p><strong>Ngưỡng.</strong> Mức tối thiểu / tối đa lấy từ <code>pick_faces.min_qty</code> / <code>max_qty</code>; vị trí cố định không khai báo thì dùng <code>products.min_stock</code> / <code>max_stock</code>. Thiếu một trong hai mức, sản phẩm ngừng dùng hoặc vị trí bị khóa thì bỏ qua.</p>
+<p><strong>Cách tính.</strong></p>
 <ol>
-<li>Job chạy mỗi <code>{replenish.intervalMinutes}</code> phút (mặc định 30) và sau mỗi lần phát hành đợt soạn hàng.</li>
-<li>Với mỗi sản phẩm có tồn ở khu <code>PICKING</code>: nếu tồn khả dụng ở khu <code>PICKING</code> &lt; <code>min_stock</code>, sinh tác vụ <code>REPLENISH</code> lấy từ khu <code>STORAGE</code> theo FEFO/FIFO, đưa về vị trí <code>PICKING</code> đang chứa sản phẩm đó, số lượng = <code>max_stock</code> − tồn hiện tại (làm tròn lên theo thùng nếu có đơn vị thùng).</li>
-<li>Không sinh trùng: bỏ qua nếu đã có tác vụ <code>REPLENISH</code> chưa xong cho cùng sản phẩm và vị trí.</li>
-<li>Bảng <code>pick_faces</code> khai báo vị trí cố định của từng sản phẩm (<code>min_qty</code>, <code>max_qty</code>, <code>priority</code>). Luật cất hàng <code>FIXED_LOCATION</code> dùng bảng này và không cất vượt <code>max_qty</code>; job bổ sung sẽ dùng <code>min_qty</code> / <code>max_qty</code> của vị trí thay cho <code>min_stock</code> / <code>max_stock</code> của sản phẩm.</li>
+<li>Mức hiện tại = tồn khả dụng (<code>AVAILABLE</code>, trừ phần đã giữ) ở vị trí cố định + <strong>hàng đang mang tới</strong> (phần chưa xong của các tác vụ <code>REPLENISH</code> chưa đóng tới vị trí đó). Nhờ vậy không sinh trùng tác vụ.</li>
+<li>Mức hiện tại ≥ tối thiểu → không làm gì. Ngược lại cần bổ sung = tối đa − mức hiện tại.</li>
+<li>Nếu <code>{replenish.roundToCase}</code> bật (mặc định) và sản phẩm có đơn vị quy đổi &gt; 1: <strong>làm tròn xuống</strong> theo đơn vị lớn nhất (thùng) để không phải xé thùng và không vượt tối đa; chỗ trống chưa đủ một thùng thì lấy lẻ.</li>
+<li>Nguồn: tồn <code>AVAILABLE</code> ở khu <code>STORAGE</code>, vị trí không khóa, không phải vị trí cố định khác; lô <code>HOLD</code>, <code>EXPIRED</code> hoặc đã quá hạn không dùng. Thứ tự: hạn dùng sớm trước (FEFO), rồi lô cũ trước, rồi thứ tự đi soạn. Một tác vụ cho mỗi dòng tồn nguồn cho đến khi đủ.</li>
+<li>Tác vụ: <code>from</code> = vị trí nguồn, <code>to</code> = vị trí cố định, lô của dòng nguồn, <code>ref_type = PICK_FACE</code>, <code>ref_id</code> = id vị trí cố định. Ưu tiên <strong>2 (gấp)</strong> khi vị trí cố định đã hết hàng khả dụng, ngược lại 4 (trước cất hàng là 5).</li>
+<li><strong>Giữ hàng nguồn</strong> ngay khi sinh tác vụ (<code>qty_reserved</code> tăng) để phân bổ xuất không lấy mất.</li>
+<li>Khu lưu trữ không đủ hàng → báo <strong>thiếu</strong> (sản phẩm, vị trí cố định, số thiếu) trên màn hình, không sinh tác vụ cho phần thiếu.</li>
 </ol>
+<p><strong>Thực hiện trên PDA</strong> (<code>/pda/replenish/[id]</code>): quét vị trí nguồn → quét hàng (sai sản phẩm / sai lô bị chặn) → quét vị trí cố định → xác nhận số lượng. Máy chủ kiểm tra lại: vị trí quét phải là vị trí cố định của tác vụ (<code>WRONG_LOCATION</code>), barcode đúng sản phẩm (<code>WRONG_PRODUCT</code>), lô đúng lô của tác vụ (<code>WRONG_LOT</code>, không cho đổi lô). Khi xác nhận, phần giữ ở nguồn được trả và hàng chuyển sang vị trí cố định trong cùng giao dịch <code>MOVE</code>; làm từng phần được. <strong>Hủy</strong> tác vụ (chưa làm phần nào) trả lại phần đã giữ ở nguồn.</p>
+<p>Luật cất hàng <code>FIXED_LOCATION</code> cũng dùng bảng <code>pick_faces</code> và không cất vượt <code>max_qty</code> (mục 8.4).</p>
 <h3 id="812-job-dinh-ky">8.12. Job định kỳ</h3>
 <div class="tw"><table class="stack"><thead><tr>
 <th>Job</th>
@@ -3378,7 +3401,7 @@ line.setAllocatedQty(line.getOrderedQtyBase().subtract(remaining));</code></pre>
 </tr>
 <tr>
 <td>Bổ sung hàng</td>
-<td>Mỗi 30 phút</td>
+<td>Mỗi phút xét từng kho; chạy khi đã qua <code>{replenish.intervalMinutes}</code> phút từ lần trước</td>
 <td>Mục 8.11</td>
 </tr>
 <tr>
@@ -3576,6 +3599,18 @@ HAVING b.qty_reserved &lt;&gt; COALESCE(SUM(r.qty), 0);</code></pre>
 <td>number</td>
 <td>90</td>
 <td>Cảnh báo hàng chậm luân chuyển</td>
+</tr>
+<tr>
+<td><code>replenish.intervalMinutes</code></td>
+<td>number</td>
+<td>30</td>
+<td>Chu kỳ kiểm tra bổ sung hàng; 0 tắt kiểm tra định kỳ (mục 8.11)</td>
+</tr>
+<tr>
+<td><code>replenish.roundToCase</code></td>
+<td>boolean</td>
+<td>true</td>
+<td>Bổ sung theo thùng nguyên (mục 8.11)</td>
 </tr>
 <tr>
 <td><code>auth.maxFailedLogins</code></td>
@@ -4066,6 +4101,20 @@ RETURNING last_value;</code></pre>
 <td><code>TASK_VIEW</code></td>
 <td><code>GET /tasks</code>, WebSocket <code>/topic/warehouses/{id}/tasks</code></td>
 <td>TSK-01, TSK-02</td>
+</tr>
+<tr>
+<td><code>/tasks/replenishment</code></td>
+<td>Bổ sung hàng: thanh mức tồn từng vị trí cố định (khả dụng, đang mang tới, vạch tối thiểu), lọc vị trí dưới mức, nút kiểm tra ngay kèm danh sách tác vụ vừa tạo và vị trí thiếu hàng</td>
+<td><code>TASK_VIEW</code> (tạo: <code>TASK_ASSIGN</code>)</td>
+<td><code>/tasks/replenishment</code></td>
+<td>TSK-04</td>
+</tr>
+<tr>
+<td><code>/pda/replenish</code>, <code>/pda/replenish/[id]</code></td>
+<td>PDA: hàng đợi bổ sung (gấp trước), 4 bước quét nguồn → hàng → vị trí cố định → số lượng</td>
+<td><code>TASK_EXECUTE</code></td>
+<td><code>/tasks/{id}/confirm</code></td>
+<td>TSK-03, TSK-04</td>
 </tr>
 <tr>
 <td><code>/master/products</code></td>
@@ -4655,6 +4704,11 @@ RETURNING last_value;</code></pre>
 <td>Dữ liệu gốc: màn hình danh mục và đơn vị tính, đối tác, kho và khu, vị trí (sinh hàng loạt, khóa, in nhãn), lô hàng (tạm giữ, sửa ngày); sản phẩm thêm kích thước, ảnh, tồn tối đa, đơn vị quy đổi trên cùng hộp sửa; barcode không trùng giữa sản phẩm và đơn vị quy đổi. Nhập sản phẩm và vị trí từ Excel có chạy thử và báo lỗi từng dòng (mục 8.20, 7.4.2, 9.2)</td>
 </tr>
 <tr>
+<td>0.19</td>
+<td>12/12/2026</td>
+<td>Bổ sung hàng (TSK-04): kiểm tra định kỳ, sau phát hành đợt / đơn, sau mỗi lần soạn từ vị trí cố định và bấm tay; tính cả hàng đang mang tới; làm tròn theo thùng; nguồn FEFO ở khu lưu trữ; giữ hàng nguồn khi sinh tác vụ, trả lại khi hủy; báo thiếu khi kho không đủ; màn hình mức tồn và PDA 4 bước. Khóa cấu hình <code>replenish.intervalMinutes</code>, <code>replenish.roundToCase</code> (mục 8.11, 8.12, 8.13, 7.4.6, 9.2)</td>
+</tr>
+<tr>
 <td>0.14</td>
 <td>12/12/2026</td>
 <td>Tồn kho, kiểm kê và điều chỉnh: tra cứu tồn theo sản phẩm / vị trí, sổ giao dịch, cảnh báo sắp hết hàng / sắp hết hạn / chậm luân chuyển; phiếu kiểm kê <code>FULL</code> / <code>CYCLE</code> (theo ABC, ưu tiên vị trí lâu chưa kiểm) / <code>SPOT</code>, kiểm mù, tác vụ <code>COUNT</code> theo vị trí, đếm trên PDA, chênh lệch tính cả biến động sau khi chụp số, đếm lại, tự duyệt chênh lệch nhỏ, khóa vị trí đang kiểm; phiếu điều chỉnh có duyệt hai người (<code>APPROVAL_SELF</code>); kiểm đột xuất tự động sau khi báo thiếu, nhả <code>HOLD</code> khi đếm thấy hàng. Flyway V7 (phạm vi kiểm kê, <code>started_at</code>, <code>recount_no</code>, <code>reject_reason</code>). Giao diện web và PDA (mục 8.7, 8.10, 8.13)</td>
@@ -5098,7 +5152,7 @@ for(const x of T)for(const c of x.c){const d=fkOf(c);if(!d||d===x.n)continue;con
 const nFk=T.reduce((a,x)=>a+x.c.filter(c=>fkOf(c)).length,0);
 const esc=s=>String(s).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const aid=n=>'t-'+n.replace(/_/g,'-');
-document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.18</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>150</b>dòng endpoint</span>`;
+document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.19</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>151</b>dòng endpoint</span>`;
 
 /* ---------- diagram ---------- */
 const CW=240,BW=190,BH=30,GAP=12,X0=20,Y0=58;const pos={};

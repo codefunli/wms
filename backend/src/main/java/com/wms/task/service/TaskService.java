@@ -41,7 +41,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Warehouse task queue (design doc 3.8 task states). Stock moves of PUTAWAY and MOVE tasks go through
- * InventoryService here; PICK (outbound) and later COUNT / REPLENISH are confirmed by a TaskConfirmHandler.
+ * InventoryService here; PICK (outbound), COUNT and REPLENISH are confirmed by a TaskConfirmHandler.
  */
 @Service
 @Transactional
@@ -209,6 +209,7 @@ public class TaskService {
         }
         t.setStatus(WarehouseTaskStatus.CANCELLED);
         t.setCompletedAt(Instant.now());
+        handlers.orderedStream().filter(x -> x.supports(t.getTaskType())).findFirst().ifPresent(h -> h.cancelled(t));
         return t;
     }
 
