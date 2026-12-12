@@ -1,5 +1,6 @@
 package com.wms.task.service;
 
+import com.wms.realtime.NotificationService;
 import com.wms.auth.service.AuthenticatedUser;
 import com.wms.auth.service.CurrentUser;
 import com.wms.common.data.Specs;
@@ -47,6 +48,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 public class TaskService {
 
+    private final NotificationService notifications;
+
     private static final EnumSet<WarehouseTaskStatus> OPEN =
             EnumSet.of(WarehouseTaskStatus.PENDING, WarehouseTaskStatus.ASSIGNED, WarehouseTaskStatus.IN_PROGRESS);
 
@@ -64,7 +67,9 @@ public class TaskService {
     public TaskService(WarehouseTaskRepository tasks, LocationRepository locations, ZoneRepository zones,
                        InventoryService inventory, PutawayService putaway, DocumentNumberService numbers,
                        ApplicationEventPublisher events, JdbcTemplate jdbc, Messages messages,
-                       org.springframework.beans.factory.ObjectProvider<TaskConfirmHandler> handlers) {
+                       org.springframework.beans.factory.ObjectProvider<TaskConfirmHandler> handlers,
+            NotificationService notifications) {
+        this.notifications = notifications;
         this.handlers = handlers;
         this.tasks = tasks;
         this.locations = locations;
@@ -181,6 +186,10 @@ public class TaskService {
         }
         t.setAssignedTo(userId);
         t.setStatus(WarehouseTaskStatus.ASSIGNED);
+        if (!userId.equals(CurrentUser.idOrNull())) {
+            notifications.notify(userId, t.getWarehouseId(), NotificationService.TASK_ASSIGNED,
+                    java.util.Map.of("taskNo", t.getTaskNo(), "taskType", t.getTaskType().name()), "/pda/tasks/" + t.getId());
+        }
         return t;
     }
 

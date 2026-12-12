@@ -4,6 +4,7 @@ import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { RealtimeProvider } from "@/components/realtime";
 import { ensureSession, logout, type Me } from "@/lib/session";
 import { useWarehouseId } from "@/lib/warehouse";
 
@@ -20,6 +21,7 @@ export default function PdaLayout({ children }: { children: React.ReactNode }) {
   if (!user) return null;
   const wh = user.warehouses.find((w) => w.id === warehouseId);
   return (
+    <RealtimeProvider user={user} warehouseId={warehouseId ?? null}>
     <div className="mx-auto flex min-h-screen max-w-md flex-col bg-slate-100 text-base">
       <header className="sticky top-0 z-10 flex h-12 items-center justify-between bg-slate-900 px-4 text-white">
         <Link href="/pda" className="font-semibold">WMS · {t("title")}</Link>
@@ -32,5 +34,6 @@ export default function PdaLayout({ children }: { children: React.ReactNode }) {
         <button className="underline" onClick={async () => { await logout(); router.replace("/login"); }}>{tn("logout")}</button>
       </footer>
     </div>
+    </RealtimeProvider>
   );
 }

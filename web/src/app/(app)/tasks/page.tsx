@@ -1,5 +1,6 @@
 "use client";
 
+import { usePollInterval } from "@/components/realtime";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 import { useState } from "react";
@@ -18,6 +19,7 @@ export default function TaskBoardPage() {
   const label = useEnumLabel();
   const qc = useQueryClient();
   const warehouseId = useWarehouseId();
+  const poll = usePollInterval();
   const perms = getUser()?.permissions ?? [];
   const [type, setType] = useState("");
   const [status, setStatus] = useState("");
@@ -26,7 +28,7 @@ export default function TaskBoardPage() {
   const { data } = useQuery({
     queryKey: ["tasks", warehouseId, type, status],
     enabled: warehouseId != null,
-    refetchInterval: 15_000,
+    refetchInterval: poll(15_000),
     queryFn: () => api<PageResponse<Task>>(`/tasks?${new URLSearchParams({ warehouseId: String(warehouseId), taskType: type, status, size: "100" })}`),
   });
 

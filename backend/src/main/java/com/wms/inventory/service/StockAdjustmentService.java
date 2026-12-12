@@ -1,5 +1,6 @@
 package com.wms.inventory.service;
 
+import com.wms.realtime.NotificationService;
 import com.wms.auth.service.AuthenticatedUser;
 import com.wms.auth.service.CurrentUser;
 import com.wms.common.data.Specs;
@@ -47,6 +48,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 public class StockAdjustmentService {
 
+    private final NotificationService notifications;
+
     public static final String REF_TYPE = "STOCK_ADJUSTMENT";
 
     /** A line computed by the count module: the row's quantity before and after. */
@@ -65,7 +68,9 @@ public class StockAdjustmentService {
 
     public StockAdjustmentService(StockAdjustmentRepository adjustments, StockAdjustmentLineRepository lines,
                                   InventoryService inventory, LocationRepository locations, ProductRepository products,
-                                  DocumentNumberService numbers, Messages messages, JdbcTemplate jdbc, EntityManager em) {
+                                  DocumentNumberService numbers, Messages messages, JdbcTemplate jdbc, EntityManager em,
+            NotificationService notifications) {
+        this.notifications = notifications;
         this.adjustments = adjustments;
         this.lines = lines;
         this.inventory = inventory;
@@ -187,6 +192,8 @@ public class StockAdjustmentService {
         drafts.forEach(d -> addLine(a, d));
         if (autoApprove) {
             post(a);
+        } else {
+            askApproval(a);
         }
         return a;
     }
@@ -207,6 +214,7 @@ public class StockAdjustmentService {
     public StockAdjustment submit(Long id, Long version) {
         StockAdjustment a = locked(id, version, StockAdjustmentStatus.DRAFT);
         a.setStatus(StockAdjustmentStatus.PENDING_APPROVAL);
+        askApproval(a);
         return a;
     }
 
@@ -223,6 +231,8 @@ public class StockAdjustmentService {
             throw new ApiException(ErrorCode.APPROVAL_SELF, a.getAdjNo());
         }
         post(a);
+        notifications.notify(a.getCreatedBy(), a.getWarehouseId(), NotificationService.ADJUSTMENT_APPROVED,
+                java.util.Map.of("adjNo", a.getAdjNo()), link(a));
         return a;
     }
 
@@ -232,7 +242,19 @@ public class StockAdjustmentService {
         a.setRejectReason(reason.trim());
         a.setApprovedBy(CurrentUser.require().id());
         a.setApprovedAt(Instant.now());
+        notifications.notify(a.getCreatedBy(), a.getWarehouseId(), NotificationService.ADJUSTMENT_REJECTED,
+                java.util.Map.of("adjNo", a.getAdjNo(), "reason", a.getRejectReason()), link(a));
         return a;
+    }
+
+    /** Everyone who may approve in the warehouse is told a document waits for them (design doc 8.22). */
+    private void askApproval(StockAdjustment a) {
+        notifications.notifyPermission(a.getWarehouseId(), "ADJUST_APPROVE", NotificationService.ADJUSTMENT_PENDING,
+                java.util.Map.of("adjNo", a.getAdjNo()), link(a));
+    }
+
+    private static String link(StockAdjustment a) {
+        return "/inventory/adjustments/" + a.getId();
     }
 
     /**

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Phiên bản** | 0.21 |
+| **Phiên bản** | 0.22 |
 | **Cập nhật** | 12/12/2026 |
 | **Công nghệ** | Backend Spring Boot 3 (Java 21) · Frontend Next.js 15 · PostgreSQL 15+ |
 | **Trạng thái** | Đang triển khai. Đã xong: thiết kế, khung dự án, dữ liệu gốc, InventoryService, nhập kho (API và giao diện web + PDA), phân loại ABC, in nhãn GS1-128, chống gửi trùng, xuất kho (phân bổ, đợt soạn, soạn hàng, đóng gói, giao hàng; giao diện web + PDA). Tiếp theo: tồn kho, kiểm kê và điều chỉnh |
@@ -1149,7 +1149,7 @@ Hàng nằm trong từng thùng.
 
 Index: `(package_id)`
 
-### 6.8. Tác vụ & hệ thống (11 bảng)
+### 6.8. Tác vụ & hệ thống (12 bảng)
 
 #### `tasks`
 
@@ -1200,6 +1200,22 @@ Tài khoản người dùng.
 | `password_changed_at` | timestamptz |  |  |
 | `tokens_revoked_at` | timestamptz |  | Token cấp trước thời điểm này bị từ chối (khóa, đặt lại mật khẩu, đổi vai trò hoặc kho) |
 | `version` | bigint | NOT NULL; `default 0` | @Version (optimistic lock) |
+
+#### `notifications`
+
+Thông báo riêng cho từng người dùng (chuông trên thanh trên cùng); đẩy qua WebSocket khi tạo.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `user_id` | bigint | NOT NULL, FK → `users` | Người nhận |
+| `warehouse_id` | bigint | FK → `warehouses` | Kho liên quan, nếu có |
+| `code` | varchar(50) | NOT NULL | TASK_ASSIGNED, ADJUSTMENT_PENDING, ADJUSTMENT_APPROVED, ADJUSTMENT_REJECTED, TRANSFER_IN_TRANSIT, STOCK_ALERTS — frontend dịch theo ngôn ngữ đang chọn |
+| `params` | jsonb |  | Tham số của thông báo (số chứng từ, lý do…) |
+| `link` | varchar(255) |  | Đường dẫn trên web để mở chứng từ |
+| `read_at` | timestamptz |  |  |
+
+Index: `(user_id, read_at)`
 
 #### `refresh_tokens`
 
@@ -1598,13 +1614,21 @@ Mọi báo cáo nhận `warehouseId` (bắt buộc), `fromDate` / `toDate` (mặ
 
 #### 7.4.8. Realtime (WebSocket / STOMP)
 
-Kết nối `wss://<host>/ws` (STOMP), xác thực bằng access token trong header `CONNECT`.
+Kết nối `wss://<host>/ws` (STOMP 1.2, WebSocket thuần). Bắt tay HTTP không cần đăng nhập; access token gửi trong header `Authorization: Bearer …` của khung `CONNECT`, sai hoặc hết hạn thì server trả khung `ERROR` và đóng kết nối. Client chỉ nghe: khung `SEND` bị từ chối. Mỗi `SUBSCRIBE` được kiểm tra quyền; không đủ quyền thì server đóng phiên.
 
-| Kênh | Nội dung | Mã CN |
-|---|---|---|
-| `/topic/warehouses/{id}/tasks` | Tác vụ mới, tác vụ đổi trạng thái (cập nhật bảng điều phối) | SYS-05 |
-| `/topic/warehouses/{id}/alerts` | Cảnh báo tồn thấp, hàng sắp hết hạn | SYS-05 |
-| `/user/queue/notifications` | Thông báo riêng: được giao tác vụ, phiếu điều chỉnh được duyệt hoặc từ chối | SYS-05 |
+| Kênh | Điều kiện nghe | Nội dung | Mã CN |
+|---|---|---|---|
+| `/topic/warehouses/{id}/tasks` | Được vào kho `{id}`, có `TASK_VIEW` hoặc `TASK_EXECUTE` | `{"type":"TASKS_CHANGED","taskIds":[…]}` khi tác vụ được tạo hoặc đổi trạng thái / người làm; gộp một tin cho mỗi kho trong một giao dịch | SYS-05 |
+| `/topic/warehouses/{id}/alerts` | Được vào kho, có `INVENTORY_VIEW` | `{"type":"ALERTS","counts":{"LOW_STOCK":n,"EXPIRING":n}}` từ job cảnh báo 07:00 | SYS-05 |
+| `/user/queue/notifications` | Người đã đăng nhập (chỉ nhận của mình) | Thông báo riêng vừa lưu: `id`, `code`, `params`, `link`, `createdAt` (mục 8.22) | SYS-05 |
+
+Tin chỉ gửi sau khi giao dịch commit; giao dịch rollback thì không gửi gì. Tin chỉ mang mã và id, màn hình tự tải lại dữ liệu. Một backend dùng broker trong bộ nhớ; chạy nhiều backend sau load balancer thì thay bằng broker relay (RabbitMQ / ActiveMQ), giữ nguyên tên kênh.
+
+| Method | Path | Mô tả | Quyền | Mã CN |
+|---|---|---|---|---|
+| GET | `/notifications?unreadOnly=&limit=` | Thông báo của người đang đăng nhập, mới nhất trước (tối đa 100), kèm `unread` | đăng nhập | SYS-05 |
+| POST | `/notifications/{id}/read` | Đánh dấu đã đọc; thông báo của người khác trả 404. Trả `{"unread":n}` | đăng nhập | SYS-05 |
+| POST | `/notifications/read-all` | Đánh dấu đã đọc hết | đăng nhập | SYS-05 |
 
 #### 7.4.9. Tích hợp (giai đoạn 4)
 
@@ -2275,9 +2299,10 @@ Luật cất hàng `FIXED_LOCATION` cũng dùng bảng `pick_faces` và không c
 |---|---|---|
 | Đối soát tồn | 01:00 hằng ngày | So sánh sổ giao dịch với bảng tồn và reservation với `qty_reserved` (truy vấn bên dưới). **Chỉ báo cáo cho ADMIN, không tự sửa** |
 | Hết hạn lô | 00:15 hằng ngày | Lô có `expiry_date < hôm nay` → `EXPIRED`; tồn của lô chuyển `AVAILABLE` → `HOLD` (giao dịch `STATUS_CHANGE`) |
-| Cảnh báo | 07:00 hằng ngày | Sắp hết hạn trong `{alert.expiringDays}` ngày; tồn dưới `min_stock`; không xuất trong `{alert.slowMovingDays}` ngày. Đẩy qua WebSocket và dashboard |
+| Cảnh báo | 07:00 hằng ngày | Sắp hết hạn trong `{alert.expiringDays}` ngày; tồn dưới `min_stock`; không xuất trong `{alert.slowMovingDays}` ngày. Job gửi số tồn dưới mức tối thiểu và số lô sắp hết hạn lên kênh `/topic/warehouses/{id}/alerts` và một thông báo `STOCK_ALERTS` cho người có `INVENTORY_VIEW` ở kho đó; kho không có gì cần báo thì không gửi (mục 8.22) |
 | Bổ sung hàng | Mỗi phút xét từng kho; chạy khi đã qua `{replenish.intervalMinutes}` phút từ lần trước | Mục 8.11 |
 | Phân loại ABC | 01:30 hằng ngày (`wms.abc.cron`) | Tính lại nhóm A/B/C cho mọi kho đang hoạt động (mục 8.4) |
+| Dọn thông báo | 02:50 hằng ngày | Xóa thông báo đã đọc quá 90 ngày (mục 8.22) |
 | Dọn refresh token | 02:45 hằng ngày | Xóa token hết hạn hoặc bị thu hồi quá 30 ngày (mục 8.19) |
 | Dọn Idempotency-Key | Redis tự hết hạn sau 24 giờ | — |
 | Dọn dòng tồn bằng 0 | Hằng tháng | Xóa dòng `qty_on_hand = 0`, `qty_reserved = 0`, không reservation nào trỏ tới |
@@ -2574,6 +2599,27 @@ stateDiagram-v2
 6. Kho đến nhận đủ (`RECEIVED`) hoặc **đóng phiếu nhập khi thiếu** → phiếu chuyển kho `COMPLETED`. Phần đã xuất mà không nhận được ghi là **hao hụt vận chuyển** trên phiếu chuyển kho.
 7. **Hủy** chỉ được trước khi giao. Hủy phiếu chuyển kho thì hủy luôn đơn xuất (trả hàng giữ, hàng đã soạn có tác vụ cất trả lại, mục 8.9); hủy đơn xuất từ màn hình xuất kho thì phiếu chuyển kho cũng thành `CANCELLED`. Phiếu nhập loại `TRANSFER` **không hủy được** (hàng đã rời kho đi), chỉ đóng.
 8. **Quyền.** Xem: `INVENTORY_VIEW` và có quyền ở kho đi hoặc kho đến. Tạo, sửa, xác nhận, hủy: `TRANSFER_CREATE` và có quyền ở kho đi.
+
+### 8.22. Thông báo realtime
+
+Hai loại tin, cùng đi qua STOMP (mục 7.4.8):
+
+- **Tin làm mới**: tác vụ thay đổi hoặc có cảnh báo tồn thì gửi lên kênh của kho. Không lưu; màn hình nhận tin thì tải lại dữ liệu đang xem. Mọi chỗ tạo hoặc đổi tác vụ (nhận hàng, đợt soạn, kiểm kê, bổ sung hàng, màn hình điều phối) đều được bắt ở tầng Hibernate, nên không phụ thuộc từng service có nhớ gửi hay không.
+- **Thông báo riêng**: lưu vào bảng `notifications` trong cùng giao dịch với thay đổi gây ra nó, rồi đẩy tới `/user/queue/notifications` sau khi commit. Người dùng mở lại trang vẫn thấy trên chuông.
+
+| Mã | Khi nào | Người nhận | Tham số | Mở tới |
+|---|---|---|---|---|
+| `TASK_ASSIGNED` | Giao tác vụ cho một người (`POST /tasks/{id}/assign`) | Người được giao, trừ khi tự giao cho mình | `taskNo`, `taskType` | Tác vụ trên PDA |
+| `ADJUSTMENT_PENDING` | Gửi duyệt phiếu điều chỉnh, hoặc chênh lệch kiểm kê vượt ngưỡng tự duyệt | Người có `ADJUST_APPROVE` ở kho đó và quản trị viên, trừ người gửi | `adjNo` | Phiếu điều chỉnh |
+| `ADJUSTMENT_APPROVED` / `ADJUSTMENT_REJECTED` | Duyệt / từ chối phiếu | Người lập phiếu | `adjNo`, `reason` (khi từ chối) | Phiếu điều chỉnh |
+| `TRANSFER_IN_TRANSIT` | Kho đi giao hàng chuyển kho, phiếu nhập ở kho đến được tạo | Người có `INBOUND_RECEIVE` ở kho đến | `transferNo`, `from`, `inboundOrderNo` | Phiếu nhập |
+| `STOCK_ALERTS` | Job cảnh báo 07:00, khi có hàng dưới mức tối thiểu hoặc sắp hết hạn | Người có `INVENTORY_VIEW` ở kho đó | `warehouse`, `LOW_STOCK`, `EXPIRING` | Tra cứu tồn, tab cảnh báo |
+
+Quy tắc:
+
+- Không lưu câu chữ: chỉ lưu `code` và `params`; web dịch theo ngôn ngữ người dùng đang chọn (mục 9.9).
+- Realtime chỉ là tiện ích: gửi lỗi thì ghi log, không làm hỏng nghiệp vụ. Màn hình vẫn tự tải lại định kỳ, chỉ giãn ra 5 phút khi đang có kết nối.
+- Người dùng chỉ đọc và đánh dấu thông báo của chính mình. Thông báo đã đọc giữ 90 ngày.
 ---
 
 ## 9. Thiết kế giao diện
@@ -2789,7 +2835,8 @@ web/
 | Access token | Chỉ giữ trong bộ nhớ (không `localStorage` / `sessionStorage`); hồ sơ người dùng (tên, quyền, kho) để trong `sessionStorage` để màn hình đọc ngay. Tải lại trang hoặc mở tab mới: gọi `/auth/refresh` bằng cookie để lấy access token. Nhận `401`: gọi `/auth/refresh` một lần (nhiều request cùng lúc dùng chung một lần gọi) rồi gửi lại; refresh thất bại thì về trang đăng nhập |
 | Bảo vệ route | `middleware.ts` kiểm tra cookie phiên; component `<Can permission="…">` ẩn phần tử theo quyền; trang thiếu quyền hiện 403 |
 | Cache | TanStack Query, khóa dạng `['outbound-orders', warehouseId, filters]`. Sau mỗi hành động thành công, làm mới các khóa liên quan (ví dụ ship → đơn, chuyến giao, tồn) |
-| Realtime | STOMP qua WebSocket; sự kiện tác vụ và cảnh báo chỉ dùng để làm mới cache, không sửa dữ liệu trực tiếp trên màn hình |
+| Realtime | STOMP qua WebSocket (client tự viết trong `lib/stomp.ts`, không thêm thư viện), một kết nối cho mỗi tab, đi qua `/ws` của Next (rewrite tới backend). Nghe kênh tác vụ và cảnh báo của kho đang chọn; đổi kho thì đổi kênh. Tin chỉ dùng để làm mới cache TanStack Query, không sửa dữ liệu trực tiếp trên màn hình. Mất kết nối thì tự nối lại sau 1, 2, 4… tối đa 30 giây, mỗi lần lấy access token mới. Đang kết nối thì polling của màn hình tác vụ, PDA và đợt soạn giãn ra 5 phút; mất kết nối thì quay lại 15–20 giây |
+| Chuông thông báo | Trên thanh trên cùng của web: số chưa đọc, 15 thông báo gần nhất, bấm để mở chứng từ và đánh dấu đã đọc, nút đọc hết; chấm xanh / xám cho biết đang có kết nối trực tiếp. Thông báo mới hiện thêm thẻ nổi ở góc dưới 8 giây, trên cả web và PDA |
 | Đa ngôn ngữ | Tiếng Việt và tiếng Anh ngay từ MVP, chi tiết ở mục 9.9 |
 
 ### 9.9. Đa ngôn ngữ (tiếng Việt, tiếng Anh)
@@ -2972,6 +3019,8 @@ erDiagram
   locations ||--o{ tasks : "to_location_id"
   reservations ||--o{ tasks : "reservation_id"
   users ||--o{ tasks : "assigned_to"
+  users ||--o{ notifications : "user_id"
+  warehouses ||--o{ notifications : "warehouse_id"
   users ||--o{ refresh_tokens : "user_id"
   roles ||--o{ role_permissions : "role_id"
   permissions ||--o{ role_permissions : "permission_id"
@@ -3705,6 +3754,22 @@ create table package_items (
 );
 create index ix_package_items_package_id on package_items (package_id);
 
+-- Per-user notifications (bell), pushed over WebSocket
+create table notifications (
+  id bigint generated always as identity primary key,
+  user_id bigint not null references users(id),
+  warehouse_id bigint references warehouses(id),
+  code varchar(50) not null,
+  params jsonb,
+  link varchar(255),
+  read_at timestamptz,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_notifications_user_id_read_at on notifications (user_id, read_at);
+
 -- Refresh tokens per login session (hash only, rotated on use)
 create table refresh_tokens (
   id bigint generated always as identity primary key,
@@ -3832,6 +3897,7 @@ create index ix_audit_logs_created_at_desc on audit_logs (created_at desc);
 | 10 | Người duyệt bản dịch tiếng Anh | Cần chỉ định người chịu trách nhiệm thuật ngữ tiếng Anh (ví dụ "phiếu nhập" là *inbound order* hay *receipt*) |
 | 11 | Nhãn có dấu tiếng Việt trên máy in Zebra | Cần nạp font TTF có dấu vào máy in rồi đặt `wms.labels.zpl-font`; hiện ZPL in không dấu (mục 8.16) |
 | 12 | In thẳng ra máy in nhãn mạng | Hiện tải file ZPL; giai đoạn sau gửi qua cổng 9100 hoặc phần mềm in trung gian |
+| 13 | Thông báo đẩy khi trình duyệt đóng | SYS-05 chỉ gửi khi trang đang mở; muốn báo cả lúc đóng trình duyệt hoặc PDA khóa màn hình thì cần Web Push (service worker) hoặc ứng dụng PDA gốc. Chạy nhiều backend thì thay broker trong bộ nhớ bằng RabbitMQ (mục 7.4.8) |
 
 ## 13. Lịch sử thay đổi
 
@@ -3854,6 +3920,7 @@ create index ix_audit_logs_created_at_desc on audit_logs (created_at desc);
 | 0.18 | 12/12/2026 | Dữ liệu gốc: màn hình danh mục và đơn vị tính, đối tác, kho và khu, vị trí (sinh hàng loạt, khóa, in nhãn), lô hàng (tạm giữ, sửa ngày); sản phẩm thêm kích thước, ảnh, tồn tối đa, đơn vị quy đổi trên cùng hộp sửa; barcode không trùng giữa sản phẩm và đơn vị quy đổi. Nhập sản phẩm và vị trí từ Excel có chạy thử và báo lỗi từng dòng (mục 8.20, 7.4.2, 9.2) |
 | 0.19 | 12/12/2026 | Bổ sung hàng (TSK-04): kiểm tra định kỳ, sau phát hành đợt / đơn, sau mỗi lần soạn từ vị trí cố định và bấm tay; tính cả hàng đang mang tới; làm tròn theo thùng; nguồn FEFO ở khu lưu trữ; giữ hàng nguồn khi sinh tác vụ, trả lại khi hủy; báo thiếu khi kho không đủ; màn hình mức tồn và PDA 4 bước. Khóa cấu hình `replenish.intervalMinutes`, `replenish.roundToCase` (mục 8.11, 8.12, 8.13, 7.4.6, 9.2) |
 | 0.20 | 12/12/2026 | Chuyển kho (INV-04): bảng `transfer_orders`, `transfer_order_lines`; xác nhận sinh đơn xuất `TRANSFER`, giao sinh phiếu nhập `TRANSFER` theo lô thực xuất; trạng thái đang vận chuyển, hao hụt khi đóng phiếu nhập thiếu; hủy theo đơn xuất; phiếu nhập chuyển kho không hủy được; nhận hàng tự lấy lô khi phiếu nhập chỉ báo một lô. Tiền tố `CK` (mục 8.14, 8.21, 7.4.4, 9.2) |
+| 0.22 | 12/12/2026 | Thông báo realtime (SYS-05): STOMP tại `/ws` xác thực bằng access token, kiểm tra quyền khi nghe kênh; kênh tác vụ và cảnh báo của kho chỉ gửi sau commit; bảng `notifications` (Flyway V12) và API đọc / đánh dấu đã đọc; thông báo giao tác vụ, phiếu điều chỉnh chờ duyệt / được duyệt / bị từ chối, hàng chuyển kho đang tới, cảnh báo tồn 07:00; chuông thông báo trên web, thẻ nổi trên web và PDA, giãn polling khi có kết nối (mục 7.4.8, 8.12, 8.22, 9.8) |
 | 0.21 | 12/12/2026 | Refresh token (SYS-01): bảng `refresh_tokens` chỉ lưu mã băm; cookie `HttpOnly`; xoay vòng mỗi lần làm mới, dùng lại token cũ thì thu hồi cả phiên; thời hạn web / PDA cấu hình được; đăng xuất thu hồi phiên; web giữ access token trong bộ nhớ và tự làm mới; nút đăng xuất trên PDA. Lưu ở PostgreSQL thay vì Redis (mục 8.19, 8.13, 9.8) |
 | 0.14 | 12/12/2026 | Tồn kho, kiểm kê và điều chỉnh: tra cứu tồn theo sản phẩm / vị trí, sổ giao dịch, cảnh báo sắp hết hàng / sắp hết hạn / chậm luân chuyển; phiếu kiểm kê `FULL` / `CYCLE` (theo ABC, ưu tiên vị trí lâu chưa kiểm) / `SPOT`, kiểm mù, tác vụ `COUNT` theo vị trí, đếm trên PDA, chênh lệch tính cả biến động sau khi chụp số, đếm lại, tự duyệt chênh lệch nhỏ, khóa vị trí đang kiểm; phiếu điều chỉnh có duyệt hai người (`APPROVAL_SELF`); kiểm đột xuất tự động sau khi báo thiếu, nhả `HOLD` khi đếm thấy hàng. Flyway V7 (phạm vi kiểm kê, `started_at`, `recount_no`, `reject_reason`). Giao diện web và PDA (mục 8.7, 8.10, 8.13) |
 | 0.13 | 12/12/2026 | Chiến lược cất hàng và phân bổ cấu hình được, như các WMS thương mại: bảng `putaway_rules` (5 phương pháp, điều kiện theo SP / danh mục / ABC / trạng thái, giới hạn khu và % lấp đầy, tràn sang luật sau), `pick_faces` (vị trí cố định), `allocation_rules` (theo khách / SP / danh mục / loại đơn; FEFO / FIFO / LIFO, 4 thứ tự vị trí, khu lấy hàng, hạn dùng còn lại theo ngày và %, một lô mỗi dòng). Thử luật cất hàng và xem trước phân bổ. Flyway V6. Giao diện *Chiến lược kho* (mục 8.4, 8.5, 8.11) |

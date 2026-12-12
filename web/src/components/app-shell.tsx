@@ -5,6 +5,8 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { LanguageSwitcher } from "./language-switcher";
+import { NotificationBell } from "@/components/notification-bell";
+import { RealtimeProvider } from "@/components/realtime";
 import { ensureSession, logout, type Me } from "@/lib/session";
 import { setWarehouseId, useWarehouseId } from "@/lib/warehouse";
 
@@ -79,6 +81,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const can = (perm?: string) => !perm || user.permissions.includes(perm);
 
   return (
+    <RealtimeProvider user={user} warehouseId={warehouseId ?? null}>
     <div className="flex min-h-screen">
       <aside className="w-56 shrink-0 border-r border-slate-200 bg-white px-3 py-4">
         {MENU.map((g) => {
@@ -126,6 +129,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
           <div className="flex items-center gap-4">
             <Link href="/pda" className="rounded border border-slate-600 px-2 py-1 text-xs text-slate-200 hover:bg-slate-800">{t("nav.pda")}</Link>
+            <NotificationBell />
             <LanguageSwitcher dark />
             <Link href="/account/password" title={t("nav.changePassword")} className="text-sm hover:underline">{user.fullName}</Link>
             <button
@@ -142,5 +146,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <main className="flex-1 p-6">{children}</main>
       </div>
     </div>
+    </RealtimeProvider>
   );
 }

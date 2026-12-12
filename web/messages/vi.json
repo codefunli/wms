@@ -1015,5 +1015,18 @@
       "IN_TRANSIT": "Đang vận chuyển",
       "COMPLETED": "Đã nhận ở kho đến"
     }
+  },
+  "notify": {
+    "title": "Thông báo",
+    "readAll": "Đánh dấu đã đọc hết",
+    "empty": "Chưa có thông báo",
+    "live": "Đang nhận cập nhật trực tiếp",
+    "offline": "Mất kết nối trực tiếp — đang tự kết nối lại",
+    "TASK_ASSIGNED": "Bạn được giao tác vụ {taskType} {taskNo}",
+    "ADJUSTMENT_PENDING": "Phiếu điều chỉnh {adjNo} đang chờ bạn duyệt",
+    "ADJUSTMENT_APPROVED": "Phiếu điều chỉnh {adjNo} đã được duyệt",
+    "ADJUSTMENT_REJECTED": "Phiếu điều chỉnh {adjNo} bị từ chối: {reason}",
+    "TRANSFER_IN_TRANSIT": "Hàng chuyển kho {transferNo} từ {from} đang tới — nhận theo phiếu nhập {inboundOrderNo}",
+    "STOCK_ALERTS": "Cảnh báo tồn kho {warehouse}: {LOW_STOCK} sản phẩm dưới mức tối thiểu, {EXPIRING} lô sắp hết hạn"
   }
 }

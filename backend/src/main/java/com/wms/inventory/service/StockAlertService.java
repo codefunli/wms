@@ -39,7 +39,10 @@ public class StockAlertService {
 
     /** days: look-ahead for EXPIRING, look-back for SLOW_MOVING (null: the warehouse settings); ignored for LOW_STOCK. */
     public List<StockAlert> alerts(Long warehouseId, AlertType type, Integer days) {
-        CurrentUser.requireWarehouse(warehouseId);
+        // Background jobs (morning alerts) run without a user; requests always have one
+        if (CurrentUser.getOrNull() != null) {
+            CurrentUser.requireWarehouse(warehouseId);
+        }
         return switch (type) {
             case LOW_STOCK -> jdbc.query("""
                     select p.id, p.sku, p.name, coalesce(sum(b.qty_on_hand - b.qty_reserved)

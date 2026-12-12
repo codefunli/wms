@@ -1,5 +1,6 @@
 "use client";
 
+import { usePollInterval } from "@/components/realtime";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useFormatter, useTranslations } from "next-intl";
 import Link from "next/link";
@@ -14,6 +15,7 @@ import type { ReleaseResult, Task, Wave } from "@/lib/types";
 /** Wave detail: its orders, release to the floor, pick list for paper picking, live task progress. */
 export default function WaveDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
+  const poll = usePollInterval();
   const t = useTranslations("outbound");
   const tc = useTranslations("common");
   const format = useFormatter();
@@ -24,13 +26,13 @@ export default function WaveDetailPage({ params }: { params: Promise<{ id: strin
   const [busy, setBusy] = useState(false);
 
   const { data: wave, error: loadError } = useQuery({
-    queryKey: ["wave", Number(id)], refetchInterval: 15_000,
+    queryKey: ["wave", Number(id)], refetchInterval: poll(15_000),
     queryFn: () => api<Wave>(`/waves/${id}`),
   });
   const { data: tasks } = useQuery({
     queryKey: ["wave", Number(id), "tasks", wave?.orders.map((o) => o.id).join(",")],
     enabled: !!wave && wave.status !== "PLANNED",
-    refetchInterval: 15_000,
+    refetchInterval: poll(15_000),
     queryFn: async () => (await Promise.all(wave!.orders.map((o) =>
       api<PageResponse<Task>>(`/tasks?refType=OUTBOUND_ORDER&refId=${o.id}&taskType=PICK&size=200`)))).flatMap((p) => p.content),
   });

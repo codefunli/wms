@@ -282,13 +282,21 @@ Mọi báo cáo nhận `warehouseId` (bắt buộc), `fromDate` / `toDate` (mặ
 
 #### 7.4.8. Realtime (WebSocket / STOMP)
 
-Kết nối `wss://<host>/ws` (STOMP), xác thực bằng access token trong header `CONNECT`.
+Kết nối `wss://<host>/ws` (STOMP 1.2, WebSocket thuần). Bắt tay HTTP không cần đăng nhập; access token gửi trong header `Authorization: Bearer …` của khung `CONNECT`, sai hoặc hết hạn thì server trả khung `ERROR` và đóng kết nối. Client chỉ nghe: khung `SEND` bị từ chối. Mỗi `SUBSCRIBE` được kiểm tra quyền; không đủ quyền thì server đóng phiên.
 
-| Kênh | Nội dung | Mã CN |
-|---|---|---|
-| `/topic/warehouses/{id}/tasks` | Tác vụ mới, tác vụ đổi trạng thái (cập nhật bảng điều phối) | SYS-05 |
-| `/topic/warehouses/{id}/alerts` | Cảnh báo tồn thấp, hàng sắp hết hạn | SYS-05 |
-| `/user/queue/notifications` | Thông báo riêng: được giao tác vụ, phiếu điều chỉnh được duyệt hoặc từ chối | SYS-05 |
+| Kênh | Điều kiện nghe | Nội dung | Mã CN |
+|---|---|---|---|
+| `/topic/warehouses/{id}/tasks` | Được vào kho `{id}`, có `TASK_VIEW` hoặc `TASK_EXECUTE` | `{"type":"TASKS_CHANGED","taskIds":[…]}` khi tác vụ được tạo hoặc đổi trạng thái / người làm; gộp một tin cho mỗi kho trong một giao dịch | SYS-05 |
+| `/topic/warehouses/{id}/alerts` | Được vào kho, có `INVENTORY_VIEW` | `{"type":"ALERTS","counts":{"LOW_STOCK":n,"EXPIRING":n}}` từ job cảnh báo 07:00 | SYS-05 |
+| `/user/queue/notifications` | Người đã đăng nhập (chỉ nhận của mình) | Thông báo riêng vừa lưu: `id`, `code`, `params`, `link`, `createdAt` (mục 8.22) | SYS-05 |
+
+Tin chỉ gửi sau khi giao dịch commit; giao dịch rollback thì không gửi gì. Tin chỉ mang mã và id, màn hình tự tải lại dữ liệu. Một backend dùng broker trong bộ nhớ; chạy nhiều backend sau load balancer thì thay bằng broker relay (RabbitMQ / ActiveMQ), giữ nguyên tên kênh.
+
+| Method | Path | Mô tả | Quyền | Mã CN |
+|---|---|---|---|---|
+| GET | `/notifications?unreadOnly=&limit=` | Thông báo của người đang đăng nhập, mới nhất trước (tối đa 100), kèm `unread` | đăng nhập | SYS-05 |
+| POST | `/notifications/{id}/read` | Đánh dấu đã đọc; thông báo của người khác trả 404. Trả `{"unread":n}` | đăng nhập | SYS-05 |
+| POST | `/notifications/read-all` | Đánh dấu đã đọc hết | đăng nhập | SYS-05 |
 
 #### 7.4.9. Tích hợp (giai đoạn 4)
 

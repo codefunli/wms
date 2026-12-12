@@ -104,7 +104,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </tr>
 </thead><tbody><tr>
 <td><strong>Phiên bản</strong></td>
-<td>0.21</td>
+<td>0.22</td>
 </tr>
 <tr>
 <td><strong>Cập nhật</strong></td>
@@ -2317,25 +2317,59 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </tbody></table></div>
 <p>Mọi báo cáo nhận <code>warehouseId</code> (bắt buộc), <code>fromDate</code> / <code>toDate</code> (mặc định 30 ngày gần nhất, tính theo giờ Việt Nam, cả hai ngày đều được tính) và <code>format=json|xlsx|pdf</code> (RPT-05). Kết quả JSON có dạng bảng chung: <code>title</code>, <code>subtitle</code>, <code>columns[]</code> (<code>key</code>, <code>label</code>, <code>type</code> = <code>TEXT</code> / <code>CODE</code> / <code>QTY</code> / <code>INT</code> / <code>PERCENT</code> / <code>DATE</code> / <code>DATETIME</code> / <code>DECIMAL</code>), <code>rows[][]</code> và <code>summary[]</code>; nhãn đã dịch theo <code>Accept-Language</code>. File trả về với <code>Content-Disposition: attachment</code>, tên <code>&lt;mã báo cáo&gt;-&lt;mã kho&gt;-&lt;yyyymmdd&gt;.xlsx|pdf</code>. Kỳ sai (từ ngày sau đến ngày) → 409 <code>INVALID_STATE</code>; mã báo cáo không có → 404.</p>
 <h4 id="748-realtime-websocket-stomp">7.4.8. Realtime (WebSocket / STOMP)</h4>
-<p>Kết nối <code>wss://&lt;host&gt;/ws</code> (STOMP), xác thực bằng access token trong header <code>CONNECT</code>.</p>
+<p>Kết nối <code>wss://&lt;host&gt;/ws</code> (STOMP 1.2, WebSocket thuần). Bắt tay HTTP không cần đăng nhập; access token gửi trong header <code>Authorization: Bearer …</code> của khung <code>CONNECT</code>, sai hoặc hết hạn thì server trả khung <code>ERROR</code> và đóng kết nối. Client chỉ nghe: khung <code>SEND</code> bị từ chối. Mỗi <code>SUBSCRIBE</code> được kiểm tra quyền; không đủ quyền thì server đóng phiên.</p>
 <div class="tw"><table class="stack"><thead><tr>
 <th>Kênh</th>
+<th>Điều kiện nghe</th>
 <th>Nội dung</th>
 <th>Mã CN</th>
 </tr>
 </thead><tbody><tr>
 <td><code>/topic/warehouses/{id}/tasks</code></td>
-<td>Tác vụ mới, tác vụ đổi trạng thái (cập nhật bảng điều phối)</td>
+<td>Được vào kho <code>{id}</code>, có <code>TASK_VIEW</code> hoặc <code>TASK_EXECUTE</code></td>
+<td><code>{&quot;type&quot;:&quot;TASKS_CHANGED&quot;,&quot;taskIds&quot;:[…]}</code> khi tác vụ được tạo hoặc đổi trạng thái / người làm; gộp một tin cho mỗi kho trong một giao dịch</td>
 <td>SYS-05</td>
 </tr>
 <tr>
 <td><code>/topic/warehouses/{id}/alerts</code></td>
-<td>Cảnh báo tồn thấp, hàng sắp hết hạn</td>
+<td>Được vào kho, có <code>INVENTORY_VIEW</code></td>
+<td><code>{&quot;type&quot;:&quot;ALERTS&quot;,&quot;counts&quot;:{&quot;LOW_STOCK&quot;:n,&quot;EXPIRING&quot;:n}}</code> từ job cảnh báo 07:00</td>
 <td>SYS-05</td>
 </tr>
 <tr>
 <td><code>/user/queue/notifications</code></td>
-<td>Thông báo riêng: được giao tác vụ, phiếu điều chỉnh được duyệt hoặc từ chối</td>
+<td>Người đã đăng nhập (chỉ nhận của mình)</td>
+<td>Thông báo riêng vừa lưu: <code>id</code>, <code>code</code>, <code>params</code>, <code>link</code>, <code>createdAt</code> (mục 8.22)</td>
+<td>SYS-05</td>
+</tr>
+</tbody></table></div>
+<p>Tin chỉ gửi sau khi giao dịch commit; giao dịch rollback thì không gửi gì. Tin chỉ mang mã và id, màn hình tự tải lại dữ liệu. Một backend dùng broker trong bộ nhớ; chạy nhiều backend sau load balancer thì thay bằng broker relay (RabbitMQ / ActiveMQ), giữ nguyên tên kênh.</p>
+<div class="tw"><table class="stack"><thead><tr>
+<th>Method</th>
+<th>Path</th>
+<th>Mô tả</th>
+<th>Quyền</th>
+<th>Mã CN</th>
+</tr>
+</thead><tbody><tr>
+<td>GET</td>
+<td><code>/notifications?unreadOnly=&amp;limit=</code></td>
+<td>Thông báo của người đang đăng nhập, mới nhất trước (tối đa 100), kèm <code>unread</code></td>
+<td>đăng nhập</td>
+<td>SYS-05</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/notifications/{id}/read</code></td>
+<td>Đánh dấu đã đọc; thông báo của người khác trả 404. Trả <code>{&quot;unread&quot;:n}</code></td>
+<td>đăng nhập</td>
+<td>SYS-05</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/notifications/read-all</code></td>
+<td>Đánh dấu đã đọc hết</td>
+<td>đăng nhập</td>
 <td>SYS-05</td>
 </tr>
 </tbody></table></div>
@@ -3432,7 +3466,7 @@ line.setAllocatedQty(line.getOrderedQtyBase().subtract(remaining));</code></pre>
 <tr>
 <td>Cảnh báo</td>
 <td>07:00 hằng ngày</td>
-<td>Sắp hết hạn trong <code>{alert.expiringDays}</code> ngày; tồn dưới <code>min_stock</code>; không xuất trong <code>{alert.slowMovingDays}</code> ngày. Đẩy qua WebSocket và dashboard</td>
+<td>Sắp hết hạn trong <code>{alert.expiringDays}</code> ngày; tồn dưới <code>min_stock</code>; không xuất trong <code>{alert.slowMovingDays}</code> ngày. Job gửi số tồn dưới mức tối thiểu và số lô sắp hết hạn lên kênh <code>/topic/warehouses/{id}/alerts</code> và một thông báo <code>STOCK_ALERTS</code> cho người có <code>INVENTORY_VIEW</code> ở kho đó; kho không có gì cần báo thì không gửi (mục 8.22)</td>
 </tr>
 <tr>
 <td>Bổ sung hàng</td>
@@ -3443,6 +3477,11 @@ line.setAllocatedQty(line.getOrderedQtyBase().subtract(remaining));</code></pre>
 <td>Phân loại ABC</td>
 <td>01:30 hằng ngày (<code>wms.abc.cron</code>)</td>
 <td>Tính lại nhóm A/B/C cho mọi kho đang hoạt động (mục 8.4)</td>
+</tr>
+<tr>
+<td>Dọn thông báo</td>
+<td>02:50 hằng ngày</td>
+<td>Xóa thông báo đã đọc quá 90 ngày (mục 8.22)</td>
 </tr>
 <tr>
 <td>Dọn refresh token</td>
@@ -4025,6 +4064,61 @@ RETURNING last_value;</code></pre>
 <li><strong>Hủy</strong> chỉ được trước khi giao. Hủy phiếu chuyển kho thì hủy luôn đơn xuất (trả hàng giữ, hàng đã soạn có tác vụ cất trả lại, mục 8.9); hủy đơn xuất từ màn hình xuất kho thì phiếu chuyển kho cũng thành <code>CANCELLED</code>. Phiếu nhập loại <code>TRANSFER</code> <strong>không hủy được</strong> (hàng đã rời kho đi), chỉ đóng.</li>
 <li><strong>Quyền.</strong> Xem: <code>INVENTORY_VIEW</code> và có quyền ở kho đi hoặc kho đến. Tạo, sửa, xác nhận, hủy: <code>TRANSFER_CREATE</code> và có quyền ở kho đi.</li>
 </ol>
+<h3 id="822-thong-bao-realtime">8.22. Thông báo realtime</h3>
+<p>Hai loại tin, cùng đi qua STOMP (mục 7.4.8):</p>
+<ul>
+<li><strong>Tin làm mới</strong>: tác vụ thay đổi hoặc có cảnh báo tồn thì gửi lên kênh của kho. Không lưu; màn hình nhận tin thì tải lại dữ liệu đang xem. Mọi chỗ tạo hoặc đổi tác vụ (nhận hàng, đợt soạn, kiểm kê, bổ sung hàng, màn hình điều phối) đều được bắt ở tầng Hibernate, nên không phụ thuộc từng service có nhớ gửi hay không.</li>
+<li><strong>Thông báo riêng</strong>: lưu vào bảng <code>notifications</code> trong cùng giao dịch với thay đổi gây ra nó, rồi đẩy tới <code>/user/queue/notifications</code> sau khi commit. Người dùng mở lại trang vẫn thấy trên chuông.</li>
+</ul>
+<div class="tw"><table class="stack"><thead><tr>
+<th>Mã</th>
+<th>Khi nào</th>
+<th>Người nhận</th>
+<th>Tham số</th>
+<th>Mở tới</th>
+</tr>
+</thead><tbody><tr>
+<td><code>TASK_ASSIGNED</code></td>
+<td>Giao tác vụ cho một người (<code>POST /tasks/{id}/assign</code>)</td>
+<td>Người được giao, trừ khi tự giao cho mình</td>
+<td><code>taskNo</code>, <code>taskType</code></td>
+<td>Tác vụ trên PDA</td>
+</tr>
+<tr>
+<td><code>ADJUSTMENT_PENDING</code></td>
+<td>Gửi duyệt phiếu điều chỉnh, hoặc chênh lệch kiểm kê vượt ngưỡng tự duyệt</td>
+<td>Người có <code>ADJUST_APPROVE</code> ở kho đó và quản trị viên, trừ người gửi</td>
+<td><code>adjNo</code></td>
+<td>Phiếu điều chỉnh</td>
+</tr>
+<tr>
+<td><code>ADJUSTMENT_APPROVED</code> / <code>ADJUSTMENT_REJECTED</code></td>
+<td>Duyệt / từ chối phiếu</td>
+<td>Người lập phiếu</td>
+<td><code>adjNo</code>, <code>reason</code> (khi từ chối)</td>
+<td>Phiếu điều chỉnh</td>
+</tr>
+<tr>
+<td><code>TRANSFER_IN_TRANSIT</code></td>
+<td>Kho đi giao hàng chuyển kho, phiếu nhập ở kho đến được tạo</td>
+<td>Người có <code>INBOUND_RECEIVE</code> ở kho đến</td>
+<td><code>transferNo</code>, <code>from</code>, <code>inboundOrderNo</code></td>
+<td>Phiếu nhập</td>
+</tr>
+<tr>
+<td><code>STOCK_ALERTS</code></td>
+<td>Job cảnh báo 07:00, khi có hàng dưới mức tối thiểu hoặc sắp hết hạn</td>
+<td>Người có <code>INVENTORY_VIEW</code> ở kho đó</td>
+<td><code>warehouse</code>, <code>LOW_STOCK</code>, <code>EXPIRING</code></td>
+<td>Tra cứu tồn, tab cảnh báo</td>
+</tr>
+</tbody></table></div>
+<p>Quy tắc:</p>
+<ul>
+<li>Không lưu câu chữ: chỉ lưu <code>code</code> và <code>params</code>; web dịch theo ngôn ngữ người dùng đang chọn (mục 9.9).</li>
+<li>Realtime chỉ là tiện ích: gửi lỗi thì ghi log, không làm hỏng nghiệp vụ. Màn hình vẫn tự tải lại định kỳ, chỉ giãn ra 5 phút khi đang có kết nối.</li>
+<li>Người dùng chỉ đọc và đánh dấu thông báo của chính mình. Thông báo đã đọc giữ 90 ngày.</li>
+</ul>
 
 <h2 id="9-thiet-ke-giao-dien">9. Thiết kế giao diện</h2>
 <h3 id="91-nguyen-tac">9.1. Nguyên tắc</h3>
@@ -4516,7 +4610,11 @@ RETURNING last_value;</code></pre>
 </tr>
 <tr>
 <td>Realtime</td>
-<td>STOMP qua WebSocket; sự kiện tác vụ và cảnh báo chỉ dùng để làm mới cache, không sửa dữ liệu trực tiếp trên màn hình</td>
+<td>STOMP qua WebSocket (client tự viết trong <code>lib/stomp.ts</code>, không thêm thư viện), một kết nối cho mỗi tab, đi qua <code>/ws</code> của Next (rewrite tới backend). Nghe kênh tác vụ và cảnh báo của kho đang chọn; đổi kho thì đổi kênh. Tin chỉ dùng để làm mới cache TanStack Query, không sửa dữ liệu trực tiếp trên màn hình. Mất kết nối thì tự nối lại sau 1, 2, 4… tối đa 30 giây, mỗi lần lấy access token mới. Đang kết nối thì polling của màn hình tác vụ, PDA và đợt soạn giãn ra 5 phút; mất kết nối thì quay lại 15–20 giây</td>
+</tr>
+<tr>
+<td>Chuông thông báo</td>
+<td>Trên thanh trên cùng của web: số chưa đọc, 15 thông báo gần nhất, bấm để mở chứng từ và đánh dấu đã đọc, nút đọc hết; chấm xanh / xám cho biết đang có kết nối trực tiếp. Thông báo mới hiện thêm thẻ nổi ở góc dưới 8 giây, trên cả web và PDA</td>
 </tr>
 <tr>
 <td>Đa ngôn ngữ</td>
@@ -4717,6 +4815,11 @@ RETURNING last_value;</code></pre>
 <td>In thẳng ra máy in nhãn mạng</td>
 <td>Hiện tải file ZPL; giai đoạn sau gửi qua cổng 9100 hoặc phần mềm in trung gian</td>
 </tr>
+<tr>
+<td>13</td>
+<td>Thông báo đẩy khi trình duyệt đóng</td>
+<td>SYS-05 chỉ gửi khi trang đang mở; muốn báo cả lúc đóng trình duyệt hoặc PDA khóa màn hình thì cần Web Push (service worker) hoặc ứng dụng PDA gốc. Chạy nhiều backend thì thay broker trong bộ nhớ bằng RabbitMQ (mục 7.4.8)</td>
+</tr>
 </tbody></table></div>
 <h2 id="13-lich-su-thay-doi">13. Lịch sử thay đổi</h2>
 <div class="tw"><table class="stack"><thead><tr>
@@ -4808,6 +4911,11 @@ RETURNING last_value;</code></pre>
 <td>0.20</td>
 <td>12/12/2026</td>
 <td>Chuyển kho (INV-04): bảng <code>transfer_orders</code>, <code>transfer_order_lines</code>; xác nhận sinh đơn xuất <code>TRANSFER</code>, giao sinh phiếu nhập <code>TRANSFER</code> theo lô thực xuất; trạng thái đang vận chuyển, hao hụt khi đóng phiếu nhập thiếu; hủy theo đơn xuất; phiếu nhập chuyển kho không hủy được; nhận hàng tự lấy lô khi phiếu nhập chỉ báo một lô. Tiền tố <code>CK</code> (mục 8.14, 8.21, 7.4.4, 9.2)</td>
+</tr>
+<tr>
+<td>0.22</td>
+<td>12/12/2026</td>
+<td>Thông báo realtime (SYS-05): STOMP tại <code>/ws</code> xác thực bằng access token, kiểm tra quyền khi nghe kênh; kênh tác vụ và cảnh báo của kho chỉ gửi sau commit; bảng <code>notifications</code> (Flyway V12) và API đọc / đánh dấu đã đọc; thông báo giao tác vụ, phiếu điều chỉnh chờ duyệt / được duyệt / bị từ chối, hàng chuyển kho đang tới, cảnh báo tồn 07:00; chuông thông báo trên web, thẻ nổi trên web và PDA, giãn polling khi có kết nối (mục 7.4.8, 8.12, 8.22, 9.8)</td>
 </tr>
 <tr>
 <td>0.21</td>
@@ -5230,6 +5338,13 @@ must_change_password|boolean|NN|Bắt đổi mật khẩu ở lần đăng nhậ
 password_changed_at|timestamptz||
 tokens_revoked_at|timestamptz||Token cấp trước thời điểm này bị từ chối (khóa, đặt lại mật khẩu, đổi vai trò hoặc kho)
 version|bigint|NN|@Version (optimistic lock)|default 0`);
+t('notifications','sys','Thông báo riêng cho từng người dùng (chuông trên thanh trên cùng); đẩy qua WebSocket khi tạo.',`
+user_id|bigint|NN FK:users|Người nhận
+warehouse_id|bigint|FK:warehouses|Kho liên quan, nếu có
+code|varchar(50)|NN|TASK_ASSIGNED, ADJUSTMENT_PENDING, ADJUSTMENT_APPROVED, ADJUSTMENT_REJECTED, TRANSFER_IN_TRANSIT, STOCK_ALERTS — frontend dịch theo ngôn ngữ đang chọn
+params|jsonb||Tham số của thông báo (số chứng từ, lý do…)
+link|varchar(255)||Đường dẫn trên web để mở chứng từ
+read_at|timestamptz||`,{i:['user_id, read_at']});
 t('refresh_tokens','sys','Refresh token của từng phiên đăng nhập; chỉ lưu mã băm, xoay vòng mỗi lần làm mới.',`
 user_id|bigint|NN FK:users|
 token_hash|char(64)|NN UQ|SHA-256 của token; token gốc chỉ nằm trong cookie HttpOnly
@@ -5278,7 +5393,7 @@ new_value|jsonb||
 ip_address|varchar(45)||`,{i:['entity_type, entity_id','user_id','created_at desc']});
 
 /* English table comments, used in the generated DDL */
-const EN={"categories":"Product categories (tree)","uoms":"Units of measure","products":"Products (SKU) and tracking flags","product_uoms":"Unit conversions per product","partners":"Suppliers, customers and carriers","warehouses":"Physical warehouses","zones":"Zones inside a warehouse","locations":"Storage locations (bins)","lots":"Lots with manufacturing and expiry dates","inventory_balances":"Current stock per location, product, lot and status (hot table)","inventory_transactions":"Append-only stock ledger","product_abc":"ABC classification per warehouse by pick velocity","pick_faces":"Fixed pick locations per product with min / max","putaway_rules":"Putaway strategy rules evaluated in sequence","cycle_counts":"Stock count headers","cycle_count_lines":"Stock count lines","stock_adjustments":"Stock adjustment headers (require approval)","stock_adjustment_lines":"Stock adjustment lines","transfer_orders":"Warehouse transfers between two warehouses","transfer_order_lines":"Warehouse transfer lines","inbound_orders":"Expected receipts (ASN / PO)","inbound_order_lines":"Expected receipt lines","receipts":"Physical receiving sessions","receipt_lines":"Scanned received goods with QC result","return_orders":"Customer returns (RMA)","return_order_lines":"Customer return lines (requested and received)","return_line_results":"Inspection result and disposition per part of a return line","waves":"Pick waves","outbound_orders":"Outbound orders (SO)","outbound_order_lines":"Outbound order lines","reservations":"Stock reserved for outbound order lines","allocation_rules":"Allocation strategy rules per customer / product / order type","shipments":"Shipments handed to carriers","packages":"Packed cartons","package_items":"Items inside each carton","tasks":"Warehouse task queue (putaway, pick, move, replenish, count)","users":"User accounts","roles":"Roles","permissions":"Fine-grained permissions","role_permissions":"Role to permission mapping","user_roles":"User to role mapping","user_warehouses":"Warehouses a user may operate in","settings":"System settings with optional per-warehouse override","document_sequences":"Document number counters per prefix and day","audit_logs":"User action audit log","refresh_tokens":"Refresh tokens per login session (hash only, rotated on use)"};
+const EN={"categories":"Product categories (tree)","uoms":"Units of measure","products":"Products (SKU) and tracking flags","product_uoms":"Unit conversions per product","partners":"Suppliers, customers and carriers","warehouses":"Physical warehouses","zones":"Zones inside a warehouse","locations":"Storage locations (bins)","lots":"Lots with manufacturing and expiry dates","inventory_balances":"Current stock per location, product, lot and status (hot table)","inventory_transactions":"Append-only stock ledger","product_abc":"ABC classification per warehouse by pick velocity","pick_faces":"Fixed pick locations per product with min / max","putaway_rules":"Putaway strategy rules evaluated in sequence","cycle_counts":"Stock count headers","cycle_count_lines":"Stock count lines","stock_adjustments":"Stock adjustment headers (require approval)","stock_adjustment_lines":"Stock adjustment lines","transfer_orders":"Warehouse transfers between two warehouses","transfer_order_lines":"Warehouse transfer lines","inbound_orders":"Expected receipts (ASN / PO)","inbound_order_lines":"Expected receipt lines","receipts":"Physical receiving sessions","receipt_lines":"Scanned received goods with QC result","return_orders":"Customer returns (RMA)","return_order_lines":"Customer return lines (requested and received)","return_line_results":"Inspection result and disposition per part of a return line","waves":"Pick waves","outbound_orders":"Outbound orders (SO)","outbound_order_lines":"Outbound order lines","reservations":"Stock reserved for outbound order lines","allocation_rules":"Allocation strategy rules per customer / product / order type","shipments":"Shipments handed to carriers","packages":"Packed cartons","package_items":"Items inside each carton","tasks":"Warehouse task queue (putaway, pick, move, replenish, count)","users":"User accounts","roles":"Roles","permissions":"Fine-grained permissions","role_permissions":"Role to permission mapping","user_roles":"User to role mapping","user_warehouses":"Warehouses a user may operate in","settings":"System settings with optional per-warehouse override","document_sequences":"Document number counters per prefix and day","audit_logs":"User action audit log","notifications":"Per-user notifications (bell), pushed over WebSocket","refresh_tokens":"Refresh tokens per login session (hash only, rotated on use)"};
 
 /* ---------- derived ---------- */
 const by=Object.fromEntries(T.map(x=>[x.n,x]));
@@ -5287,7 +5402,7 @@ for(const x of T)for(const c of x.c){const d=fkOf(c);if(!d||d===x.n)continue;con
 const nFk=T.reduce((a,x)=>a+x.c.filter(c=>fkOf(c)).length,0);
 const esc=s=>String(s).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const aid=n=>'t-'+n.replace(/_/g,'-');
-document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.21</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>156</b>dòng endpoint</span>`;
+document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.22</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>159</b>dòng endpoint</span>`;
 
 /* ---------- diagram ---------- */
 const CW=240,BW=190,BH=30,GAP=12,X0=20,Y0=58;const pos={};

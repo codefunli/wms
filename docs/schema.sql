@@ -713,6 +713,22 @@ create table package_items (
 );
 create index ix_package_items_package_id on package_items (package_id);
 
+-- Per-user notifications (bell), pushed over WebSocket
+create table notifications (
+  id bigint generated always as identity primary key,
+  user_id bigint not null references users(id),
+  warehouse_id bigint references warehouses(id),
+  code varchar(50) not null,
+  params jsonb,
+  link varchar(255),
+  read_at timestamptz,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_notifications_user_id_read_at on notifications (user_id, read_at);
+
 -- Refresh tokens per login session (hash only, rotated on use)
 create table refresh_tokens (
   id bigint generated always as identity primary key,

@@ -211,7 +211,8 @@ web/
 | Access token | Chỉ giữ trong bộ nhớ (không `localStorage` / `sessionStorage`); hồ sơ người dùng (tên, quyền, kho) để trong `sessionStorage` để màn hình đọc ngay. Tải lại trang hoặc mở tab mới: gọi `/auth/refresh` bằng cookie để lấy access token. Nhận `401`: gọi `/auth/refresh` một lần (nhiều request cùng lúc dùng chung một lần gọi) rồi gửi lại; refresh thất bại thì về trang đăng nhập |
 | Bảo vệ route | `middleware.ts` kiểm tra cookie phiên; component `<Can permission="…">` ẩn phần tử theo quyền; trang thiếu quyền hiện 403 |
 | Cache | TanStack Query, khóa dạng `['outbound-orders', warehouseId, filters]`. Sau mỗi hành động thành công, làm mới các khóa liên quan (ví dụ ship → đơn, chuyến giao, tồn) |
-| Realtime | STOMP qua WebSocket; sự kiện tác vụ và cảnh báo chỉ dùng để làm mới cache, không sửa dữ liệu trực tiếp trên màn hình |
+| Realtime | STOMP qua WebSocket (client tự viết trong `lib/stomp.ts`, không thêm thư viện), một kết nối cho mỗi tab, đi qua `/ws` của Next (rewrite tới backend). Nghe kênh tác vụ và cảnh báo của kho đang chọn; đổi kho thì đổi kênh. Tin chỉ dùng để làm mới cache TanStack Query, không sửa dữ liệu trực tiếp trên màn hình. Mất kết nối thì tự nối lại sau 1, 2, 4… tối đa 30 giây, mỗi lần lấy access token mới. Đang kết nối thì polling của màn hình tác vụ, PDA và đợt soạn giãn ra 5 phút; mất kết nối thì quay lại 15–20 giây |
+| Chuông thông báo | Trên thanh trên cùng của web: số chưa đọc, 15 thông báo gần nhất, bấm để mở chứng từ và đánh dấu đã đọc, nút đọc hết; chấm xanh / xám cho biết đang có kết nối trực tiếp. Thông báo mới hiện thêm thẻ nổi ở góc dưới 8 giây, trên cả web và PDA |
 | Đa ngôn ngữ | Tiếng Việt và tiếng Anh ngay từ MVP, chi tiết ở mục 9.9 |
 
 ### 9.9. Đa ngôn ngữ (tiếng Việt, tiếng Anh)

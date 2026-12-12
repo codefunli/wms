@@ -1,5 +1,6 @@
 package com.wms.inventory.service;
 
+import com.wms.realtime.NotificationService;
 import com.wms.auth.service.AuthenticatedUser;
 import com.wms.auth.service.CurrentUser;
 import com.wms.common.data.Specs;
@@ -76,6 +77,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 public class TransferService {
 
+    private final NotificationService notifications;
+
     public static final String PREFIX = "CK";
 
     private final TransferOrderRepository transfers;
@@ -101,7 +104,9 @@ public class TransferService {
                            OutboundOrderRepository outboundOrders, OutboundCancelService outboundCancel,
                            AllocationService allocation, InboundOrderRepository inboundOrders,
                            InboundOrderLineRepository inboundLines, DocumentNumberService numbers, EntityManager em,
-                           Messages messages) {
+                           Messages messages,
+            NotificationService notifications) {
+        this.notifications = notifications;
         this.transfers = transfers;
         this.lines = lines;
         this.warehouses = warehouses;
@@ -238,6 +243,10 @@ public class TransferService {
         }
         t.setInboundOrderId(in.getId());
         t.setStatus(TransferOrderStatus.IN_TRANSIT);
+        // The destination learns that goods are on their way and which inbound order to receive them on
+        notifications.notifyPermission(t.getToWarehouseId(), "INBOUND_RECEIVE", NotificationService.TRANSFER_IN_TRANSIT,
+                Map.of("transferNo", t.getTransferNo(), "from", code(t.getFromWarehouseId()), "inboundOrderNo", in.getOrderNo()),
+                "/inbound/orders/" + in.getId());
     }
 
     /** The destination finished receiving (or closed the order with a shortage): the transfer is complete. */

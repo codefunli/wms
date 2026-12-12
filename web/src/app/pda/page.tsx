@@ -1,5 +1,6 @@
 "use client";
 
+import { usePollInterval } from "@/components/realtime";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
@@ -18,6 +19,7 @@ export default function PdaHome() {
   const tc = useTranslations("common");
   const router = useRouter();
   const warehouseId = useWarehouseId();
+  const poll = usePollInterval();
   const perms = getUser()?.permissions ?? [];
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -37,25 +39,25 @@ export default function PdaHome() {
   const { data: picks } = useQuery({
     queryKey: ["tasks", "pda-pick", wh],
     enabled: !!wh && perms.includes("TASK_VIEW"),
-    refetchInterval: 20_000,
+    refetchInterval: poll(20_000),
     queryFn: () => api<PageResponse<Task>>(`/tasks?warehouseId=${wh}&taskType=PICK&status=PENDING&size=1`),
   });
   const { data: replenish } = useQuery({
     queryKey: ["tasks", "pda-replenish", wh],
     enabled: !!wh && perms.includes("TASK_VIEW"),
-    refetchInterval: 20_000,
+    refetchInterval: poll(20_000),
     queryFn: () => api<PageResponse<Task>>(`/tasks?warehouseId=${wh}&taskType=REPLENISH&status=PENDING&size=1`),
   });
   const { data: countTasks } = useQuery({
     queryKey: ["tasks", "pda-count", wh],
     enabled: !!wh && perms.includes("TASK_VIEW"),
-    refetchInterval: 20_000,
+    refetchInterval: poll(20_000),
     queryFn: () => api<PageResponse<Task>>(`/tasks?warehouseId=${wh}&taskType=COUNT&status=PENDING&size=1`),
   });
   const { data: returns } = useQuery({
     queryKey: ["returns", "pda-count", wh],
     enabled: !!wh && perms.includes("RETURN_EDIT"),
-    refetchInterval: 20_000,
+    refetchInterval: poll(20_000),
     queryFn: async () => {
       const n = (status: string) => api<PageResponse<unknown>>(`/return-orders?warehouseId=${wh}&status=${status}&size=1`).then((p) => p.totalElements);
       return (await n("REQUESTED")) + (await n("RECEIVING"));

@@ -414,9 +414,10 @@ Luật cất hàng `FIXED_LOCATION` cũng dùng bảng `pick_faces` và không c
 |---|---|---|
 | Đối soát tồn | 01:00 hằng ngày | So sánh sổ giao dịch với bảng tồn và reservation với `qty_reserved` (truy vấn bên dưới). **Chỉ báo cáo cho ADMIN, không tự sửa** |
 | Hết hạn lô | 00:15 hằng ngày | Lô có `expiry_date < hôm nay` → `EXPIRED`; tồn của lô chuyển `AVAILABLE` → `HOLD` (giao dịch `STATUS_CHANGE`) |
-| Cảnh báo | 07:00 hằng ngày | Sắp hết hạn trong `{alert.expiringDays}` ngày; tồn dưới `min_stock`; không xuất trong `{alert.slowMovingDays}` ngày. Đẩy qua WebSocket và dashboard |
+| Cảnh báo | 07:00 hằng ngày | Sắp hết hạn trong `{alert.expiringDays}` ngày; tồn dưới `min_stock`; không xuất trong `{alert.slowMovingDays}` ngày. Job gửi số tồn dưới mức tối thiểu và số lô sắp hết hạn lên kênh `/topic/warehouses/{id}/alerts` và một thông báo `STOCK_ALERTS` cho người có `INVENTORY_VIEW` ở kho đó; kho không có gì cần báo thì không gửi (mục 8.22) |
 | Bổ sung hàng | Mỗi phút xét từng kho; chạy khi đã qua `{replenish.intervalMinutes}` phút từ lần trước | Mục 8.11 |
 | Phân loại ABC | 01:30 hằng ngày (`wms.abc.cron`) | Tính lại nhóm A/B/C cho mọi kho đang hoạt động (mục 8.4) |
+| Dọn thông báo | 02:50 hằng ngày | Xóa thông báo đã đọc quá 90 ngày (mục 8.22) |
 | Dọn refresh token | 02:45 hằng ngày | Xóa token hết hạn hoặc bị thu hồi quá 30 ngày (mục 8.19) |
 | Dọn Idempotency-Key | Redis tự hết hạn sau 24 giờ | — |
 | Dọn dòng tồn bằng 0 | Hằng tháng | Xóa dòng `qty_on_hand = 0`, `qty_reserved = 0`, không reservation nào trỏ tới |
@@ -713,3 +714,24 @@ stateDiagram-v2
 6. Kho đến nhận đủ (`RECEIVED`) hoặc **đóng phiếu nhập khi thiếu** → phiếu chuyển kho `COMPLETED`. Phần đã xuất mà không nhận được ghi là **hao hụt vận chuyển** trên phiếu chuyển kho.
 7. **Hủy** chỉ được trước khi giao. Hủy phiếu chuyển kho thì hủy luôn đơn xuất (trả hàng giữ, hàng đã soạn có tác vụ cất trả lại, mục 8.9); hủy đơn xuất từ màn hình xuất kho thì phiếu chuyển kho cũng thành `CANCELLED`. Phiếu nhập loại `TRANSFER` **không hủy được** (hàng đã rời kho đi), chỉ đóng.
 8. **Quyền.** Xem: `INVENTORY_VIEW` và có quyền ở kho đi hoặc kho đến. Tạo, sửa, xác nhận, hủy: `TRANSFER_CREATE` và có quyền ở kho đi.
+
+### 8.22. Thông báo realtime
+
+Hai loại tin, cùng đi qua STOMP (mục 7.4.8):
+
+- **Tin làm mới**: tác vụ thay đổi hoặc có cảnh báo tồn thì gửi lên kênh của kho. Không lưu; màn hình nhận tin thì tải lại dữ liệu đang xem. Mọi chỗ tạo hoặc đổi tác vụ (nhận hàng, đợt soạn, kiểm kê, bổ sung hàng, màn hình điều phối) đều được bắt ở tầng Hibernate, nên không phụ thuộc từng service có nhớ gửi hay không.
+- **Thông báo riêng**: lưu vào bảng `notifications` trong cùng giao dịch với thay đổi gây ra nó, rồi đẩy tới `/user/queue/notifications` sau khi commit. Người dùng mở lại trang vẫn thấy trên chuông.
+
+| Mã | Khi nào | Người nhận | Tham số | Mở tới |
+|---|---|---|---|---|
+| `TASK_ASSIGNED` | Giao tác vụ cho một người (`POST /tasks/{id}/assign`) | Người được giao, trừ khi tự giao cho mình | `taskNo`, `taskType` | Tác vụ trên PDA |
+| `ADJUSTMENT_PENDING` | Gửi duyệt phiếu điều chỉnh, hoặc chênh lệch kiểm kê vượt ngưỡng tự duyệt | Người có `ADJUST_APPROVE` ở kho đó và quản trị viên, trừ người gửi | `adjNo` | Phiếu điều chỉnh |
+| `ADJUSTMENT_APPROVED` / `ADJUSTMENT_REJECTED` | Duyệt / từ chối phiếu | Người lập phiếu | `adjNo`, `reason` (khi từ chối) | Phiếu điều chỉnh |
+| `TRANSFER_IN_TRANSIT` | Kho đi giao hàng chuyển kho, phiếu nhập ở kho đến được tạo | Người có `INBOUND_RECEIVE` ở kho đến | `transferNo`, `from`, `inboundOrderNo` | Phiếu nhập |
+| `STOCK_ALERTS` | Job cảnh báo 07:00, khi có hàng dưới mức tối thiểu hoặc sắp hết hạn | Người có `INVENTORY_VIEW` ở kho đó | `warehouse`, `LOW_STOCK`, `EXPIRING` | Tra cứu tồn, tab cảnh báo |
+
+Quy tắc:
+
+- Không lưu câu chữ: chỉ lưu `code` và `params`; web dịch theo ngôn ngữ người dùng đang chọn (mục 9.9).
+- Realtime chỉ là tiện ích: gửi lỗi thì ghi log, không làm hỏng nghiệp vụ. Màn hình vẫn tự tải lại định kỳ, chỉ giãn ra 5 phút khi đang có kết nối.
+- Người dùng chỉ đọc và đánh dấu thông báo của chính mình. Thông báo đã đọc giữ 90 ngày.

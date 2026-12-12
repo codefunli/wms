@@ -6,7 +6,12 @@ const withNextIntl = createNextIntlPlugin("./src/i18n/request.ts");
 const nextConfig: NextConfig = {
   // Proxy /api to Spring Boot so the browser talks to one origin (no CORS, same cookies)
   async rewrites() {
-    return [{ source: "/api/:path*", destination: `${process.env.API_URL ?? "http://localhost:8080"}/api/:path*` }];
+    const api = process.env.API_URL ?? "http://localhost:8080";
+    // /ws carries the STOMP WebSocket (realtime); the dev server forwards the upgrade to the backend
+    return [
+      { source: "/api/:path*", destination: `${api}/api/:path*` },
+      { source: "/ws", destination: `${api}/ws` },
+    ];
   },
 };
 

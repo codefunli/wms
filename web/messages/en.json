@@ -1015,5 +1015,18 @@
       "IN_TRANSIT": "In transit",
       "COMPLETED": "Received at destination"
     }
+  },
+  "notify": {
+    "title": "Notifications",
+    "readAll": "Mark all as read",
+    "empty": "No notifications yet",
+    "live": "Receiving live updates",
+    "offline": "Live connection lost — reconnecting",
+    "TASK_ASSIGNED": "You were assigned {taskType} task {taskNo}",
+    "ADJUSTMENT_PENDING": "Adjustment {adjNo} is waiting for your approval",
+    "ADJUSTMENT_APPROVED": "Adjustment {adjNo} was approved",
+    "ADJUSTMENT_REJECTED": "Adjustment {adjNo} was rejected: {reason}",
+    "TRANSFER_IN_TRANSIT": "Transfer {transferNo} from {from} is on its way — receive it on inbound order {inboundOrderNo}",
+    "STOCK_ALERTS": "Stock alerts for {warehouse}: {LOW_STOCK} products below minimum, {EXPIRING} lots expiring soon"
   }
 }

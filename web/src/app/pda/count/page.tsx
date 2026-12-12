@@ -1,5 +1,6 @@
 "use client";
 
+import { usePollInterval } from "@/components/realtime";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 import { useRouter } from "next/navigation";
@@ -14,11 +15,12 @@ export default function PdaCountList() {
   const tc = useTranslations("common");
   const router = useRouter();
   const warehouseId = useWarehouseId();
+  const poll = usePollInterval();
   const [error, setError] = useState<string | null>(null);
   const { data } = useQuery({
     queryKey: ["tasks", "pda-count-list", warehouseId],
     enabled: warehouseId != null,
-    refetchInterval: 15_000,
+    refetchInterval: poll(15_000),
     queryFn: () => api<PageResponse<Task>>(`/tasks?warehouseId=${warehouseId}&taskType=COUNT&status=PENDING&size=100&sort=priority,asc&sort=id,asc`),
   });
   async function claim(task: Task) {
