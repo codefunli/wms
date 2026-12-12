@@ -27,6 +27,8 @@ const errors = {
   EXPIRY_REQUIRED: ['Thiếu hạn dùng', 'SKU {0} quản lý hạn dùng, cần nhập hạn dùng.', 'Expiry date required', 'SKU {0} tracks expiry; an expiry date is required.'],
   LOT_EXPIRY_MISMATCH: ['Hạn dùng không khớp lô', 'Lô {0} đã có hạn dùng {1}, khác hạn vừa nhập {2}.', 'Expiry does not match lot', 'Lot {0} already has expiry {1}, not {2}.'],
   WRONG_PRODUCT: ['Sai sản phẩm', 'SKU {0} không có trong phiếu {1}.', 'Wrong product', 'SKU {0} is not on order {1}.'],
+  WRONG_LOCATION: ['Sai vị trí', 'Vừa quét vị trí {0}, cần lấy hàng ở {1}.', 'Wrong location', 'Scanned location {0}; pick from {1}.'],
+  WRONG_LOT: ['Sai lô', 'Lô {0} không dùng được, cần lô {1} (hoặc lô khác cùng vị trí, hết hạn không muộn hơn, còn đủ hàng).', 'Wrong lot', 'Lot {0} cannot be used; lot {1} is required (or another lot in the same bin expiring no later, with enough stock).'],
   OVER_RECEIPT: ['Nhận vượt số dự kiến', 'SKU {0}: tối đa còn nhận được {1}, vừa quét {2}.', 'Over-receipt', 'SKU {0}: at most {1} more can be received; scanned {2}.'],
   LOCATION_FULL: ['Vị trí không đủ chỗ', 'Vị trí {0} không đủ sức chứa (khối lượng hoặc thể tích).', 'Location full', 'Location {0} does not have enough capacity (weight or volume).'],
   REQUEST_IN_PROGRESS: ['Yêu cầu đang được xử lý', 'Yêu cầu với Idempotency-Key này đang được xử lý, hãy thử lại sau ít giây.', 'Request in progress', 'A request with this Idempotency-Key is still being processed; retry in a few seconds.'],
@@ -40,7 +42,8 @@ const entities = {
   partner: ['đối tác', 'Partner'], warehouse: ['kho', 'Warehouse'], zone: ['khu', 'Zone'], location: ['vị trí', 'Location'],
   lot: ['lô', 'Lot'], balance: ['dòng tồn', 'Stock row'],
   inboundOrder: ['phiếu nhập', 'Inbound order'], receipt: ['lần nhận', 'Receipt'], receiptLine: ['dòng nhận', 'Receipt line'],
-  task: ['tác vụ', 'Task'], abc: ['phân loại ABC', 'ABC classification'], user: ['người dùng', 'User'],
+  task: ['tác vụ', 'Task'], outboundOrder: ['đơn xuất', 'Outbound order'], wave: ['đợt soạn hàng', 'Pick wave'],
+  package: ['thùng hàng', 'Carton'], packageItem: ['dòng trong thùng', 'Carton line'], shipment: ['chuyến giao', 'Shipment'], abc: ['phân loại ABC', 'ABC classification'], user: ['người dùng', 'User'],
 };
 // Texts used inside INVALID_STATE details
 const states = {
@@ -66,6 +69,24 @@ const states = {
   'label.lot': ['LÔ', 'LOT'], 'label.expiry': ['HẠN DÙNG', 'EXPIRY'], 'label.qty': ['SỐ LƯỢNG', 'QTY'],
   'label.putawayTo': ['CẤT VÀO VỊ TRÍ', 'PUT AWAY TO'], 'label.qcHold': ['CHỜ QC – KHÔNG XUẤT', 'QC HOLD – DO NOT SHIP'],
   'label.damaged': ['HÀNG HỎNG', 'DAMAGED'],
+  'label.from': ['Người gửi', 'From'], 'label.to': ['Người nhận', 'Ship to'], 'label.carrier': ['Đơn vị vận chuyển', 'Carrier'],
+  'label.order': ['Đơn hàng', 'Order'], 'label.carton': ['Thùng', 'Carton'], 'label.weight': ['Cân nặng', 'Weight'],
+  'label.orders': ['Số đơn', 'Orders'], 'label.lines': ['Số dòng', 'Lines'], 'label.location': ['Vị trí', 'Location'],
+  'label.product': ['Sản phẩm', 'Product'], 'label.task': ['Tác vụ', 'Task'], 'label.pickList': ['Danh sách soạn hàng', 'Pick list'],
+  'state.orderOtherWarehouse': ['Đơn {0} không thuộc kho {1}.', 'Order {0} does not belong to warehouse {1}.'],
+  'state.waveStatus': ['Đợt {0} đang ở trạng thái {1}.', 'Wave {0} is {1}.'],
+  'state.noPackingLocation': ['Kho chưa có vị trí đóng gói {0} (cấu hình outbound.packingLocationCode).', 'The warehouse has no packing location {0} (setting outbound.packingLocationCode).'],
+  'state.overPack': ['SKU {0}: chỉ còn {1} đã soạn chưa đóng gói, không đóng được {2}.', 'SKU {0}: only {1} picked and not yet packed; cannot pack {2}.'],
+  'state.emptyPackage': ['Thùng {0} đang rỗng.', 'Carton {0} is empty.'],
+  'state.weightRequired': ['Cần nhập cân nặng thùng {0}.', 'Enter the weight of carton {0}.'],
+  'state.packageNotEmpty': ['Thùng {0} còn hàng, hãy bỏ hàng ra trước.', 'Carton {0} is not empty; remove its items first.'],
+  'state.packageClosed': ['Thùng {0} đã đóng.', 'Carton {0} is already closed.'],
+  'state.packageOpen': ['Thùng {0} chưa đóng.', 'Carton {0} is still open.'],
+  'state.packageOnShipment': ['Thùng {0} đã xếp lên chuyến khác hoặc chưa đóng.', 'Carton {0} is on another shipment or not closed.'],
+  'state.shipmentEmpty': ['Chuyến {0} chưa có thùng nào.', 'Shipment {0} has no cartons.'],
+  'state.shipmentStatus': ['Chuyến {0} đang ở trạng thái {1}.', 'Shipment {0} is {1}.'],
+  'state.orderSplitShipment': ['Đơn {0} còn thùng chưa xếp lên chuyến này.', 'Order {0} has cartons that are not on this shipment.'],
+  'state.partialShipment': ['Đơn {0} còn thiếu hàng; cấu hình hiện không cho giao một phần.', 'Order {0} is short; partial shipment is not allowed by the settings.'],
   'state.baseUomFactor': ['Đơn vị cơ sở phải có hệ số 1.', 'The base unit must have factor 1.'],
 };
 // Bean Validation messages; {1}, {2} are constraint attributes in alphabetical order
@@ -96,12 +117,14 @@ const vi = {
   REVIEW: 'Chờ xem xét', SALES: 'Bán hàng', SCRAP: 'Hủy bỏ', SHIP: 'Xuất giao', SHIPPED: 'Đã xuất', SHIPPING: 'Đang giao', SPOT: 'Kiểm kê đột xuất',
   STAGING: 'Khu tập kết', STATUS_CHANGE: 'Đổi trạng thái', STORAGE: 'Lưu trữ', SUPPLIER: 'Nhà cung cấp', TRANSFER: 'Chuyển kho',
   LOCKED: 'Bị khóa',
+  FEFO: 'Hết hạn trước xuất trước (FEFO)', FIFO: 'Nhập trước xuất trước (FIFO)', LIFO: 'Nhập sau xuất trước (LIFO)',
 };
 const en = {
   A: 'Class A', B: 'Class B', C: 'Class C',
   BIN: 'Bin', DOCK: 'Dock', FULL: 'Full count', CYCLE: 'Cycle count', SPOT: 'Spot count', QUARANTINE: 'QC pending',
   ADJUST_IN: 'Adjustment in', ADJUST_OUT: 'Adjustment out', RETURN_TO_VENDOR: 'Return to vendor', IN_PROGRESS: 'In progress',
   PENDING_APPROVAL: 'Pending approval', STATUS_CHANGE: 'Status change', CUSTOMER_RETURN: 'Customer return', RELEASED: 'Released',
+  FEFO: 'First expired, first out (FEFO)', FIFO: 'First in, first out (FIFO)', LIFO: 'Last in, first out (LIFO)',
   STAGING: 'Staging', PICK: 'Pick', SHIP: 'Ship', MOVE: 'Move', COUNT: 'Count', RECEIPT: 'Receipt',
 };
 const human = v => en[v] || (v[0] + v.slice(1).toLowerCase().replace(/_/g, ' '));

@@ -1,5 +1,5 @@
-// Seeds demo master data and one confirmed inbound order through the REST API, so the receiving flow can be
-// tried end to end. Idempotent: existing codes are reused. Usage: node scripts/seed-demo.mjs
+// Seeds demo master data, one confirmed inbound order and one confirmed outbound order through the REST API, so
+// the receiving and shipping flows can be tried end to end (the outbound order uses stock received earlier). Idempotent: existing codes are reused. Usage: node scripts/seed-demo.mjs
 // Reads API_URL, WMS_ADMIN_USERNAME and WMS_ADMIN_PASSWORD from .env (never printed).
 import fs from "node:fs";
 
@@ -46,9 +46,10 @@ const sto = await zone("STO", "Kho kệ", "STORAGE");
 const pck = await zone("PCK", "Khu soạn hàng", "PICKING");
 const qrt = await zone("QRT", "Khu cách ly", "QUARANTINE");
 const dmg = await zone("DMG", "Khu hàng lỗi", "DAMAGE");
+const pak = await zone("PAK", "Khu đóng gói", "STAGING");
 
 const existing = new Set(list(await call("GET", `/locations?warehouseId=${wh.id}&size=200`)).map((l) => l.code));
-for (const [z, code, type] of [[rcv, "RCV-01", "DOCK"], [rcv, "RCV-02", "DOCK"], [qrt, "QRT-01", "FLOOR"], [dmg, "DMG-01", "FLOOR"]]) {
+for (const [z, code, type] of [[rcv, "RCV-01", "DOCK"], [rcv, "RCV-02", "DOCK"], [qrt, "QRT-01", "FLOOR"], [dmg, "DMG-01", "FLOOR"], [pak, "PACK-01", "FLOOR"]]) {
   if (!existing.has(code)) await call("POST", "/locations", { warehouseId: wh.id, zoneId: z.id, code, locationType: type });
 }
 await call("POST", "/locations/bulk", { warehouseId: wh.id, zoneId: sto.id, aisleFrom: "A", aisleTo: "B", rackFrom: 1, rackTo: 3, levelFrom: 1, levelTo: 2, binFrom: 1, binTo: 2, locationType: "BIN", maxWeightKg: 500 });
@@ -66,6 +67,13 @@ const thung = await uom("THUNG", "Thùng");
 const suppliers = list(await call("GET", "/partners?type=SUPPLIER&size=200"));
 const supplier = suppliers.find((p) => p.code === "NCC001")
   ?? (await call("POST", "/partners", { code: "NCC001", name: "Công ty CP Sữa ABC", type: "SUPPLIER", phone: "024 3888 1234" }));
+
+async function partner(code, name, type, extra = {}) {
+  return list(await call("GET", `/partners?type=${type}&size=200`)).find((p) => p.code === code)
+    ?? (await call("POST", "/partners", { code, name, type, ...extra }));
+}
+const customer = await partner("KH001", "Siêu thị Minh Anh", "CUSTOMER", { phone: "0912 345 678", address: "25 Trần Duy Hưng, Cầu Giấy, Hà Nội" });
+const carrier = await partner("GHN", "Giao Hàng Nhanh", "CARRIER", { phone: "1900 636 677" });
 
 async function product(p) {
   const found = list(await call("GET", `/products?q=${encodeURIComponent(p.sku)}&size=5`)).find((x) => x.sku === p.sku);
@@ -88,5 +96,16 @@ const order = await call("POST", "/inbound-orders", {
   ],
 });
 await call("POST", `/inbound-orders/${order.id}/confirm`, { version: order.version });
-console.log(JSON.stringify({ warehouse: wh.code, order: order.orderNo, orderId: order.id,
+
+const out = await call("POST", "/outbound-orders", {
+  warehouseId: wh.id, customerId: customer.id, carrierId: carrier.id, orderType: "SALES", externalRef: `SO-DEMO-${Date.now() % 100000}`,
+  priority: 3, requiredDate: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
+  shipToName: customer.name, shipToPhone: customer.phone, shipToAddress: customer.address,
+  lines: [
+    { productId: milk.id, uomId: milk.baseUomId, orderedQty: 12 },
+    { productId: water.id, uomId: water.baseUomId, orderedQty: 6 },
+  ],
+});
+await call("POST", `/outbound-orders/${out.id}/confirm`, { version: out.version });
+console.log(JSON.stringify({ warehouse: wh.code, order: order.orderNo, orderId: order.id, outbound: out.orderNo, outboundId: out.id,
   barcodes: { milkUnit: milkEan, milkCarton: gtin14("1", milkEan), water: water.barcode, biscuit: biscuit.barcode } }, null, 2));

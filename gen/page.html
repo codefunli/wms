@@ -344,7 +344,8 @@ t('waves','out','Đợt soạn hàng gom nhiều đơn.',`
 wave_no|varchar(30)|NN UQ|
 warehouse_id|bigint|NN FK:warehouses|
 status|varchar(20)|NN|PLANNED, RELEASED, COMPLETED, CANCELLED|default 'PLANNED'
-released_at|timestamptz||`);
+released_at|timestamptz||
+version|bigint|NN|@Version (optimistic lock)|default 0`);
 t('outbound_orders','out','Đơn xuất kho (SO).',`
 order_no|varchar(30)|NN UQ|
 warehouse_id|bigint|NN FK:warehouses|
@@ -358,6 +359,7 @@ required_date|date||
 ship_to_name|varchar(150)||
 ship_to_phone|varchar(20)||
 ship_to_address|text||
+note|text||
 status|varchar(20)|NN|DRAFT, CONFIRMED, ALLOCATED, PICKING, PICKED, PACKED, SHIPPED, CANCELLED|default 'DRAFT'
 version|bigint|NN|@Version (optimistic lock)|default 0`,{i:['status, required_date','wave_id']});
 t('outbound_order_lines','out','Dòng hàng của đơn xuất, theo dõi số lượng qua từng bước.',`
@@ -368,7 +370,8 @@ uom_id|bigint|NN FK:uoms|
 ordered_qty|numeric(18,3)|NN|
 allocated_qty|numeric(18,3)|NN||default 0
 picked_qty|numeric(18,3)|NN||default 0
-shipped_qty|numeric(18,3)|NN||default 0`,{u:[['outbound_order_id','line_no']]});
+shipped_qty|numeric(18,3)|NN||default 0
+short_qty|numeric(18,3)|NN|Số không giao được (thiếu hàng khi soạn hoặc giao một phần)|default 0`,{u:[['outbound_order_id','line_no']]});
 t('reservations','out','Giữ tồn: dòng đơn xuất nào đang giữ bao nhiêu ở dòng tồn nào.',`
 outbound_order_line_id|bigint|NN FK:outbound_order_lines|
 inventory_balance_id|bigint|NN FK:inventory_balances|
@@ -376,7 +379,7 @@ product_id|bigint|NN FK:products|
 location_id|bigint|NN FK:locations|
 lot_id|bigint|FK:lots|
 qty|numeric(18,3)|NN||check (qty > 0)
-status|varchar(20)|NN|ACTIVE, PICKED, SHIPPED, RELEASED|default 'ACTIVE'`,{i:['outbound_order_line_id','inventory_balance_id']});
+status|varchar(20)|NN|ACTIVE, PICKED, SHIPPED, RELEASED|default 'ACTIVE'`,{i:['outbound_order_line_id','inventory_balance_id','status']});
 t('shipments','out','Chuyến giao cho đơn vị vận chuyển.',`
 shipment_no|varchar(30)|NN UQ|
 warehouse_id|bigint|NN FK:warehouses|
@@ -384,7 +387,8 @@ carrier_id|bigint|FK:partners|
 tracking_no|varchar(100)||Mã vận đơn
 status|varchar(20)|NN|PACKING, READY, SHIPPED, DELIVERED|default 'PACKING'
 shipped_by|bigint|FK:users|
-shipped_at|timestamptz||`);
+shipped_at|timestamptz||
+version|bigint|NN|@Version (optimistic lock)|default 0`);
 t('packages','out','Thùng đã đóng gói.',`
 package_no|varchar(40)|NN UQ|Mã thùng / SSCC
 shipment_id|bigint|FK:shipments|Gán khi xếp lên chuyến
@@ -419,7 +423,7 @@ assigned_to|bigint|FK:users|
 started_at|timestamptz||
 completed_at|timestamptz||
 stock_status|varchar(20)||AVAILABLE, QUARANTINE, DAMAGED, HOLD — trạng thái tồn của hàng cần chuyển
-version|bigint|NN|@Version (optimistic lock)|default 0`,{i:['warehouse_id, status, task_type','assigned_to, status','ref_type, ref_id']});
+version|bigint|NN|@Version (optimistic lock)|default 0`,{i:['warehouse_id, status, task_type','assigned_to, status','ref_type, ref_id','reservation_id']});
 t('users','sys','Tài khoản người dùng.',`
 username|varchar(50)|NN UQ|
 password_hash|varchar(255)|NN|BCrypt

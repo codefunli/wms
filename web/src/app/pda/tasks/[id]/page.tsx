@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useFormatter, useTranslations } from "next-intl";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { use, useState } from "react";
+import { use, useEffect, useState } from "react";
 import { feedback, ScanInput } from "@/components/scan-input";
 import { StatusBadge } from "@/components/status-badge";
 import { api, ApiError, errorText, newIdempotencyKey } from "@/lib/api";
@@ -34,6 +34,8 @@ export default function PdaTask({ params }: { params: Promise<{ id: string }> })
 
   const { data: task } = useQuery({ queryKey: ["task", Number(id)], queryFn: () => api<Task>(`/tasks/${id}`) });
   const remaining = task ? task.qty - task.doneQty : 0;
+  // Pick tasks have their own screen (bin first, then goods)
+  useEffect(() => { if (task?.taskType === "PICK") router.replace(`/pda/pick/${task.id}`); }, [task, router]);
   const { data: alternatives } = useQuery({
     queryKey: ["suggestions", id, remaining],
     enabled: showAlt && !!task && remaining > 0 && task.status !== "DONE",

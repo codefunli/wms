@@ -187,6 +187,10 @@ flowchart TD
 - Lô `HOLD` hoặc `EXPIRED`; hoặc hạn dùng còn lại < `{outbound.minRemainingShelfLifeDays}` (mặc định 30 ngày).
 - Vị trí `BLOCKED`, hoặc đang nằm trong một phiếu kiểm kê `IN_PROGRESS` khi `{count.freezeLocations}` = true.
 
+**Số lượng trên dòng đơn:** `ordered_qty` theo đơn vị khách đặt; `allocated_qty`, `picked_qty`, `shipped_qty`, `short_qty` theo đơn vị cơ sở và **cộng dồn**. Số còn phải phân bổ = `ordered_qty × hệ số` − `allocated_qty` − `short_qty`. Thời điểm nhận của lô (cho FIFO / LIFO) lấy từ giao dịch `RECEIPT` đầu tiên của lô, không có thì lấy thời điểm tạo dòng tồn.
+
+**Khóa khi phân bổ:** lượt 1 khóa ứng viên bằng `FOR UPDATE SKIP LOCKED` (bỏ qua dòng đơn khác đang giữ); thiếu thì lượt 2 chờ khóa với `lock_timeout` 3 giây.
+
 **Phân bổ nhiều đơn cùng lúc** (`POST /outbound-orders/allocate`): xử lý theo `priority` tăng dần, `required_date` tăng dần, rồi `created_at`. Mỗi đơn chạy trong transaction riêng, để một đơn lỗi không làm hỏng cả lô.
 
 ```java
@@ -211,7 +215,9 @@ line.setAllocatedQty(line.getOrderedQtyBase().subtract(remaining));
 | Quy tắc | Chi tiết |
 |---|---|
 | Gom đơn | Chỉ đơn `ALLOCATED`, cùng kho. Tiêu chí gợi ý: cùng đơn vị vận chuyển, cùng ngày cần giao. Tối đa `{wave.maxOrders}` đơn (mặc định 30) |
-| Sinh tác vụ | Mỗi reservation sinh một tác vụ `PICK`. Các reservation cùng vị trí, cùng sản phẩm, cùng lô được gộp thành một tác vụ khi soạn theo đợt |
+| Sinh tác vụ | Mỗi reservation sinh một tác vụ `PICK` gắn `reservation_id`, ưu tiên bằng ưu tiên của đơn. Gộp các reservation cùng vị trí, sản phẩm, lô thành một tác vụ để giai đoạn sau (soạn gộp nhiều đơn rồi chia) |
+| Soạn riêng một đơn | `POST /outbound-orders/{id}/release` tạo đợt một đơn rồi phát lệnh ngay, dùng cho đơn gấp |
+| Hoàn tất đợt | Đợt → `COMPLETED` khi không còn đơn nào ở `ALLOCATED` hoặc `PICKING` |
 | Thứ tự tác vụ | Sắp theo khu → dãy → `pick_sequence`. Dãy lẻ đi theo chiều tăng, dãy chẵn đi theo chiều giảm (đi hình rắn, không quay đầu) |
 | Giao việc | `POST /tasks/next` trả tác vụ `PENDING` có ưu tiên cao nhất trong khu mà nhân viên đang đứng (khu của tác vụ vừa xong), rồi mới tới khu khác |
 | Đích đến | Tác vụ `PICK` chuyển hàng tới vị trí đóng gói mặc định của kho (`{outbound.packingLocationCode}`) |
@@ -226,6 +232,8 @@ line.setAllocatedQty(line.getOrderedQtyBase().subtract(remaining));
 | Barcode thuộc đúng sản phẩm (barcode đơn vị cơ sở hoặc barcode trong `product_uoms`) | `WRONG_PRODUCT` |
 | Lô quét = lô đã giữ | `WRONG_LOT`, trừ trường hợp đổi lô bên dưới |
 | `qty` ≤ số còn lại của tác vụ | `VALIDATION_ERROR` |
+
+**Giữ hàng đi theo hàng:** tác vụ `PICK` chuyển tồn từ vị trí → khu đóng gói bằng `move(carryReservation=true)`, nên số giữ chuyển theo sang dòng tồn ở khu đóng gói. Soạn đủ: reservation đổi vị trí sang khu đóng gói và chuyển `PICKED`. Soạn một phần: reservation được tách thành phần đã soạn (`PICKED`, ở khu đóng gói) và phần còn lại (`ACTIVE`, ở vị trí cũ). Đơn → `PICKED` khi không còn tác vụ `PICK` mở.
 
 **Đổi lô khi soạn** (chỉ khi `{outbound.allowLotSubstitution}` = true): nhân viên lấy lô khác **cùng vị trí**, có hạn dùng **không muộn hơn** lô đã giữ, và còn đủ khả dụng. Hệ thống nhả giữ trên lô cũ, giữ trên lô mới, ghi audit log.
 
@@ -244,7 +252,6 @@ sequenceDiagram
   API->>INV: release(N − X) on the original balance
   API->>INV: move (N − X) AVAILABLE → HOLD at that bin
   Note over INV: Only what is still on the books,<br/>at most on_hand − reserved
-  API->>API: create SPOT cycle count for the bin
   API->>AL: reallocate (N − X) from other bins
   alt stock found elsewhere
     AL-->>API: new reservation + new PICK task
@@ -255,17 +262,19 @@ sequenceDiagram
   API-->>NV: task DONE + next task
 ```
 
-Sau khi kiểm kê đột xuất, nếu hàng thật sự mất thì chênh lệch đi qua phiếu điều chỉnh như mục 8.10; nếu tìm thấy thì chuyển `HOLD` → `AVAILABLE`.
+**Bản 0.12 chưa tạo phiếu kiểm kê đột xuất** cho vị trí bị báo thiếu (chờ module kiểm kê); phần hàng `HOLD` nằm lại vị trí, quản lý xử lý bằng tay. Khi có module kiểm kê: sau khi kiểm đột xuất, nếu hàng thật sự mất thì chênh lệch đi qua phiếu điều chỉnh như mục 8.10; nếu tìm thấy thì chuyển `HOLD` → `AVAILABLE`.
 
 ### 8.8. Đóng gói và giao hàng
 
 | Quy tắc | Chi tiết |
 |---|---|
-| Quét vào thùng | Tổng đã đóng gói của một dòng đơn ≤ `picked_qty`. Barcode thùng hoặc hộp tự quy đổi ra số lượng cơ sở |
+| Mở thùng | Đơn ở `PICKING`, `PICKED` hoặc `PACKED` (mở thùng mới cho đơn `PACKED` đưa đơn về `PICKED`). Số thùng `TH-yyyyMMdd-nnnn` |
+| Quét vào thùng | Tổng đã đóng gói của một dòng đơn ≤ `picked_qty` − `shipped_qty`, vượt thì `409`. Số lượng = số nhập × hệ số đơn vị của barcode (hoặc số lượng trong GS1). Lô lấy theo các reservation `PICKED` của dòng, trừ phần đã đóng; nhãn GS1 có lô thì phải khớp lô, sai lô → `WRONG_LOT` |
 | Đóng thùng | Thùng rỗng không được đóng. Cân nặng bắt buộc khi `{outbound.requirePackageWeight}` = true |
-| Đơn → `PACKED` | Khi mọi dòng có tổng đóng gói = `picked_qty` và mọi thùng của đơn đã đóng |
+| Đơn → `PACKED` | Khi mọi dòng có tổng đóng gói = `picked_qty` − `shipped_qty` và mọi thùng của đơn đã đóng |
+| Lên chuyến | Chỉ thùng đã đóng, của đơn `PACKED`. Chuyến → `READY` khi có thùng. Xác nhận giao yêu cầu mọi thùng của mỗi đơn trong chuyến đều đã lên chuyến |
 | Giao một phần | Đơn còn dòng thiếu (`picked_qty` < `ordered_qty`) chỉ được giao nếu `{outbound.allowPartialShipment}` = true; phần thiếu được nhả giữ, dòng ghi nhận số thiếu |
-| Xác nhận giao (`ship`) | Với mỗi `package_item`: lấy reservation `PICKED` tương ứng, gọi `issue(khu đóng gói, qty, consumeReservation=true, SHIP)`, chuyển reservation → `SHIPPED`, cộng `shipped_qty`. Mọi đơn trong chuyến → `SHIPPED` |
+| Xác nhận giao (`ship`) | Với mỗi reservation `PICKED` của đơn: gọi `issue(khu đóng gói, qty, consumeReservation=true, SHIP)` với tham chiếu `SHIPMENT`, chuyển reservation → `SHIPPED`, cộng `shipped_qty`; `short_qty` = đặt − đã giao. Mọi đơn trong chuyến → `SHIPPED` |
 
 ### 8.9. Hủy đơn xuất
 
@@ -273,7 +282,7 @@ Sau khi kiểm kê đột xuất, nếu hàng thật sự mất thì chênh lệ
 |---|---|
 | `DRAFT`, `CONFIRMED` | Chỉ đổi trạng thái |
 | `ALLOCATED` | Nhả toàn bộ reservation `ACTIVE`, hủy tác vụ `PICK` chưa làm |
-| `PICKING`, `PICKED`, `PACKED` | Như trên; hàng đã soạn nằm ở khu đóng gói được sinh tác vụ `MOVE` (kèm gợi ý cất hàng) để đưa về kệ; thùng đã đóng được mở ra |
+| `PICKING`, `PICKED`, `PACKED` | Như trên; reservation `PICKED` được nhả, hàng đã soạn nằm ở khu đóng gói được sinh tác vụ `MOVE` (kèm gợi ý cất hàng) để đưa về kệ; các thùng của đơn bị xóa. API trả danh sách tác vụ `MOVE` |
 | `SHIPPED` | Không được hủy. Phải tạo phiếu trả hàng |
 
 ### 8.10. Kiểm kê và điều chỉnh tồn

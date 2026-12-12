@@ -7,6 +7,7 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
 import java.time.Instant;
 
 /** Shipments handed to carriers (table {@code shipments}). */
@@ -35,6 +36,10 @@ public class Shipment extends BaseEntity {
 
     @Column(name = "shipped_at")
     private Instant shippedAt;
+
+    @Version
+    @Column(name = "version", nullable = false)
+    private Long version;
 
     public String getShipmentNo() {
         return shipmentNo;
@@ -90,5 +95,13 @@ public class Shipment extends BaseEntity {
 
     public void setShippedAt(Instant shippedAt) {
         this.shippedAt = shippedAt;
+    }
+
+    public Long getVersion() {
+        return version;
+    }
+
+    public void setVersion(Long version) {
+        this.version = version;
     }
 }

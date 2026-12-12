@@ -7,6 +7,7 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
 import java.time.Instant;
 
 /** Pick waves (table {@code waves}). */
@@ -26,6 +27,10 @@ public class Wave extends BaseEntity {
 
     @Column(name = "released_at")
     private Instant releasedAt;
+
+    @Version
+    @Column(name = "version", nullable = false)
+    private Long version;
 
     public String getWaveNo() {
         return waveNo;
@@ -57,5 +62,13 @@ public class Wave extends BaseEntity {
 
     public void setReleasedAt(Instant releasedAt) {
         this.releasedAt = releasedAt;
+    }
+
+    public Long getVersion() {
+        return version;
+    }
+
+    public void setVersion(Long version) {
+        this.version = version;
     }
 }

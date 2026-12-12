@@ -34,6 +34,19 @@ public class LabelRenderer {
     public record LocationLabel(String code, String subtitle) {
     }
 
+    /**
+     * Carton shipping label: ship-from and ship-to blocks, carrier, order and carton number as Code 128,
+     * "carton n of m" and weight, like the labels carriers accept at pickup.
+     */
+    public record ShippingLabel(String fromName, String toName, String toPhone, String toAddress, String carrier,
+                                String trackingNo, String orderNo, String externalRef, String packageNo, String sequence,
+                                String weight, String contents, String footer) {
+    }
+
+    /** Captions of the shipping label, in the requester's language. */
+    public record ShippingCaptions(String from, String to, String carrier, String order, String carton, String weight) {
+    }
+
     /** Captions in the requester's language. */
     public record Captions(String lot, String expiry, String qty, String putawayTo, DateTimeFormatter dateFormat) {
     }
@@ -134,6 +147,105 @@ public class LabelRenderer {
             cb.addTemplate(tpl, (w - tpl.getWidth()) / 2, 9 * MM);
             textCentered(cb, regular(), 8, w / 2, 4 * MM, nz(l.subtitle()));
         });
+    }
+
+    public byte[] shippingPdf(List<ShippingLabel> labels, ShippingCaptions c) {
+        float w = 100 * MM, h = 150 * MM;
+        return pdf(new Rectangle(w, h), labels.size(), (cb, i) -> {
+            ShippingLabel l = labels.get(i);
+            float x = 5 * MM, right = w - 5 * MM;
+            text(cb, regular(), 7, x, h - 8 * MM, c.from().toUpperCase());
+            text(cb, bold(), 9, x, h - 12 * MM, nz(l.fromName()));
+            line(cb, x, h - 15 * MM, right);
+            text(cb, regular(), 7, x, h - 20 * MM, c.to().toUpperCase());
+            float y = h - 27 * MM;
+            text(cb, bold(), fit(l.toName(), bold(), 18, right - x), x, y, nz(l.toName()));
+            y -= 6 * MM;
+            text(cb, regular(), 11, x, y, nz(l.toPhone()));
+            for (String part : wrap(l.toAddress(), regular(), 11, right - x, 4)) {
+                y -= 5 * MM;
+                text(cb, regular(), 11, x, y, part);
+            }
+            float box = h - 68 * MM;
+            line(cb, x, box + 8 * MM, right);
+            text(cb, regular(), 7, x, box + 4 * MM, c.carrier().toUpperCase());
+            text(cb, bold(), fit(l.carrier(), bold(), 16, 55 * MM), x, box - 3 * MM, nz(l.carrier()));
+            text(cb, regular(), 7, x + 60 * MM, box + 4 * MM, c.carton().toUpperCase());
+            text(cb, bold(), 22, x + 60 * MM, box - 4 * MM, nz(l.sequence()));
+            text(cb, regular(), 9, x, box - 9 * MM, nz(l.trackingNo()));
+            line(cb, x, box - 12 * MM, right);
+            text(cb, regular(), 7, x, box - 17 * MM, c.order().toUpperCase());
+            text(cb, bold(), 14, x, box - 23 * MM, nz(l.orderNo()));
+            text(cb, regular(), 9, x + 50 * MM, box - 23 * MM, nz(l.externalRef()));
+            text(cb, regular(), 7, x + 60 * MM, box - 17 * MM, c.weight().toUpperCase());
+            text(cb, regular(), 9, x + 75 * MM, box - 17 * MM, nz(l.weight()));
+            for (String part : wrap(l.contents(), regular(), 8, right - x, 2)) {
+                box -= 4 * MM;
+                text(cb, regular(), 8, x, box - 25 * MM, part);
+            }
+            Barcode128 bc = new Barcode128();
+            bc.setCode(l.packageNo());
+            bc.setBarHeight(22 * MM);
+            bc.setFont(null);
+            float natural = bc.getBarcodeSize().getWidth();
+            bc.setX(Math.min(2.2f, bc.getX() * (w - 14 * MM) / natural));
+            var tpl = bc.createTemplateWithBarcode(cb, Color.BLACK, Color.BLACK);
+            cb.addTemplate(tpl, (w - tpl.getWidth()) / 2, 14 * MM);
+            textCentered(cb, bold(), 12, w / 2, 9 * MM, l.packageNo());
+            textCentered(cb, regular(), 7, w / 2, 4 * MM, nz(l.footer()));
+        });
+    }
+
+    /** A4 landscape document with a title, an optional Code 128 of the document number and a table. */
+    public byte[] tablePdf(String title, String subtitle, String barcode, List<String> header, float[] widths,
+                           List<List<String>> rows) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        Document doc = new Document(com.lowagie.text.PageSize.A4.rotate(), 28, 28, 28, 28);
+        PdfWriter writer = PdfWriter.getInstance(doc, out);
+        doc.open();
+        com.lowagie.text.Font h1 = new com.lowagie.text.Font(bold(), 16);
+        com.lowagie.text.Font small = new com.lowagie.text.Font(regular(), 9);
+        com.lowagie.text.Font th = new com.lowagie.text.Font(bold(), 9);
+        doc.add(new com.lowagie.text.Paragraph(title, h1));
+        doc.add(new com.lowagie.text.Paragraph(nz(subtitle), small));
+        if (barcode != null) {
+            Barcode128 bc = new Barcode128();
+            bc.setCode(barcode);
+            bc.setBarHeight(28);
+            bc.setFont(null);
+            var img = bc.createImageWithBarcode(writer.getDirectContent(), Color.BLACK, Color.BLACK);
+            img.setAlignment(com.lowagie.text.Element.ALIGN_RIGHT);
+            img.setAbsolutePosition(doc.getPageSize().getWidth() - 28 - img.getScaledWidth(), doc.getPageSize().getHeight() - 28 - 30);
+            doc.add(img);
+        }
+        com.lowagie.text.pdf.PdfPTable t = new com.lowagie.text.pdf.PdfPTable(widths);
+        t.setWidthPercentage(100);
+        t.setSpacingBefore(10);
+        t.setHeaderRows(1);
+        for (String hcell : header) {
+            com.lowagie.text.pdf.PdfPCell cell = new com.lowagie.text.pdf.PdfPCell(new com.lowagie.text.Phrase(hcell, th));
+            cell.setBackgroundColor(new Color(0xE2, 0xE8, 0xF0));
+            cell.setPadding(4);
+            t.addCell(cell);
+        }
+        for (List<String> r : rows) {
+            for (String v : r) {
+                com.lowagie.text.pdf.PdfPCell cell = new com.lowagie.text.pdf.PdfPCell(new com.lowagie.text.Phrase(nz(v), small));
+                cell.setPadding(4);
+                cell.setMinimumHeight(18);
+                t.addCell(cell);
+            }
+        }
+        doc.add(t);
+        doc.close();
+        return out.toByteArray();
+    }
+
+    private static void line(PdfContentByte cb, float x1, float y, float x2) {
+        cb.setLineWidth(1f);
+        cb.moveTo(x1, y);
+        cb.lineTo(x2, y);
+        cb.stroke();
     }
 
     private interface PagePainter {
@@ -261,6 +373,40 @@ public class LabelRenderer {
                 z.append("^FO48,920^BY3^BCN,180,Y,N,N,D^FD").append(l.gs1()).append("^FS\n");
             }
             field(z, 48, 1170, 24, nz(l.footer()));
+            z.append("^XZ\n");
+        }
+        return z.toString();
+    }
+
+    public String shippingZpl(List<ShippingLabel> labels, ShippingCaptions c) {
+        StringBuilder z = new StringBuilder();
+        for (ShippingLabel l : labels) {
+            z.append("^XA^CI28^PW").append(100 * DPMM).append("^LL").append(150 * DPMM).append("^LH0,0\n");
+            field(z, 40, 30, 22, c.from().toUpperCase());
+            field(z, 40, 60, 28, l.fromName());
+            z.append("^FO40,100^GB720,3,3^FS\n");
+            field(z, 40, 115, 22, c.to().toUpperCase());
+            field(z, 40, 145, 50, l.toName());
+            field(z, 40, 205, 34, l.toPhone());
+            z.append("^FO40,250^FB720,4,6,L");
+            font(z, 32).append("^FD").append(zpl(l.toAddress())).append("^FS\n");
+            z.append("^FO40,420^GB720,3,3^FS\n");
+            field(z, 40, 435, 22, c.carrier().toUpperCase());
+            field(z, 40, 465, 44, l.carrier());
+            field(z, 520, 435, 22, c.carton().toUpperCase());
+            field(z, 520, 465, 60, l.sequence());
+            field(z, 40, 520, 28, l.trackingNo());
+            z.append("^FO40,560^GB720,3,3^FS\n");
+            field(z, 40, 575, 22, c.order().toUpperCase());
+            field(z, 40, 605, 40, l.orderNo());
+            field(z, 420, 615, 26, l.externalRef());
+            field(z, 520, 575, 22, c.weight().toUpperCase() + " " + nz(l.weight()));
+            z.append("^FO40,670^FB720,2,4,L");
+            font(z, 24).append("^FD").append(zpl(l.contents())).append("^FS\n");
+            z.append("^FO60,800^BY3^BCN,220,N,N,N^FD").append(zpl(l.packageNo())).append("^FS\n");
+            z.append("^FO0,1040^FB800,1,0,C");
+            font(z, 40).append("^FD").append(zpl(l.packageNo())).append("^FS\n");
+            field(z, 40, 1150, 22, l.footer());
             z.append("^XZ\n");
         }
         return z.toString();

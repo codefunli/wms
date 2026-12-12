@@ -24,13 +24,17 @@ public final class TaskDtos {
     }
 
     /**
-     * Confirmation from the PDA after scanning the destination. The worker may choose another location than
-     * the suggested one; it still has to pass the zone and capacity checks unless a manager forces it.
+     * Confirmation from the PDA. PUTAWAY / MOVE: scannedLocation is the destination; the worker may choose another
+     * location than the suggested one, which still has to pass the zone and capacity checks unless a manager forces it.
+     * PICK: scannedLocation must be the source bin; scannedBarcode (product, unit or GS1 label) is checked against
+     * the task's product and lotNo (or the GS1 lot) against its lot. qty is always in base units.
      */
     public record ConfirmRequest(Long version,
                                  @NotBlank String scannedLocation,
                                  @NotNull @Positive BigDecimal qty,
-                                 boolean force) {
+                                 boolean force,
+                                 @jakarta.validation.constraints.Size(max = 120) String scannedBarcode,
+                                 @jakarta.validation.constraints.Size(max = 64) String lotNo) {
     }
 
     public record AssignRequest(@NotNull Long userId, Long version) {

@@ -22,6 +22,13 @@ public class SettingsService {
     public static final String ABC_A_PERCENT = "abc.aPercent";
     public static final String ABC_B_PERCENT = "abc.bPercent";
     public static final String ABC_BASIS = "abc.basis";
+    public static final String OUT_DEFAULT_STRATEGY = "outbound.defaultStrategy";
+    public static final String OUT_MIN_REMAINING_SHELF_DAYS = "outbound.minRemainingShelfLifeDays";
+    public static final String OUT_ALLOW_LOT_SUBSTITUTION = "outbound.allowLotSubstitution";
+    public static final String OUT_ALLOW_PARTIAL_SHIPMENT = "outbound.allowPartialShipment";
+    public static final String OUT_REQUIRE_PACKAGE_WEIGHT = "outbound.requirePackageWeight";
+    public static final String OUT_PACKING_LOCATION_CODE = "outbound.packingLocationCode";
+    public static final String WAVE_MAX_ORDERS = "wave.maxOrders";
 
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;

@@ -385,6 +385,7 @@ create table waves (
   warehouse_id bigint not null references warehouses(id),
   status varchar(20) not null default 'PLANNED',
   released_at timestamptz,
+  version bigint not null default 0,
   created_at timestamptz not null default now(),
   created_by bigint,
   updated_at timestamptz,
@@ -406,6 +407,7 @@ create table outbound_orders (
   ship_to_name varchar(150),
   ship_to_phone varchar(20),
   ship_to_address text,
+  note text,
   status varchar(20) not null default 'DRAFT',
   version bigint not null default 0,
   created_at timestamptz not null default now(),
@@ -458,6 +460,7 @@ create table outbound_order_lines (
   allocated_qty numeric(18,3) not null default 0,
   picked_qty numeric(18,3) not null default 0,
   shipped_qty numeric(18,3) not null default 0,
+  short_qty numeric(18,3) not null default 0,
   created_at timestamptz not null default now(),
   created_by bigint,
   updated_at timestamptz,
@@ -482,6 +485,7 @@ create table reservations (
 );
 create index ix_reservations_outbound_order_line_id on reservations (outbound_order_line_id);
 create index ix_reservations_inventory_balance_id on reservations (inventory_balance_id);
+create index ix_reservations_status on reservations (status);
 
 -- Shipments handed to carriers
 create table shipments (
@@ -493,6 +497,7 @@ create table shipments (
   status varchar(20) not null default 'PACKING',
   shipped_by bigint references users(id),
   shipped_at timestamptz,
+  version bigint not null default 0,
   created_at timestamptz not null default now(),
   created_by bigint,
   updated_at timestamptz,
@@ -561,6 +566,7 @@ create table tasks (
 create index ix_tasks_warehouse_id_status_task_type on tasks (warehouse_id, status, task_type);
 create index ix_tasks_assigned_to_status on tasks (assigned_to, status);
 create index ix_tasks_ref_type_ref_id on tasks (ref_type, ref_id);
+create index ix_tasks_reservation_id on tasks (reservation_id);
 
 -- Roles
 create table roles (

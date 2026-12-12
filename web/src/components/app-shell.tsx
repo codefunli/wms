@@ -20,10 +20,10 @@ const MENU: Group[] = [
     { key: "returns", href: "/inbound/returns", perm: "RETURN_VIEW" },
   ] },
   { key: "outbound", items: [
-    { key: "outboundOrders", href: "/outbound/orders", perm: "OUTBOUND_VIEW" },
-    { key: "waves", href: "/outbound/waves", perm: "OUTBOUND_VIEW" },
-    { key: "packing", href: "/outbound/packing", perm: "OUTBOUND_PACK" },
-    { key: "shipments", href: "/outbound/shipments", perm: "SHIPMENT_VIEW" },
+    { key: "outboundOrders", href: "/outbound/orders", perm: "OUTBOUND_VIEW", ready: true },
+    { key: "waves", href: "/outbound/waves", perm: "OUTBOUND_VIEW", ready: true },
+    { key: "packing", href: "/outbound/packing", perm: "OUTBOUND_PACK", ready: true },
+    { key: "shipments", href: "/outbound/shipments", perm: "SHIPMENT_VIEW", ready: true },
   ] },
   { key: "inventory", items: [
     { key: "stock", href: "/inventory/stock", perm: "INVENTORY_VIEW" },

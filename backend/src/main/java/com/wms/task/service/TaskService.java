@@ -41,7 +41,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Warehouse task queue (design doc 3.8 task states). Stock moves of PUTAWAY and MOVE tasks go through
- * InventoryService; PICK, REPLENISH and COUNT confirmations arrive with the outbound and count modules.
+ * InventoryService here; PICK (outbound) and later COUNT / REPLENISH are confirmed by a TaskConfirmHandler.
  */
 @Service
 @Transactional
@@ -59,10 +59,13 @@ public class TaskService {
     private final ApplicationEventPublisher events;
     private final JdbcTemplate jdbc;
     private final Messages messages;
+    private final org.springframework.beans.factory.ObjectProvider<TaskConfirmHandler> handlers;
 
     public TaskService(WarehouseTaskRepository tasks, LocationRepository locations, ZoneRepository zones,
                        InventoryService inventory, PutawayService putaway, DocumentNumberService numbers,
-                       ApplicationEventPublisher events, JdbcTemplate jdbc, Messages messages) {
+                       ApplicationEventPublisher events, JdbcTemplate jdbc, Messages messages,
+                       org.springframework.beans.factory.ObjectProvider<TaskConfirmHandler> handlers) {
+        this.handlers = handlers;
         this.tasks = tasks;
         this.locations = locations;
         this.zones = zones;
@@ -209,13 +212,18 @@ public class TaskService {
         return t;
     }
 
-    /** Confirms all or part of a PUTAWAY / MOVE task at the scanned destination. */
+    /**
+     * Confirms all or part of a task. PUTAWAY / MOVE are handled here (stock goes to the scanned destination);
+     * other types go to the module that owns them through TaskConfirmHandler.
+     */
     public WarehouseTask confirm(Long id, ConfirmRequest req) {
         WarehouseTask t = open(id, req.version(), OPEN);
-        if (t.getTaskType() != TaskType.PUTAWAY && t.getTaskType() != TaskType.MOVE) {
-            throw invalid(t);
-        }
         mustBeMine(t);
+        if (t.getTaskType() != TaskType.PUTAWAY && t.getTaskType() != TaskType.MOVE) {
+            TaskConfirmHandler h = handlers.orderedStream().filter(x -> x.supports(t.getTaskType())).findFirst()
+                    .orElseThrow(() -> invalid(t));
+            return h.confirm(t, req);
+        }
         BigDecimal remaining = t.getQty().subtract(t.getDoneQty());
         if (req.qty().compareTo(remaining) > 0) {
             throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.taskQtyExceeded", remaining, req.qty()));
@@ -254,6 +262,42 @@ public class TaskService {
         } else {
             t.setStatus(WarehouseTaskStatus.IN_PROGRESS);
         }
+        return t;
+    }
+
+    /** Marks quantity done on a task and finishes it when nothing is left (shared by every task type). */
+    public void markDone(WarehouseTask t, BigDecimal qty, Long toLocationId) {
+        Instant now = Instant.now();
+        t.setAssignedTo(CurrentUser.require().id());
+        if (toLocationId != null) {
+            t.setToLocationId(toLocationId);
+        }
+        t.setDoneQty(t.getDoneQty().add(qty));
+        if (t.getStartedAt() == null) {
+            t.setStartedAt(now);
+        }
+        if (t.getDoneQty().compareTo(t.getQty()) >= 0) {
+            finish(t);
+        } else {
+            t.setStatus(WarehouseTaskStatus.IN_PROGRESS);
+        }
+    }
+
+    /** Closes a task as DONE (also with doneQty below qty, after a short pick) and tells the owning module. */
+    public void finish(WarehouseTask t) {
+        t.setStatus(WarehouseTaskStatus.DONE);
+        t.setCompletedAt(Instant.now());
+        if (t.getAssignedTo() == null) {
+            t.setAssignedTo(CurrentUser.require().id());
+        }
+        tasks.flush();
+        events.publishEvent(new TaskDoneEvent(t.getId(), t.getTaskType(), t.getRefType(), t.getRefId()));
+    }
+
+    /** Loads an open task for a module-specific action (short pick), checking version and assignee. */
+    public WarehouseTask openForAction(Long id, Long version) {
+        WarehouseTask t = open(id, version, OPEN);
+        mustBeMine(t);
         return t;
     }
 

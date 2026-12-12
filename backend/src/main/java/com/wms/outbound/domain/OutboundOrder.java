@@ -52,6 +52,9 @@ public class OutboundOrder extends BaseEntity {
     @Column(name = "ship_to_address")
     private String shipToAddress;
 
+    @Column(name = "note")
+    private String note;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 20)
     private OutboundOrderStatus status;
@@ -154,6 +157,14 @@ public class OutboundOrder extends BaseEntity {
 
     public void setShipToAddress(String shipToAddress) {
         this.shipToAddress = shipToAddress;
+    }
+
+    public String getNote() {
+        return note;
+    }
+
+    public void setNote(String note) {
+        this.note = note;
     }
 
     public OutboundOrderStatus getStatus() {

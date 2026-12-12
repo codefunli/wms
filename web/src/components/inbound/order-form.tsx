@@ -10,17 +10,17 @@ import { useEnumLabel } from "@/lib/enums";
 import type { InboundOrder } from "@/lib/types";
 import { useWarehouseId } from "@/lib/warehouse";
 
-type Product = { id: number; sku: string; name: string; baseUomId: number; barcode?: string; trackLot: boolean; trackExpiry: boolean };
-type Uom = { id: number; code: string; name: string };
+export type Product = { id: number; sku: string; name: string; baseUomId: number; barcode?: string; trackLot: boolean; trackExpiry: boolean };
+export type Uom = { id: number; code: string; name: string };
 type ProductUom = { uomId: number; conversionFactor: number };
-type Partner = { id: number; code: string; name: string };
+export type Partner = { id: number; code: string; name: string };
 type Line = { key: number; product?: Product; uomId?: number; expectedQty: string; lotNo: string; expiryDate: string };
 
 let seq = 0;
 const emptyLine = (): Line => ({ key: ++seq, expectedQty: "", lotNo: "", expiryDate: "" });
 
 /** Product picker: type a SKU, name or scan a barcode; picks the first match on Enter. */
-function ProductPicker({ value, onChange, placeholder }: { value?: Product; onChange: (p: Product) => void; placeholder: string }) {
+export function ProductPicker({ value, onChange, placeholder }: { value?: Product; onChange: (p: Product) => void; placeholder: string }) {
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
@@ -64,7 +64,7 @@ function ProductPicker({ value, onChange, placeholder }: { value?: Product; onCh
   );
 }
 
-function UomSelect({ product, value, onChange, uoms }: { product?: Product; value?: number; onChange: (id: number) => void; uoms: Map<number, Uom> }) {
+export function UomSelect({ product, value, onChange, uoms }: { product?: Product; value?: number; onChange: (id: number) => void; uoms: Map<number, Uom> }) {
   const { data } = useQuery({
     queryKey: ["product-uoms", product?.id],
     enabled: !!product,

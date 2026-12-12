@@ -46,3 +46,73 @@ export type AbcRow = {
   productId: number; sku: string; name: string; abcClass: string; overrideClass?: string; effectiveClass: string;
   pickLines: number; pickQty: number; cumulativePercent: number; calculatedAt: string;
 };
+
+// ---------- outbound
+
+export type OutboundLine = {
+  id: number; lineNo: number; productId: number; sku: string; productName: string; uomId: number; uomCode: string;
+  baseUomCode: string; conversionFactor: number; orderedQty: number; orderedBaseQty: number; allocatedQty: number;
+  pickedQty: number; packedQty: number; shippedQty: number; shortQty: number;
+};
+
+export type OutboundOrder = {
+  id: number; orderNo: string; status: string; version: number; warehouseId: number; warehouseCode: string;
+  customerId?: number; customerName?: string; carrierId?: number; carrierName?: string; waveId?: number; waveNo?: string;
+  orderType: string; externalRef?: string; priority: number; requiredDate?: string; shipToName?: string;
+  shipToPhone?: string; shipToAddress?: string; note?: string; createdAt: string; lines: OutboundLine[]; actions: string[];
+};
+
+export type OutboundSummary = {
+  id: number; orderNo: string; status: string; orderType: string; warehouseId: number; warehouseCode: string;
+  customerName?: string; carrierName?: string; externalRef?: string; priority: number; requiredDate?: string;
+  waveNo?: string; createdAt: string; lineCount: number; allocatedPercent: number; pickedPercent: number;
+};
+
+export type ReservationRow = {
+  id: number; lineId: number; lineNo: number; sku: string; locationId: number; locationCode: string; lotId?: number;
+  lotNo?: string; expiryDate?: string; qty: number; status: string;
+};
+
+export type AllocationResult = {
+  orderId: number; orderNo: string; status: string; version: number; fullyAllocated: boolean;
+  lines: { lineId: number; lineNo: number; sku: string; orderedQty: number; allocatedQty: number; shortQty: number; reservations: ReservationRow[] }[];
+};
+
+export type BulkAllocationItem = { orderId: number; orderNo: string; ok: boolean; fullyAllocated?: boolean; errorCode?: string; errorMessage?: string };
+
+export type Wave = {
+  id: number; waveNo: string; warehouseId: number; status: string; version: number; releasedAt?: string; createdAt: string;
+  orderCount: number; taskCount: number; tasksDone: number; orders: OutboundSummary[];
+};
+
+export type ReleaseResult = { waveId: number; waveNo: string; tasksCreated: number; taskIds: number[] };
+
+export type PackageItem = { id: number; lineId: number; productId: number; sku: string; productName: string; lotId?: number; lotNo?: string; qty: number };
+
+export type ShippingPackage = {
+  id: number; packageNo: string; orderId: number; orderNo: string; shipmentId?: number; shipmentNo?: string; closed: boolean;
+  weightKg?: number; packedAt?: string; packedByName?: string; items: PackageItem[];
+};
+
+export type PackingView = {
+  orderId: number; orderNo: string; status: string; version: number; customerName?: string; carrierName?: string;
+  shipToName?: string; shipToAddress?: string; complete: boolean;
+  lines: { lineId: number; lineNo: number; productId: number; sku: string; productName: string; baseUomCode: string; orderedQty: number; pickedQty: number; packedQty: number; toPackQty: number }[];
+  packages: ShippingPackage[];
+};
+
+export type Shipment = {
+  id: number; shipmentNo: string; warehouseId: number; status: string; version: number; carrierId?: number; carrierName?: string;
+  trackingNo?: string; shippedAt?: string; shippedByName?: string; createdAt: string; packageCount: number; totalWeightKg: number;
+  orders: { id: number; orderNo: string; status: string; customerName?: string; packageCount: number; packagesOnShipment: number }[];
+  packages: ShippingPackage[];
+};
+
+export type ShipmentSummary = {
+  id: number; shipmentNo: string; status: string; carrierName?: string; trackingNo?: string; packageCount: number;
+  orderCount: number; shippedAt?: string; createdAt: string;
+};
+
+export type ShortResult = {
+  taskId: number; pickedQty: number; missingQty: number; heldQty: number; reallocatedQty: number; shortQty: number; newTaskIds: number[];
+};

@@ -36,6 +36,9 @@ public class OutboundOrderLine extends BaseEntity {
     @Column(name = "shipped_qty", nullable = false, precision = 18, scale = 3)
     private BigDecimal shippedQty;
 
+    @Column(name = "short_qty", nullable = false, precision = 18, scale = 3)
+    private BigDecimal shortQty;
+
     public Long getOutboundOrderId() {
         return outboundOrderId;
     }
@@ -98,5 +101,13 @@ public class OutboundOrderLine extends BaseEntity {
 
     public void setShippedQty(BigDecimal shippedQty) {
         this.shippedQty = shippedQty;
+    }
+
+    public BigDecimal getShortQty() {
+        return shortQty;
+    }
+
+    public void setShortQty(BigDecimal shortQty) {
+        this.shortQty = shortQty;
     }
 }

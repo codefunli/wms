@@ -191,8 +191,13 @@ Ký hiệu cột **Mã CN** là mã chức năng ở mục 3. Đường dẫn đ
 | POST | `/outbound-orders/{id}/allocate` | **Phân bổ và giữ tồn**; `strategy` tùy chọn, mặc định theo cấu hình SKU | `OUTBOUND_ALLOCATE` | OUT-02 |
 | POST | `/outbound-orders/allocate` | Phân bổ nhiều đơn (`orderIds[]`), theo thứ tự ưu tiên | `OUTBOUND_ALLOCATE` | OUT-02 |
 | POST | `/outbound-orders/{id}/deallocate` | Giải phóng tồn đã giữ (khi chưa soạn) | `OUTBOUND_ALLOCATE` | OUT-02 |
+| GET | `/outbound-orders/{id}/reservations` | Các dòng giữ hàng của đơn (vị trí, lô, hạn dùng, trạng thái) | `OUTBOUND_VIEW` | OUT-02 |
+| POST | `/outbound-orders/{id}/release` | Phát lệnh soạn riêng một đơn (đợt một đơn), sinh tác vụ `PICK` ngay | `WAVE_MANAGE` | OUT-03 |
+| GET | `/outbound-orders/by-code?warehouseId=&code=` | Tìm đơn theo số đơn hoặc mã tham chiếu sàn TMĐT (bàn đóng gói quét từ danh sách soạn) | `OUTBOUND_VIEW` | OUT-06 |
+| GET | `/outbound-orders/{id}/packing` | Màn hình đóng gói: đã soạn / đã đóng / còn phải đóng theo dòng, các thùng | `OUTBOUND_VIEW` | OUT-06 |
+| GET | `/outbound-orders/{id}/labels?format=pdf\|zpl` | Nhãn giao hàng mọi thùng của đơn | `OUTBOUND_VIEW` | OUT-06 |
 | POST | `/outbound-orders/{id}/cancel` | Hủy đơn: giải phóng giữ tồn, hủy tác vụ, sinh tác vụ trả hàng đã soạn về kệ | `OUTBOUND_EDIT` | OUT-08 |
-| GET / POST | `/waves` | Danh sách / tạo đợt soạn (`orderIds[]` hoặc tiêu chí lọc) | `WAVE_MANAGE` | OUT-03 |
+| GET / POST | `/waves` | Danh sách (`warehouseId`, `status`) / tạo đợt soạn từ `orderIds[]` | `OUTBOUND_VIEW` / `WAVE_MANAGE` | OUT-03 |
 | GET | `/waves/{id}` | Chi tiết đợt và tiến độ | `OUTBOUND_VIEW` | OUT-03 |
 | POST | `/waves/{id}/release` | Phát hành: **sinh tác vụ `PICK`** đã sắp theo lộ trình | `WAVE_MANAGE` | OUT-03, OUT-04 |
 | GET | `/waves/{id}/pick-list?format=pdf` | In danh sách soạn hàng | `OUTBOUND_VIEW` | OUT-04 |
@@ -200,9 +205,13 @@ Ký hiệu cột **Mã CN** là mã chức năng ở mục 3. Đường dẫn đ
 | POST | `/packages/{id}/scan` | **Quét hàng vào thùng** (barcode, số lượng, lô) | `OUTBOUND_PACK` | OUT-06 |
 | DELETE | `/packages/{id}/items/{itemId}` | Bỏ hàng khỏi thùng (khi thùng chưa đóng) | `OUTBOUND_PACK` | OUT-06 |
 | POST | `/packages/{id}/close` | Đóng thùng, nhập cân nặng | `OUTBOUND_PACK` | OUT-06 |
-| GET | `/packages/{id}/label?format=pdf` | In nhãn thùng / phiếu đóng gói | `OUTBOUND_PACK` | OUT-06 |
+| POST | `/packages/{id}/reopen` | Mở lại thùng đã đóng (khi chưa lên chuyến) | `OUTBOUND_PACK` | OUT-06 |
+| DELETE | `/packages/{id}` | Bỏ thùng rỗng | `OUTBOUND_PACK` | OUT-06 |
+| GET | `/packages/{id}/label?format=pdf\|zpl` | In nhãn giao hàng của thùng (100 × 150 mm) | `OUTBOUND_VIEW` | OUT-06 |
 | GET / POST | `/shipments` | Danh sách / tạo chuyến giao (đơn vị vận chuyển) | `SHIPMENT_VIEW` / `SHIPMENT_MANAGE` | OUT-07 |
-| POST | `/shipments/{id}/packages` | Thêm thùng vào chuyến (`packageIds[]` hoặc quét mã thùng) | `SHIPMENT_MANAGE` | OUT-07 |
+| GET | `/shipments/{id}` | Chi tiết chuyến: đơn, thùng, tổng cân nặng | `SHIPMENT_VIEW` | OUT-07 |
+| POST | `/shipments/{id}/packages` | Thêm thùng vào chuyến (`packageIds[]` hoặc `packageNos[]` quét từ nhãn) | `SHIPMENT_MANAGE` | OUT-07 |
+| DELETE | `/shipments/{id}/packages/{packageId}` | Bỏ thùng khỏi chuyến | `SHIPMENT_MANAGE` | OUT-07 |
 | PUT | `/shipments/{id}` | Cập nhật mã vận đơn | `SHIPMENT_MANAGE` | OUT-07 |
 | POST | `/shipments/{id}/ship` | **Xác nhận xuất:** trừ tồn, ghi sổ, đơn → `SHIPPED` | `SHIPMENT_MANAGE` | OUT-07 |
 
@@ -408,20 +417,31 @@ Idempotency-Key: 0b7e3a51-...
   "scannedBarcode": "8934567000123",
   "lotNo": "L2609",
   "qty": 50,
-  "toLocation": "PACK-01"
+  "force": false
 }
 ```
 
 ```json
 200 OK
-{
-  "task": { "id": 2045, "taskNo": "TS-20261210-0112", "status": "DONE", "qty": 50, "doneQty": 50 },
-  "next": { "id": 2046, "taskType": "PICK", "fromLocation": { "code": "A-01-03-01" },
-            "product": { "code": "SP-012", "name": "Sữa hộp 180ml" }, "lotNo": "L2611", "qty": 30 }
-}
+{ "id": 2045, "taskNo": "TS-20261210-0112", "taskType": "PICK", "status": "DONE", "qty": 50, "doneQty": 50,
+  "fromLocationCode": "A-01-02-03", "toLocationCode": "PACK-01", "lotNo": "L2609", "version": 3 }
 ```
 
-Quét sai vị trí, sản phẩm hoặc lô → `422 WRONG_LOCATION` / `WRONG_PRODUCT` / `WRONG_LOT`. `qty` nhỏ hơn số còn lại thì tác vụ giữ `IN_PROGRESS`. Response trả luôn tác vụ tiếp theo để PDA chuyển màn hình ngay.
+Thứ tự kiểm tra: vị trí → barcode (barcode đơn vị, barcode thùng trong `product_uoms` hoặc GS1-128; lô trong GS1 được dùng nếu không gửi `lotNo`) → lô → số lượng. Sai thì `422 WRONG_LOCATION` / `WRONG_PRODUCT` / `WRONG_LOT`. `qty` nhỏ hơn số còn lại thì tác vụ giữ `IN_PROGRESS`. PDA gọi `POST /tasks/next?taskType=PICK` để lấy tác vụ tiếp theo.
+
+#### Báo thiếu hàng
+
+```http
+POST /api/v1/tasks/2046/short
+{ "version": 2, "pickedQty": 2 }
+```
+
+```json
+200 OK
+{ "taskId": 2046, "pickedQty": 2, "missingQty": 3, "heldQty": 3, "reallocatedQty": 3, "shortQty": 0, "newTaskIds": [2051] }
+```
+
+`heldQty`: số chuyển sang `HOLD` tại vị trí (tối đa phần còn khả dụng trên sổ). `reallocatedQty`: số tìm được ở vị trí khác, kèm tác vụ `PICK` mới. `shortQty`: phần không tìm được, cộng vào `short_qty` của dòng đơn.
 
 #### Xác nhận giao hàng
 
