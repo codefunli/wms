@@ -10,7 +10,7 @@ import { feedback, ScanInput } from "@/components/scan-input";
 import { StatusBadge } from "@/components/status-badge";
 import { Button, Card, ErrorText, Td, Th, inputClass } from "@/components/ui";
 import { api, errorText, openPdf } from "@/lib/api";
-import type { OutboundOrder, PackingView, ShippingPackage } from "@/lib/types";
+import type { OutboundOrder, PackingView, Resolved, ShippingPackage } from "@/lib/types";
 import { useWarehouseId } from "@/lib/warehouse";
 
 /**
@@ -34,6 +34,8 @@ function PackingStation() {
   const [error, setError] = useState<string | null>(null);
   const [last, setLast] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Serial-tracked item waiting for its serials (one per unit) before it goes into the carton
+  const [serialFor, setSerialFor] = useState<{ barcode: string; qty: number; sku: string; needed: number; serials: string[] } | null>(null);
 
   useEffect(() => {
     if (!code || warehouseId == null) { setOrderId(null); return; }
@@ -68,12 +70,48 @@ function PackingStation() {
   async function scanItem(barcode: string) {
     if (!openBox) return;
     const qty = Number(multiplier) || 1;
+    if (view?.lines.some((l) => l.trackSerial)) {
+      // Serial-tracked products need one serial per unit: collect them first (a GS1 label may carry the first one)
+      let r: Resolved;
+      try {
+        r = await api<Resolved>(`/barcodes/resolve?${new URLSearchParams({ code: barcode })}`);
+      } catch (e) {
+        feedback(false); setError(errorText(e, tc("error"))); return;
+      }
+      if (r.trackSerial) {
+        const units = qty * (r.factor || 1);
+        const first = r.serial ? [r.serial.toUpperCase()] : [];
+        setError(null);
+        feedback(true);
+        if (first.length >= units) return submit(barcode, qty, first);
+        setSerialFor({ barcode, qty, sku: r.sku, needed: units, serials: first });
+        return;
+      }
+    }
+    await submit(barcode, qty, undefined);
+  }
+
+  async function submit(barcode: string, qty: number, serials: string[] | undefined) {
+    if (!openBox) return;
     const ok = await run(async () => {
-      const p = await api<ShippingPackage>(`/packages/${openBox.id}/scan`, { method: "POST", body: JSON.stringify({ barcode, qty }) });
+      const p = await api<ShippingPackage>(`/packages/${openBox.id}/scan`, { method: "POST", body: JSON.stringify({ barcode, qty, serials }) });
       const item = p.items[p.items.length - 1];
-      setLast(`${barcode} × ${qty}${item ? ` → ${item.sku}` : ""}`);
+      setLast(`${barcode} × ${qty}${item ? ` → ${item.sku}` : ""}${serials ? ` · ${serials.join(", ")}` : ""}`);
     });
+    setSerialFor(null);
     if (ok) { feedback(true); setMultiplier("1"); }
+  }
+
+  async function scanSerial(code: string) {
+    if (!serialFor) return;
+    const s = code.trim().toUpperCase();
+    if (!s) return;
+    if (serialFor.serials.includes(s)) { feedback(false); setError(t("serialTwice", { serial: s })); return; }
+    setError(null);
+    const serials = [...serialFor.serials, s];
+    if (serials.length >= serialFor.needed) return submit(serialFor.barcode, serialFor.qty, serials);
+    feedback(true);
+    setSerialFor({ ...serialFor, serials });
   }
 
   async function close(p: ShippingPackage) {
@@ -143,7 +181,12 @@ function PackingStation() {
                     <span className="text-slate-500">{p.weightKg != null ? `${p.weightKg} kg` : ""}</span>
                   </div>
                   <ul className="mb-2 space-y-0.5 text-slate-600">
-                    {p.items.map((i) => <li key={i.id}><span className="font-mono">{i.sku}</span>{i.lotNo && ` · ${i.lotNo}`} × {format.number(i.qty, "qty")}</li>)}
+                    {p.items.map((i) => (
+                      <li key={i.id}>
+                        <span className="font-mono">{i.sku}</span>{i.lotNo && ` · ${i.lotNo}`} × {format.number(i.qty, "qty")}
+                        {i.serials.length > 0 && <span className="block font-mono text-xs text-slate-500">SN: {i.serials.join(", ")}</span>}
+                      </li>
+                    ))}
                   </ul>
                   <div className="flex gap-2">
                     <ShippingLabelMenu path={`/packages/${p.id}/label`} name={p.packageNo} />
@@ -168,19 +211,33 @@ function PackingStation() {
                     <button className="text-sm text-slate-500 underline" onClick={() => run(() => api(`/packages/${openBox.id}`, { method: "DELETE" }))}>{t("discard")}</button>
                   )}
                 </div>
+                {serialFor ? (
+                  <div className="space-y-2 rounded-lg border-2 border-amber-400 bg-amber-50 p-3">
+                    <div className="text-sm font-medium text-amber-900">
+                      {t("scanSerialFor", { sku: serialFor.sku, n: serialFor.serials.length + 1, total: serialFor.needed })}
+                    </div>
+                    <ScanInput onScan={scanSerial} placeholder={`▮▮▮  ${t("scanSerial")}`} disabled={busy} state={error ? "error" : "idle"} />
+                    {serialFor.serials.length > 0 && <div className="font-mono text-xs text-slate-600">{serialFor.serials.join(" · ")}</div>}
+                    <button className="text-sm text-slate-500 underline" onClick={() => { setSerialFor(null); setError(null); }}>{tc("cancel")}</button>
+                  </div>
+                ) : (
                 <div className="flex gap-2">
                   <div className="w-20 shrink-0">
                     <input aria-label={t("qtyPerScan")} title={t("qtyPerScan")} inputMode="numeric" value={multiplier} onChange={(e) => setMultiplier(e.target.value)} className={`${inputClass} text-center`} />
                   </div>
                   <div className="min-w-0 flex-1"><ScanInput onScan={scanItem} placeholder={`▮▮▮  ${t("scanItem")}`} disabled={busy} state={error ? "error" : "idle"} /></div>
                 </div>
+                )}
                 <p className="text-xs text-slate-500">{t("scanItemHint")}</p>
                 {last && <p className="text-sm text-emerald-700">✓ {last}</p>}
                 <ul className="divide-y divide-slate-100 rounded border border-slate-200 text-sm">
                   {openBox.items.length === 0 && <li className="px-3 py-3 text-center text-slate-400">{t("emptyCarton")}</li>}
                   {openBox.items.map((i) => (
                     <li key={i.id} className="flex items-center justify-between px-3 py-2">
-                      <span><span className="font-mono">{i.sku}</span>{i.lotNo && <span className="text-slate-500"> · {i.lotNo}</span>}</span>
+                      <span>
+                        <span className="font-mono">{i.sku}</span>{i.lotNo && <span className="text-slate-500"> · {i.lotNo}</span>}
+                        {i.serials.length > 0 && <span className="block font-mono text-xs text-slate-500">SN: {i.serials.join(", ")}</span>}
+                      </span>
                       <span className="flex items-center gap-3">
                         <b>{format.number(i.qty, "qty")}</b>
                         <button aria-label={tc("remove")} className="text-slate-400 hover:text-red-600" onClick={() => run(() => api(`/packages/${openBox.id}/items/${i.id}`, { method: "DELETE" }))}>✕</button>

@@ -19,7 +19,7 @@ flowchart LR
   LOGIN -- "other roles" --> DASH["/dashboard"]
   DASH --> IN["Inbound<br/>/inbound/orders<br/>/inbound/receipts<br/>/inbound/returns"]
   DASH --> OUT["Outbound<br/>/outbound/orders<br/>/outbound/waves<br/>/outbound/packing<br/>/outbound/shipments"]
-  DASH --> INV["Inventory<br/>/inventory/stock<br/>/inventory/transactions<br/>/inventory/counts<br/>/inventory/adjustments<br/>/inventory/transfers"]
+  DASH --> INV["Inventory<br/>/inventory/stock<br/>/inventory/transactions<br/>/inventory/serials<br/>/inventory/counts<br/>/inventory/adjustments<br/>/inventory/transfers"]
   DASH --> TSK["Tasks<br/>/tasks"]
   DASH --> MD["Master data<br/>/master/products<br/>/master/locations<br/>/master/partners<br/>/master/warehouses"]
   DASH --> SYS["System and reports<br/>/system/users, roles<br/>/system/settings<br/>/system/audit-logs<br/>/reports/*"]
@@ -48,6 +48,7 @@ Sau khi đăng nhập, người dùng có vai trò `PICKER` được đưa thẳ
 | `/outbound/shipments`, `/[id]` | Chuyến giao, quét thùng lên xe, xác nhận giao | `SHIPMENT_VIEW` | `/shipments` | OUT-07 |
 | `/inventory/stock` | Tra cứu tồn theo sản phẩm / vị trí / lô | `INVENTORY_VIEW` | `GET /inventory/summary`, `/inventory/balances` | INV-01 |
 | `/inventory/transactions` | Sổ giao dịch | `INVENTORY_VIEW` | `GET /inventory/transactions` | INV-02 |
+| `/inventory/serials` | Tra cứu serial: ô quét serial hoặc SKU (tìm trong mọi kho được xem), lọc trạng thái; bấm một dòng mở lịch sử của serial (nhận, đóng gói, giao, trả) với liên kết sang chuyến giao, phiếu trả | `INVENTORY_VIEW` | `GET /serials`, `GET /serials/{id}` | MD-03 |
 | `/inventory/counts`, `/[id]` | Kiểm kê: lập phiếu, theo dõi, duyệt chênh lệch | `COUNT_VIEW` | `/cycle-counts` | INV-06 |
 | `/inventory/adjustments`, `/[id]` | Phiếu điều chỉnh, duyệt | `INVENTORY_VIEW` | `/stock-adjustments` | INV-07 |
 | `/inventory/transfers`, `/new`, `/[id]` | Chuyển kho: danh sách chuyển đi / chuyển đến, form có tồn khả dụng ở kho đi, chi tiết 4 bước với liên kết đơn xuất và phiếu nhập, số đang vận chuyển và hao hụt | `INVENTORY_VIEW` (tạo: `TRANSFER_CREATE`) | `/transfers` | INV-04 |

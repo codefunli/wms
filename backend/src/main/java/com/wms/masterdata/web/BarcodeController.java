@@ -14,7 +14,7 @@ public class BarcodeController {
     public record Resolved(Long productId, String sku, String name, Long uomId, String uomCode, String baseUomCode,
                            BigDecimal factor, boolean trackLot,
                            boolean trackExpiry, boolean requiresQc, boolean gs1, String lotNo, LocalDate expiryDate,
-                           LocalDate productionDate, Integer count) {
+                           LocalDate productionDate, Integer count, boolean trackSerial, String serial) {
     }
 
     private final UomConversionService conversion;
@@ -34,7 +34,8 @@ public class BarcodeController {
                 code(p.getBaseUomId()), m.scanned().factor(),
                 Boolean.TRUE.equals(p.getTrackLot()), Boolean.TRUE.equals(p.getTrackExpiry()),
                 Boolean.TRUE.equals(p.getRequiresQc()), g != null, g == null ? null : g.lot(),
-                g == null ? null : g.expiry(), g == null ? null : g.productionDate(), g == null ? null : g.count());
+                g == null ? null : g.expiry(), g == null ? null : g.productionDate(), g == null ? null : g.count(),
+                Boolean.TRUE.equals(p.getTrackSerial()), g == null ? null : g.serial());
     }
 
     private String code(Long uomId) {

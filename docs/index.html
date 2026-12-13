@@ -104,7 +104,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </tr>
 </thead><tbody><tr>
 <td><strong>Phiên bản</strong></td>
-<td>0.25</td>
+<td>0.26</td>
 </tr>
 <tr>
 <td><strong>Cập nhật</strong></td>
@@ -1123,6 +1123,11 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </tr>
 <tr>
 <td>422</td>
+<td><code>SERIAL_COUNT_MISMATCH</code>, <code>SERIAL_DUPLICATE</code>, <code>SERIAL_INVALID</code>, <code>SERIAL_NOT_FOUND</code>, <code>SERIAL_NOT_AVAILABLE</code>, <code>SERIAL_NOT_ON_ORDER</code></td>
+<td>Serial thiếu, trùng, sai định dạng, không có, đang ở trạng thái khác, hoặc không thuộc đơn gốc (mục 8.25)</td>
+</tr>
+<tr>
+<td>422</td>
 <td><code>LOT_EXPIRED</code></td>
 <td>Lô đã hết hạn, không được phân bổ</td>
 </tr>
@@ -1411,7 +1416,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <tr>
 <td>GET</td>
 <td><code>/barcodes/resolve?code=</code></td>
-<td><strong>Giải mã một lần quét</strong>: mã sản phẩm, mã đơn vị, SKU hoặc GS1-128; trả sản phẩm, đơn vị, hệ số quy đổi, cờ lô/hạn/QC và lô, hạn dùng, ngày sản xuất, số lượng đọc từ GS1 (mục 8.16)</td>
+<td><strong>Giải mã một lần quét</strong>: mã sản phẩm, mã đơn vị, SKU hoặc GS1-128; trả sản phẩm, đơn vị, hệ số quy đổi, cờ lô/hạn/QC/serial (<code>trackSerial</code>, <code>serial</code> từ AI 21 của GS1) và lô, hạn dùng, ngày sản xuất, số lượng đọc từ GS1 (mục 8.16)</td>
 <td><code>MASTER_VIEW</code></td>
 <td>MD-01</td>
 </tr>
@@ -1588,7 +1593,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <tr>
 <td>POST</td>
 <td><code>/receipts/{id}/scan</code></td>
-<td><strong>Quét nhận một mặt hàng</strong> (barcode, số lượng, lô, hạn dùng). Nhãn GS1-128 tự cung cấp lô, hạn dùng, số lượng nếu request không gửi</td>
+<td><strong>Quét nhận một mặt hàng</strong> (barcode, số lượng, lô, hạn dùng; <code>serials[]</code> một serial cho mỗi đơn vị nếu SKU quản lý serial, mục 8.25). Nhãn GS1-128 tự cung cấp lô, hạn dùng, số lượng nếu request không gửi</td>
 <td><code>INBOUND_RECEIVE</code></td>
 <td>IN-02, IN-03</td>
 </tr>
@@ -1665,7 +1670,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <tr>
 <td>POST</td>
 <td><code>/return-orders/{id}/receive</code></td>
-<td><strong>Quét nhận:</strong> <code>locationId</code>, <code>productId</code>, <code>lotNo</code>, <code>expiryDate</code>, <code>qty</code>; trả về dòng và cảnh báo</td>
+<td><strong>Quét nhận:</strong> <code>locationId</code>, <code>productId</code>, <code>lotNo</code>, <code>expiryDate</code>, <code>qty</code>, <code>serials[]</code> (SKU quản lý serial); trả về dòng và cảnh báo</td>
 <td><code>RETURN_EDIT</code></td>
 <td>IN-08</td>
 </tr>
@@ -1686,7 +1691,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <tr>
 <td>POST</td>
 <td><code>/return-orders/{id}/lines/{lineId}/inspect</code></td>
-<td>Kết quả kiểm tra: <code>results[]</code> (<code>qty</code>, <code>condition</code>, <code>disposition</code>), <code>note</code></td>
+<td>Kết quả kiểm tra: <code>results[]</code> (<code>qty</code>, <code>condition</code>, <code>disposition</code>, <code>serials[]</code> khi chia dòng có serial thành nhiều phần), <code>note</code></td>
 <td><code>RETURN_EDIT</code></td>
 <td>IN-08</td>
 </tr>
@@ -1733,6 +1738,20 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <td>Sổ giao dịch; lọc <code>productId</code>, <code>locationId</code>, <code>txnType</code>, <code>refType</code>, <code>refId</code>, <code>fromDate</code>, <code>toDate</code>, <code>performedBy</code></td>
 <td><code>INVENTORY_VIEW</code></td>
 <td>INV-02</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/serials</code></td>
+<td>Tra cứu serial: <code>q</code> (serial hoặc SKU, tìm một phần), <code>productId</code>, <code>status</code>, <code>warehouseId</code>; không có <code>warehouseId</code> thì tìm trong mọi kho người dùng được xem. Trả trạng thái, kho, lô, đơn xuất và khách hàng gần nhất</td>
+<td><code>INVENTORY_VIEW</code></td>
+<td>MD-03</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/serials/{id}</code></td>
+<td>Chi tiết một serial: phiếu nhận, thùng, phiếu trả gần nhất và toàn bộ lịch sử (<code>events[]</code>)</td>
+<td><code>INVENTORY_VIEW</code></td>
+<td>MD-03</td>
 </tr>
 <tr>
 <td>POST</td>
@@ -2047,7 +2066,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <tr>
 <td>POST</td>
 <td><code>/packages/{id}/scan</code></td>
-<td><strong>Quét hàng vào thùng</strong> (barcode, số lượng, lô)</td>
+<td><strong>Quét hàng vào thùng</strong> (barcode, số lượng, lô, <code>serials[]</code> cho SKU quản lý serial)</td>
 <td><code>OUTBOUND_PACK</code></td>
 <td>OUT-06</td>
 </tr>
@@ -4378,6 +4397,75 @@ RETURNING last_value;</code></pre>
 </tr>
 </tbody></table></div>
 <p>Chưa có: bỏ một món ra khỏi ô (chia nhầm), soạn theo cụm nhiều thùng trên xe (cluster picking, chia ngay khi soạn) và đèn báo ô (put-to-light).</p>
+<h3 id="825-quan-ly-serial">8.25. Quản lý serial</h3>
+<p>Sản phẩm bật <code>track_serial</code> (điện thoại, laptop, đồ điện máy có bảo hành) được theo dõi <strong>từng đơn vị</strong> bằng số serial. Serial được ghi nhận ở những chỗ hàng vào hoặc ra khỏi kho: nhận hàng, đóng gói (và giao đi), khách trả hàng. Di chuyển trong kho (cất hàng, chuyển vị trí, soạn hàng) không theo dõi theo serial: tồn kho vẫn tính theo vị trí, sản phẩm, lô như mục 8.1.</p>
+<p><strong>Nhập serial:</strong></p>
+<div class="tw"><table class="stack"><thead><tr>
+<th>Quy tắc</th>
+<th>Chi tiết</th>
+</tr>
+</thead><tbody><tr>
+<td>Số lượng</td>
+<td>Một serial cho mỗi đơn vị cơ sở: số lượng quét (đã quy đổi, kể cả hàng hỏng) phải là số nguyên và bằng số serial, sai thì <code>SERIAL_COUNT_MISMATCH</code></td>
+</tr>
+<tr>
+<td>Chuẩn hóa</td>
+<td>Bỏ khoảng trắng hai đầu, viết hoa; tối đa 64 ký tự, không có khoảng trắng hay ký tự điều khiển (<code>SERIAL_INVALID</code>)</td>
+</tr>
+<tr>
+<td>Trùng</td>
+<td>Một serial quét hai lần trong cùng yêu cầu: <code>SERIAL_DUPLICATE</code>. Serial là duy nhất theo sản phẩm (<code>product_id</code>, <code>serial_no</code>)</td>
+</tr>
+<tr>
+<td>GS1</td>
+<td>Nhãn GS1-128 có AI 21 điền sẵn serial đầu tiên</td>
+</tr>
+</tbody></table></div>
+<p><strong>Vòng đời (<code>serial_numbers.status</code>):</strong></p>
+<div class="tw"><table class="stack"><thead><tr>
+<th>Sự kiện</th>
+<th>Điều kiện</th>
+<th>Trạng thái sau</th>
+</tr>
+</thead><tbody><tr>
+<td>Nhận hàng (<code>POST /receipts/{id}/scan</code>)</td>
+<td>Serial mới, hoặc serial đã giao đi / đã trả nhà cung cấp quay lại (hàng chuyển kho tới, hàng mua lại). Serial đang ở trong một kho: <code>SERIAL_NOT_AVAILABLE</code></td>
+<td><code>IN_STOCK</code></td>
+</tr>
+<tr>
+<td>Xóa dòng nhận</td>
+<td>Serial mới bị xóa hẳn; serial quay lại trở về trạng thái và kho trước đó</td>
+<td></td>
+</tr>
+<tr>
+<td>Đóng gói (<code>POST /packages/{id}/scan</code>)</td>
+<td>Serial <code>IN_STOCK</code> ở đúng kho của đơn. Serial <strong>chưa từng ghi nhận</strong> vẫn được nhận và tạo mới: hàng vào kho trước khi bật theo dõi, tồn đầu kỳ, điều chỉnh tăng. Serial ghi theo dòng đơn và lô của thùng</td>
+<td><code>PACKED</code></td>
+</tr>
+<tr>
+<td>Bỏ hàng khỏi thùng, hủy đơn đã đóng gói</td>
+<td>Serial của dòng thùng đó</td>
+<td><code>IN_STOCK</code></td>
+</tr>
+<tr>
+<td>Giao (<code>POST /shipments/{id}/ship</code>)</td>
+<td>Mỗi dòng thùng có serial phải đủ một serial mỗi đơn vị (có thể thiếu nếu bật theo dõi sau khi đóng gói), thiếu thì <code>SERIAL_COUNT_MISMATCH</code> và phải mở lại thùng đóng lại</td>
+<td><code>SHIPPED</code></td>
+</tr>
+<tr>
+<td>Khách trả (<code>POST /return-orders/{id}/receive</code>)</td>
+<td>Phiếu trả có đơn gốc: serial phải đã giao theo đơn đó (<code>SERIAL_NOT_ON_ORDER</code>). Phiếu không có đơn gốc: serial lạ vẫn nhận, kèm cảnh báo <code>SERIAL_UNKNOWN</code>. Serial chưa giao: <code>SERIAL_NOT_AVAILABLE</code></td>
+<td><code>IN_RETURN</code></td>
+</tr>
+<tr>
+<td>Đóng phiếu trả</td>
+<td>Theo cách xử lý: nhập lại kho <code>IN_STOCK</code>, hủy bỏ <code>SCRAPPED</code>, trả nhà cung cấp <code>RETURNED_TO_VENDOR</code></td>
+<td></td>
+</tr>
+</tbody></table></div>
+<p><strong>Kiểm tra hàng trả:</strong> dòng có serial chia thành nhiều phần (ví dụ 1 máy tốt nhập lại, 1 máy hỏng hủy) thì mỗi phần phải chỉ rõ serial của nó, số serial bằng số lượng của phần. Dòng chỉ có một phần thì mọi serial theo phần đó.</p>
+<p><strong>Lịch sử:</strong> mọi thay đổi ghi một dòng <code>serial_events</code> (sự kiện, trạng thái trước và sau, kho, chứng từ, người làm, thời điểm); bảng chỉ INSERT, trừ khi xóa dòng nhận một serial mới (serial đó coi như chưa từng có). Trang tra cứu serial (<code>/inventory/serials</code>) cho biết đơn vị đang ở đâu, đã giao theo đơn nào cho khách nào, phục vụ bảo hành và đổi trả.</p>
+<p>Chưa có: kiểm kê theo serial, quét serial khi soạn hàng, in serial trên phiếu giao hàng và gửi serial trong webhook <code>order.shipped</code>.</p>
 
 <h2 id="9-thiet-ke-giao-dien">9. Thiết kế giao diện</h2>
 <h3 id="91-nguyen-tac">9.1. Nguyên tắc</h3>
@@ -4416,7 +4504,7 @@ RETURNING last_value;</code></pre>
   LOGIN -- "other roles" --&gt; DASH["/dashboard"]
   DASH --&gt; IN["Inbound&lt;br/&gt;/inbound/orders&lt;br/&gt;/inbound/receipts&lt;br/&gt;/inbound/returns"]
   DASH --&gt; OUT["Outbound&lt;br/&gt;/outbound/orders&lt;br/&gt;/outbound/waves&lt;br/&gt;/outbound/packing&lt;br/&gt;/outbound/shipments"]
-  DASH --&gt; INV["Inventory&lt;br/&gt;/inventory/stock&lt;br/&gt;/inventory/transactions&lt;br/&gt;/inventory/counts&lt;br/&gt;/inventory/adjustments&lt;br/&gt;/inventory/transfers"]
+  DASH --&gt; INV["Inventory&lt;br/&gt;/inventory/stock&lt;br/&gt;/inventory/transactions&lt;br/&gt;/inventory/serials&lt;br/&gt;/inventory/counts&lt;br/&gt;/inventory/adjustments&lt;br/&gt;/inventory/transfers"]
   DASH --&gt; TSK["Tasks&lt;br/&gt;/tasks"]
   DASH --&gt; MD["Master data&lt;br/&gt;/master/products&lt;br/&gt;/master/locations&lt;br/&gt;/master/partners&lt;br/&gt;/master/warehouses"]
   DASH --&gt; SYS["System and reports&lt;br/&gt;/system/users, roles&lt;br/&gt;/system/settings&lt;br/&gt;/system/audit-logs&lt;br/&gt;/reports/*"]
@@ -4529,6 +4617,13 @@ RETURNING last_value;</code></pre>
 <td><code>INVENTORY_VIEW</code></td>
 <td><code>GET /inventory/transactions</code></td>
 <td>INV-02</td>
+</tr>
+<tr>
+<td><code>/inventory/serials</code></td>
+<td>Tra cứu serial: ô quét serial hoặc SKU (tìm trong mọi kho được xem), lọc trạng thái; bấm một dòng mở lịch sử của serial (nhận, đóng gói, giao, trả) với liên kết sang chuyến giao, phiếu trả</td>
+<td><code>INVENTORY_VIEW</code></td>
+<td><code>GET /serials</code>, <code>GET /serials/{id}</code></td>
+<td>MD-03</td>
 </tr>
 <tr>
 <td><code>/inventory/counts</code>, <code>/[id]</code></td>
@@ -5045,8 +5140,8 @@ RETURNING last_value;</code></pre>
 </tr>
 <tr>
 <td>4</td>
-<td>Quản lý serial từng sản phẩm</td>
-<td>Cờ <code>track_serial</code> đã có; bảng <code>serial_numbers</code> để giai đoạn sau</td>
+<td><del>Quản lý serial từng sản phẩm</del></td>
+<td><strong>Đã xong</strong> ở bản 0.26 (mục 8.25). Còn có thể làm thêm: kiểm kê theo serial, serial trên phiếu giao và webhook</td>
 </tr>
 <tr>
 <td>5</td>
@@ -5184,6 +5279,11 @@ RETURNING last_value;</code></pre>
 <td>0.20</td>
 <td>12/12/2026</td>
 <td>Chuyển kho (INV-04): bảng <code>transfer_orders</code>, <code>transfer_order_lines</code>; xác nhận sinh đơn xuất <code>TRANSFER</code>, giao sinh phiếu nhập <code>TRANSFER</code> theo lô thực xuất; trạng thái đang vận chuyển, hao hụt khi đóng phiếu nhập thiếu; hủy theo đơn xuất; phiếu nhập chuyển kho không hủy được; nhận hàng tự lấy lô khi phiếu nhập chỉ báo một lô. Tiền tố <code>CK</code> (mục 8.14, 8.21, 7.4.4, 9.2)</td>
+</tr>
+<tr>
+<td>0.26</td>
+<td>13/12/2026</td>
+<td>Quản lý serial: bảng <code>serial_numbers</code>, <code>serial_events</code>; quét serial khi nhận hàng, đóng gói, khách trả hàng (kiểm tra theo đơn gốc), chia serial khi kiểm tra hàng trả; giao hàng chuyển serial sang <code>SHIPPED</code>; hủy dòng nhận, bỏ hàng khỏi thùng, hủy đơn trả serial về trạng thái trước; trang tra cứu serial và lịch sử; mã lỗi <code>SERIAL_*</code>. Flyway V16 (mục 7.4.4, 8.25, 9.2)</td>
 </tr>
 <tr>
 <td>0.25</td>
@@ -5441,6 +5541,30 @@ line_no|integer|NN|
 product_id|bigint|NN FK:products|
 uom_id|bigint|NN FK:uoms|
 qty|numeric(18,3)|NN|Số lượng theo đơn vị trên chứng từ|check (qty > 0)`,{u:[['transfer_order_id','line_no']]});
+
+t('serial_numbers','inv','Số serial của từng đơn vị hàng (sản phẩm bật track_serial): ghi nhận khi nhận, đóng gói, giao và trả.',`
+product_id|bigint|NN FK:products|
+serial_no|varchar(64)|NN|Viết hoa, bỏ khoảng trắng hai đầu
+status|varchar(20)|NN|IN_STOCK, PACKED, SHIPPED, IN_RETURN, SCRAPPED, RETURNED_TO_VENDOR
+warehouse_id|bigint|NN FK:warehouses|Kho đang giữ, hoặc kho đã giao đi
+lot_id|bigint|FK:lots|
+receipt_line_id|bigint|FK:receipt_lines|Lần nhận gần nhất
+package_id|bigint|FK:packages|Thùng đang chứa hoặc đã giao
+outbound_order_line_id|bigint|FK:outbound_order_lines|Dòng đơn đã đóng gói hoặc đã giao
+return_order_line_id|bigint|FK:return_order_lines|Lần trả gần nhất
+return_line_result_id|bigint|FK:return_line_results|Kết quả kiểm tra hàng trả áp cho serial này
+received_at|timestamptz||Lần nhận gần nhất
+shipped_at|timestamptz||Lần giao gần nhất
+version|bigint|NN|@Version (optimistic lock)|default 0`,{u:[['product_id','serial_no']],i:['status, warehouse_id','outbound_order_line_id','package_id','receipt_line_id','return_order_line_id']});
+t('serial_events','inv','Nhật ký từng serial (nhận, đóng gói, giao, trả…); chỉ INSERT.',`
+serial_id|bigint|NN FK:serial_numbers|
+event|varchar(20)|NN|RECEIVED, RECEIPT_REVERSED, PACKED, UNPACKED, SHIPPED, RETURNED, RETURN_REVERSED, RESTOCKED, SCRAPPED, RETURNED_TO_VENDOR
+from_status|varchar(20)||Trạng thái trước sự kiện
+to_status|varchar(20)||Trạng thái sau sự kiện
+warehouse_id|bigint|NN FK:warehouses|
+ref_type|varchar(30)||RECEIPT, PACKAGE, SHIPMENT, RETURN_ORDER
+ref_id|bigint||
+ref_no|varchar(30)||Số chứng từ để hiển thị`,{i:['serial_id']});
 
 /* ---------- Inbound ---------- */
 t('inbound_orders','in','Phiếu dự kiến nhập (ASN / PO).',`
@@ -5727,7 +5851,7 @@ for(const x of T)for(const c of x.c){const d=fkOf(c);if(!d||d===x.n)continue;con
 const nFk=T.reduce((a,x)=>a+x.c.filter(c=>fkOf(c)).length,0);
 const esc=s=>String(s).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const aid=n=>'t-'+n.replace(/_/g,'-');
-document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.25</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>173</b>dòng endpoint</span>`;
+document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.26</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>175</b>dòng endpoint</span>`;
 
 /* ---------- diagram ---------- */
 const CW=240,BW=190,BH=30,GAP=12,X0=20,Y0=58;const pos={};

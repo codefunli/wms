@@ -810,3 +810,34 @@ Chứng từ đi qua đúng các service của màn hình, nên mọi quy tắc 
 | Đóng gói | Đơn thuộc đợt `BATCH` chỉ đóng gói được phần đã chia vào ô của nó (từng dòng: `sorted_qty` − đã đóng gói); vượt thì `INVALID_STATE` "chia hàng trước khi đóng gói" |
 
 Chưa có: bỏ một món ra khỏi ô (chia nhầm), soạn theo cụm nhiều thùng trên xe (cluster picking, chia ngay khi soạn) và đèn báo ô (put-to-light).
+
+### 8.25. Quản lý serial
+
+Sản phẩm bật `track_serial` (điện thoại, laptop, đồ điện máy có bảo hành) được theo dõi **từng đơn vị** bằng số serial. Serial được ghi nhận ở những chỗ hàng vào hoặc ra khỏi kho: nhận hàng, đóng gói (và giao đi), khách trả hàng. Di chuyển trong kho (cất hàng, chuyển vị trí, soạn hàng) không theo dõi theo serial: tồn kho vẫn tính theo vị trí, sản phẩm, lô như mục 8.1.
+
+**Nhập serial:**
+
+| Quy tắc | Chi tiết |
+|---|---|
+| Số lượng | Một serial cho mỗi đơn vị cơ sở: số lượng quét (đã quy đổi, kể cả hàng hỏng) phải là số nguyên và bằng số serial, sai thì `SERIAL_COUNT_MISMATCH` |
+| Chuẩn hóa | Bỏ khoảng trắng hai đầu, viết hoa; tối đa 64 ký tự, không có khoảng trắng hay ký tự điều khiển (`SERIAL_INVALID`) |
+| Trùng | Một serial quét hai lần trong cùng yêu cầu: `SERIAL_DUPLICATE`. Serial là duy nhất theo sản phẩm (`product_id`, `serial_no`) |
+| GS1 | Nhãn GS1-128 có AI 21 điền sẵn serial đầu tiên |
+
+**Vòng đời (`serial_numbers.status`):**
+
+| Sự kiện | Điều kiện | Trạng thái sau |
+|---|---|---|
+| Nhận hàng (`POST /receipts/{id}/scan`) | Serial mới, hoặc serial đã giao đi / đã trả nhà cung cấp quay lại (hàng chuyển kho tới, hàng mua lại). Serial đang ở trong một kho: `SERIAL_NOT_AVAILABLE` | `IN_STOCK` |
+| Xóa dòng nhận | Serial mới bị xóa hẳn; serial quay lại trở về trạng thái và kho trước đó | |
+| Đóng gói (`POST /packages/{id}/scan`) | Serial `IN_STOCK` ở đúng kho của đơn. Serial **chưa từng ghi nhận** vẫn được nhận và tạo mới: hàng vào kho trước khi bật theo dõi, tồn đầu kỳ, điều chỉnh tăng. Serial ghi theo dòng đơn và lô của thùng | `PACKED` |
+| Bỏ hàng khỏi thùng, hủy đơn đã đóng gói | Serial của dòng thùng đó | `IN_STOCK` |
+| Giao (`POST /shipments/{id}/ship`) | Mỗi dòng thùng có serial phải đủ một serial mỗi đơn vị (có thể thiếu nếu bật theo dõi sau khi đóng gói), thiếu thì `SERIAL_COUNT_MISMATCH` và phải mở lại thùng đóng lại | `SHIPPED` |
+| Khách trả (`POST /return-orders/{id}/receive`) | Phiếu trả có đơn gốc: serial phải đã giao theo đơn đó (`SERIAL_NOT_ON_ORDER`). Phiếu không có đơn gốc: serial lạ vẫn nhận, kèm cảnh báo `SERIAL_UNKNOWN`. Serial chưa giao: `SERIAL_NOT_AVAILABLE` | `IN_RETURN` |
+| Đóng phiếu trả | Theo cách xử lý: nhập lại kho `IN_STOCK`, hủy bỏ `SCRAPPED`, trả nhà cung cấp `RETURNED_TO_VENDOR` | |
+
+**Kiểm tra hàng trả:** dòng có serial chia thành nhiều phần (ví dụ 1 máy tốt nhập lại, 1 máy hỏng hủy) thì mỗi phần phải chỉ rõ serial của nó, số serial bằng số lượng của phần. Dòng chỉ có một phần thì mọi serial theo phần đó.
+
+**Lịch sử:** mọi thay đổi ghi một dòng `serial_events` (sự kiện, trạng thái trước và sau, kho, chứng từ, người làm, thời điểm); bảng chỉ INSERT, trừ khi xóa dòng nhận một serial mới (serial đó coi như chưa từng có). Trang tra cứu serial (`/inventory/serials`) cho biết đơn vị đang ở đâu, đã giao theo đơn nào cho khách nào, phục vụ bảo hành và đổi trả.
+
+Chưa có: kiểm kê theo serial, quét serial khi soạn hàng, in serial trên phiếu giao hàng và gửi serial trong webhook `order.shipped`.

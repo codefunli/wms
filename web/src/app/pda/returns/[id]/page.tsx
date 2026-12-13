@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { use, useState } from "react";
 import { feedback, ScanInput } from "@/components/scan-input";
+import { SerialCapture } from "@/components/serial-capture";
 import { StatusBadge } from "@/components/status-badge";
 import { api, errorText } from "@/lib/api";
 import type { Resolved, ReturnView } from "@/lib/types";
@@ -28,6 +29,7 @@ export default function PdaReturnReceive({ params }: { params: Promise<{ id: str
   const [lotNo, setLotNo] = useState("");
   const [expiry, setExpiry] = useState("");
   const [qty, setQty] = useState("");
+  const [serials, setSerials] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -60,9 +62,12 @@ export default function PdaReturnReceive({ params }: { params: Promise<{ id: str
       const x = await api<Resolved>(`/barcodes/resolve?${new URLSearchParams({ code })}`);
       feedback(true);
       const add = (x.count ?? 1) * (x.factor || 1);
+      const sn = x.trackSerial && x.serial ? x.serial.toUpperCase() : null;
       if (item && item.productId === x.productId && (!x.lotNo || x.lotNo === lotNo)) {
         setQty((q) => String((Number(q) || 0) + add));
+        if (sn) setSerials((s) => (s.includes(sn) ? s : [...s, sn]));
       } else {
+        setSerials(sn ? [sn] : []);
         setItem(x);
         // Without a lot on the label, suggest the one lot this return expects for the product
         const lotsHere = [...new Set(r?.lines.filter((l) => l.productId === x.productId && l.lotNo).map((l) => l.lotNo!))];
@@ -82,12 +87,15 @@ export default function PdaReturnReceive({ params }: { params: Promise<{ id: str
     try {
       const res = await api<{ warnings: string[] }>(`/return-orders/${r.id}/receive`, {
         method: "POST",
-        body: JSON.stringify({ locationId: bin.id, productId: item.productId, lotNo: lotNo || null, expiryDate: expiry || null, qty: Number(qty) }),
+        body: JSON.stringify({ locationId: bin.id, productId: item.productId, lotNo: lotNo || null, expiryDate: expiry || null, qty: Number(qty),
+          serials: item.trackSerial ? serials : undefined }),
       });
       feedback(true);
-      setNotice([res.warnings.includes("UNPLANNED") && t("returnUnplanned"), res.warnings.includes("OVER_REQUESTED") && t("returnOver")]
+      setNotice([res.warnings.includes("UNPLANNED") && t("returnUnplanned"), res.warnings.includes("OVER_REQUESTED") && t("returnOver"),
+        res.warnings.includes("SERIAL_UNKNOWN") && t("returnSerialUnknown")]
         .filter(Boolean).join(" ") || null);
       setItem(null);
+      setSerials([]);
       setQty("");
       setLotNo("");
       setExpiry("");
@@ -166,7 +174,8 @@ export default function PdaReturnReceive({ params }: { params: Promise<{ id: str
                       aria-label={t("countQty")} value={qty} onChange={(e) => setQty(e.target.value)} />
                     <span className="text-slate-500">{item.baseUomCode}</span>
                   </div>
-                  <button onClick={save} disabled={busy || !(Number(qty) > 0) || needsLot || !!needsExpiry}
+                  {item.trackSerial && <SerialCapture serials={serials} needed={Number(qty) || 0} disabled={busy} onChange={setSerials} />}
+                  <button onClick={save} disabled={busy || !(Number(qty) > 0) || needsLot || !!needsExpiry || (item.trackSerial && serials.length !== Number(qty))}
                     className="h-12 w-full rounded-xl bg-emerald-600 text-lg font-semibold text-white disabled:opacity-50">{t("confirm")}</button>
                 </div>
               )}
@@ -179,7 +188,10 @@ export default function PdaReturnReceive({ params }: { params: Promise<{ id: str
         <ul className="divide-y divide-slate-100">
           {r.lines.map((l) => (
             <li key={l.id} className="flex items-center justify-between py-1.5 text-sm">
-              <span><span className="font-medium">{l.sku}</span>{l.lotNo && <span className="text-slate-500"> · {l.lotNo}</span>}</span>
+              <span>
+                <span className="font-medium">{l.sku}</span>{l.lotNo && <span className="text-slate-500"> · {l.lotNo}</span>}
+                {l.serials.length > 0 && <span className="block font-mono text-xs text-slate-500">SN: {l.serials.join(", ")}</span>}
+              </span>
               <span className="tabular-nums">
                 <b className={l.receivedQty > l.qty ? "text-amber-700" : l.receivedQty === l.qty ? "text-emerald-700" : ""}>{format.number(l.receivedQty, "qty")}</b>
                 <span className="text-slate-400"> / {format.number(l.qty, "qty")}</span>

@@ -29,10 +29,12 @@ import com.wms.inbound.web.ReturnDtos.ReturnSummary;
 import com.wms.inbound.web.ReturnDtos.ReturnView;
 import com.wms.inbound.web.ReturnDtos.ReturnableLine;
 import com.wms.inbound.web.ReturnDtos.ShippedOrder;
+import com.wms.inventory.domain.SerialStatus;
 import com.wms.inventory.domain.StockStatus;
 import com.wms.inventory.domain.TxnType;
 import com.wms.inventory.service.DocRef;
 import com.wms.inventory.service.InventoryService;
+import com.wms.inventory.service.SerialService;
 import com.wms.inventory.service.StockKey;
 import com.wms.masterdata.domain.Location;
 import com.wms.masterdata.domain.Lot;
@@ -100,12 +102,14 @@ public class ReturnOrderService {
     private final Messages messages;
     private final JdbcTemplate jdbc;
     private final EntityManager em;
+    private final SerialService serials;
 
     public ReturnOrderService(ReturnOrderRepository returns, ReturnOrderLineRepository lines, ReturnLineResultRepository results,
                               OutboundOrderRepository orders, OutboundOrderLineRepository orderLines, ProductRepository products,
                               LotRepository lots, LocationRepository locations, ZoneRepository zones, ReceiptService receipts,
                               InventoryService inventory, TaskService tasks, DocumentNumberService numbers, Messages messages,
-                              JdbcTemplate jdbc, EntityManager em) {
+                              JdbcTemplate jdbc, EntityManager em, SerialService serials) {
+        this.serials = serials;
         this.returns = returns;
         this.lines = lines;
         this.results = results;
@@ -154,6 +158,16 @@ public class ReturnOrderService {
     @Transactional(readOnly = true)
     public ReturnView view(Long id) {
         ReturnOrder r = get(id);
+        Map<Long, List<String>> serialsByLine = new java.util.HashMap<>();
+        Map<Long, List<String>> serialsByResult = new java.util.HashMap<>();
+        jdbc.query("""
+                select s.return_order_line_id, s.return_line_result_id, s.serial_no from serial_numbers s
+                join return_order_lines l on l.id = s.return_order_line_id where l.return_order_id = ? order by s.serial_no""", rs -> {
+            serialsByLine.computeIfAbsent(rs.getLong(1), k -> new ArrayList<>()).add(rs.getString(3));
+            if (rs.getObject(2) != null) {
+                serialsByResult.computeIfAbsent(rs.getLong(2), k -> new ArrayList<>()).add(rs.getString(3));
+            }
+        }, id);
         Map<Long, List<ResultView>> byLine = jdbc.query("""
                 select x.return_order_line_id, x.id, x.qty, x.condition, x.disposition, x.task_id, t.task_no, t.status
                 from return_line_results x
@@ -161,10 +175,11 @@ public class ReturnOrderService {
                 left join tasks t on t.id = x.task_id
                 where l.return_order_id = ? order by x.id""", (rs, n) -> Map.entry(rs.getLong(1), new ResultView(rs.getLong(2),
                 rs.getBigDecimal(3), ReturnCondition.valueOf(rs.getString(4)), ReturnDisposition.valueOf(rs.getString(5)),
-                (Long) rs.getObject(6), rs.getString(7), rs.getString(8) == null ? null : WarehouseTaskStatus.valueOf(rs.getString(8)))), id)
+                (Long) rs.getObject(6), rs.getString(7), rs.getString(8) == null ? null : WarehouseTaskStatus.valueOf(rs.getString(8)),
+                serialsByResult.getOrDefault(rs.getLong(2), List.of()))), id)
                 .stream().collect(Collectors.groupingBy(Map.Entry::getKey, Collectors.mapping(Map.Entry::getValue, Collectors.toList())));
         List<ReturnLineView> ls = jdbc.query("""
-                select x.id, x.outbound_order_line_id, x.product_id, p.sku, p.name, p.track_lot, u.code, x.lot_id, t.lot_no,
+                select x.id, x.outbound_order_line_id, x.product_id, p.sku, p.name, p.track_lot, p.track_serial, u.code, x.lot_id, t.lot_no,
                        t.expiry_date, x.qty, x.received_qty, x.location_id, l.code, us.full_name, x.inspected_at, x.note
                 from return_order_lines x
                 join products p on p.id = x.product_id
@@ -173,11 +188,11 @@ public class ReturnOrderService {
                 left join locations l on l.id = x.location_id
                 left join users us on us.id = x.inspected_by
                 where x.return_order_id = ? order by x.id""", (rs, n) -> new ReturnLineView(rs.getLong(1), (Long) rs.getObject(2),
-                rs.getLong(3), rs.getString(4), rs.getString(5), rs.getBoolean(6), rs.getString(7), (Long) rs.getObject(8),
-                rs.getString(9), rs.getObject(10, java.time.LocalDate.class), rs.getBigDecimal(11), rs.getBigDecimal(12),
-                (Long) rs.getObject(13), rs.getString(14), rs.getString(15),
-                rs.getTimestamp(16) == null ? null : rs.getTimestamp(16).toInstant(), rs.getString(17),
-                byLine.getOrDefault(rs.getLong(1), List.of())), id);
+                rs.getLong(3), rs.getString(4), rs.getString(5), rs.getBoolean(6), rs.getBoolean(7), rs.getString(8),
+                (Long) rs.getObject(9), rs.getString(10), rs.getObject(11, java.time.LocalDate.class), rs.getBigDecimal(12),
+                rs.getBigDecimal(13), (Long) rs.getObject(14), rs.getString(15), rs.getString(16),
+                rs.getTimestamp(17) == null ? null : rs.getTimestamp(17).toInstant(), rs.getString(18),
+                byLine.getOrDefault(rs.getLong(1), List.of()), serialsByLine.getOrDefault(rs.getLong(1), List.of())), id);
         String loc = r.getReceiveLocationId() == null ? null : locations.findById(r.getReceiveLocationId()).map(Location::getCode).orElse(null);
         return new ReturnView(r.getId(), r.getReturnNo(), r.getWarehouseId(), r.getStatus(), r.getOutboundOrderId(),
                 orderNo(r.getOutboundOrderId()), r.getCustomerId(), partnerName(r.getCustomerId()), r.getExternalRef(), r.getReason(),
@@ -320,6 +335,7 @@ public class ReturnOrderService {
             throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.returnLocationFixed", r.getReturnNo(), at));
         }
         Product p = products.findById(req.productId()).orElseThrow(() -> ApiException.notFound("product", req.productId()));
+        List<String> serialNos = Boolean.TRUE.equals(p.getTrackSerial()) ? SerialService.parse(p, req.serials(), req.qty()) : List.of();
         Lot lot = lot(p, Specs.trimToNull(req.lotNo()), req.expiryDate());
         Long lotId = lot == null ? null : lot.getId();
         List<String> warnings = new ArrayList<>();
@@ -364,6 +380,8 @@ public class ReturnOrderService {
             warnings.add("OVER_REQUESTED");
         }
         line = lines.saveAndFlush(line);
+        warnings.addAll(serials.returned(p, r.getWarehouseId(), lotId, r.getId(), line.getId(), r.getReturnNo(), r.getOutboundOrderId(),
+                orderNo(r.getOutboundOrderId()), serialNos));
         inventory.receive(new StockKey(r.getWarehouseId(), loc.getId(), p.getId(), lotId, StockStatus.QUARANTINE), req.qty(),
                 TxnType.RETURN, new DocRef(REF_TYPE, r.getId(), line.getId(), null));
         r.setReceiveLocationId(loc.getId());
@@ -377,6 +395,7 @@ public class ReturnOrderService {
     public ReturnOrder resetLine(Long id, Long lineId) {
         ReturnOrder r = locked(id, null, Set.of(ReturnOrderStatus.RECEIVING));
         ReturnOrderLine l = line(r, lineId);
+        serials.reverseReturn(r.getId(), l.getId(), r.getReturnNo());
         if (l.getReceivedQty().signum() > 0) {
             inventory.issue(new StockKey(r.getWarehouseId(), l.getLocationId(), l.getProductId(), l.getLotId(), StockStatus.QUARANTINE),
                     l.getReceivedQty(), false, TxnType.ADJUST_OUT, new DocRef(REF_TYPE, r.getId(), l.getId(), "RETURN_REVERSAL"));
@@ -416,6 +435,24 @@ public class ReturnOrderService {
         if (sum.compareTo(l.getReceivedQty()) != 0) {
             throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.inspectQtyMismatch", plain(sum), plain(l.getReceivedQty())));
         }
+        // Serial-tracked line split over several results: each result names its serials (design doc 8.25)
+        List<String> lineSerials = serials.ofReturnLine(l.getId());
+        boolean bySerial = !lineSerials.isEmpty() && req.results().size() > 1;
+        if (bySerial) {
+            Product p = products.findById(l.getProductId()).orElseThrow();
+            java.util.Set<String> seen = new java.util.HashSet<>();
+            for (ResultRequest x : req.results()) {
+                for (String s : SerialService.parse(p, x.serials(), x.qty())) {
+                    if (!lineSerials.contains(s)) {
+                        throw new ApiException(ErrorCode.SERIAL_NOT_FOUND, s, p.getSku());
+                    }
+                    if (!seen.add(s)) {
+                        throw new ApiException(ErrorCode.SERIAL_DUPLICATE, s);
+                    }
+                }
+            }
+        }
+        serials.clearResults(l.getId());
         results.deleteAll(results(l.getId()));
         results.flush();
         for (ResultRequest x : req.results()) {
@@ -424,7 +461,11 @@ public class ReturnOrderService {
             res.setQty(x.qty());
             res.setCondition(x.condition());
             res.setDisposition(x.disposition());
-            results.save(res);
+            res = results.saveAndFlush(res);
+            if (bySerial) {
+                serials.assignResult(l.getId(), res.getId(), x.serials().stream().map(SerialService::normalize)
+                        .filter(java.util.Objects::nonNull).toList(), l.getProductId());
+            }
         }
         results.flush();
         l.setNote(Specs.trimToNull(req.note()));
@@ -441,7 +482,14 @@ public class ReturnOrderService {
         ReturnOrder r = locked(id, version, Set.of(ReturnOrderStatus.INSPECTED));
         for (ReturnOrderLine l : lines(r.getId())) {
             StockKey held = new StockKey(r.getWarehouseId(), l.getLocationId(), l.getProductId(), l.getLotId(), StockStatus.QUARANTINE);
-            for (ReturnLineResult x : results(l.getId())) {
+            List<ReturnLineResult> rs = results(l.getId());
+            for (ReturnLineResult x : rs) {
+                switch (x.getDisposition()) {
+                    case RESTOCK -> serials.dispose(r.getId(), l.getId(), x.getId(), rs.size() == 1, SerialStatus.IN_STOCK, "RESTOCKED", r.getReturnNo());
+                    case SCRAP -> serials.dispose(r.getId(), l.getId(), x.getId(), rs.size() == 1, SerialStatus.SCRAPPED, "SCRAPPED", r.getReturnNo());
+                    case RETURN_TO_VENDOR -> serials.dispose(r.getId(), l.getId(), x.getId(), rs.size() == 1, SerialStatus.RETURNED_TO_VENDOR,
+                            "RETURNED_TO_VENDOR", r.getReturnNo());
+                }
                 DocRef ref = new DocRef(REF_TYPE, r.getId(), l.getId(), x.getDisposition().name());
                 switch (x.getDisposition()) {
                     case RESTOCK -> {

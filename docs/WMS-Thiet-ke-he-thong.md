@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Phiên bản** | 0.25 |
+| **Phiên bản** | 0.26 |
 | **Cập nhật** | 12/12/2026 |
 | **Công nghệ** | Backend Spring Boot 3 (Java 21) · Frontend Next.js 15 · PostgreSQL 15+ |
 | **Trạng thái** | Đang triển khai. Đã xong: thiết kế, khung dự án, dữ liệu gốc, InventoryService, nhập kho (API và giao diện web + PDA), phân loại ABC, in nhãn GS1-128, chống gửi trùng, xuất kho (phân bổ, đợt soạn, soạn hàng, đóng gói, giao hàng; giao diện web + PDA). Tiếp theo: tồn kho, kiểm kê và điều chỉnh |
@@ -780,7 +780,7 @@ Lô hàng với ngày sản xuất và hạn dùng.
 
 Duy nhất: `(product_id, lot_no)` · Index: `(expiry_date)`
 
-### 6.6. Tồn kho & kiểm kê (11 bảng)
+### 6.6. Tồn kho & kiểm kê (13 bảng)
 
 #### `inventory_balances`
 
@@ -1000,6 +1000,47 @@ Dòng hàng chuyển kho.
 | `qty` | numeric(18,3) | NOT NULL; `check (qty > 0)` | Số lượng theo đơn vị trên chứng từ |
 
 Duy nhất: `(transfer_order_id, line_no)`
+
+#### `serial_numbers`
+
+Số serial của từng đơn vị hàng (sản phẩm bật track_serial): ghi nhận khi nhận, đóng gói, giao và trả.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `product_id` | bigint | NOT NULL, FK → `products` |  |
+| `serial_no` | varchar(64) | NOT NULL | Viết hoa, bỏ khoảng trắng hai đầu |
+| `status` | varchar(20) | NOT NULL | IN_STOCK, PACKED, SHIPPED, IN_RETURN, SCRAPPED, RETURNED_TO_VENDOR |
+| `warehouse_id` | bigint | NOT NULL, FK → `warehouses` | Kho đang giữ, hoặc kho đã giao đi |
+| `lot_id` | bigint | FK → `lots` |  |
+| `receipt_line_id` | bigint | FK → `receipt_lines` | Lần nhận gần nhất |
+| `package_id` | bigint | FK → `packages` | Thùng đang chứa hoặc đã giao |
+| `outbound_order_line_id` | bigint | FK → `outbound_order_lines` | Dòng đơn đã đóng gói hoặc đã giao |
+| `return_order_line_id` | bigint | FK → `return_order_lines` | Lần trả gần nhất |
+| `return_line_result_id` | bigint | FK → `return_line_results` | Kết quả kiểm tra hàng trả áp cho serial này |
+| `received_at` | timestamptz |  | Lần nhận gần nhất |
+| `shipped_at` | timestamptz |  | Lần giao gần nhất |
+| `version` | bigint | NOT NULL; `default 0` | @Version (optimistic lock) |
+
+Duy nhất: `(product_id, serial_no)` · Index: `(status, warehouse_id)` · Index: `(outbound_order_line_id)` · Index: `(package_id)` · Index: `(receipt_line_id)` · Index: `(return_order_line_id)`
+
+#### `serial_events`
+
+Nhật ký từng serial (nhận, đóng gói, giao, trả…); chỉ INSERT.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `serial_id` | bigint | NOT NULL, FK → `serial_numbers` |  |
+| `event` | varchar(20) | NOT NULL | RECEIVED, RECEIPT_REVERSED, PACKED, UNPACKED, SHIPPED, RETURNED, RETURN_REVERSED, RESTOCKED, SCRAPPED, RETURNED_TO_VENDOR |
+| `from_status` | varchar(20) |  | Trạng thái trước sự kiện |
+| `to_status` | varchar(20) |  | Trạng thái sau sự kiện |
+| `warehouse_id` | bigint | NOT NULL, FK → `warehouses` |  |
+| `ref_type` | varchar(30) |  | RECEIPT, PACKAGE, SHIPMENT, RETURN_ORDER |
+| `ref_id` | bigint |  |  |
+| `ref_no` | varchar(30) |  | Số chứng từ để hiển thị |
+
+Index: `(serial_id)`
 
 ### 6.7. Xuất kho (8 bảng)
 
@@ -1442,6 +1483,7 @@ API REST, tài liệu hóa bằng OpenAPI 3 (springdoc-openapi). Swagger UI tạ
 | 422 | `WRONG_LOCATION` / `WRONG_PRODUCT` / `WRONG_LOT` | Quét sai vị trí, sản phẩm hoặc lô so với tác vụ |
 | 422 | `LOCATION_BLOCKED` / `LOCATION_FULL` | Vị trí bị khóa / vượt sức chứa |
 | 422 | `LOT_REQUIRED` / `EXPIRY_REQUIRED` | SKU có theo dõi lô hoặc hạn dùng nhưng không nhập |
+| 422 | `SERIAL_COUNT_MISMATCH`, `SERIAL_DUPLICATE`, `SERIAL_INVALID`, `SERIAL_NOT_FOUND`, `SERIAL_NOT_AVAILABLE`, `SERIAL_NOT_ON_ORDER` | Serial thiếu, trùng, sai định dạng, không có, đang ở trạng thái khác, hoặc không thuộc đơn gốc (mục 8.25) |
 | 422 | `LOT_EXPIRED` | Lô đã hết hạn, không được phân bổ |
 | 422 | `LOT_EXPIRY_MISMATCH` | Lô đã tồn tại với hạn dùng khác hạn vừa nhập |
 | 409 | `REQUEST_IN_PROGRESS` | Request cùng `Idempotency-Key` đang được xử lý |
@@ -1523,7 +1565,7 @@ Quy tắc phân quyền, khóa tài khoản và thu hồi phiên ở mục 8.19.
 | POST | `/locations/bulk` | Sinh hàng loạt theo dải: dãy A–C, kệ 01–10, tầng 1–4, ô 01–05. Mã dạng `A-01-02-03`; mã đã có thì bỏ qua; trả `{created, skipped}` | `WAREHOUSE_MANAGE` | MD-05 |
 | GET | `/locations/lookup?warehouseId=&code=` | **Quét mã** vị trí | `MASTER_VIEW` | MD-05 |
 | GET | `/locations/labels?ids=&format=pdf\|zpl` | In nhãn vị trí 100 × 50 mm | `MASTER_VIEW` | MD-05 |
-| GET | `/barcodes/resolve?code=` | **Giải mã một lần quét**: mã sản phẩm, mã đơn vị, SKU hoặc GS1-128; trả sản phẩm, đơn vị, hệ số quy đổi, cờ lô/hạn/QC và lô, hạn dùng, ngày sản xuất, số lượng đọc từ GS1 (mục 8.16) | `MASTER_VIEW` | MD-01 |
+| GET | `/barcodes/resolve?code=` | **Giải mã một lần quét**: mã sản phẩm, mã đơn vị, SKU hoặc GS1-128; trả sản phẩm, đơn vị, hệ số quy đổi, cờ lô/hạn/QC/serial (`trackSerial`, `serial` từ AI 21 của GS1) và lô, hạn dùng, ngày sản xuất, số lượng đọc từ GS1 (mục 8.16) | `MASTER_VIEW` | MD-01 |
 | GET | `/abc-classifications?warehouseId=&abcClass=` | Kết quả phân loại ABC: lượt soạn, tỷ lệ cộng dồn, nhóm tính được, nhóm ghi đè, nhóm áp dụng | `REPORT_VIEW` hoặc `MASTER_VIEW` | RPT-03 |
 | POST | `/abc-classifications/recalculate?warehouseId=` | Tính lại ngay (job đêm cũng gọi) | `MASTER_EDIT` | RPT-03 |
 | PUT | `/abc-classifications/{warehouseId}/{productId}` | Ghi đè nhóm `{overrideClass: "A"\|"B"\|"C"\|null}` | `MASTER_EDIT` | RPT-03 |
@@ -1552,7 +1594,7 @@ Quy tắc phân quyền, khóa tài khoản và thu hồi phiên ở mục 8.19.
 | GET | `/inbound-orders/{id}/tasks` | Tác vụ cất hàng sinh ra từ phiếu | `INBOUND_VIEW` | IN-05 |
 | GET | `/inbound/docks?warehouseId=` | Danh sách cửa nhận (vị trí thuộc khu `RECEIVING`) | `INBOUND_RECEIVE` | IN-02 |
 | GET | `/receipts`, `/receipts/{id}` | Danh sách / chi tiết lần nhận | `INBOUND_VIEW` | IN-02 |
-| POST | `/receipts/{id}/scan` | **Quét nhận một mặt hàng** (barcode, số lượng, lô, hạn dùng). Nhãn GS1-128 tự cung cấp lô, hạn dùng, số lượng nếu request không gửi | `INBOUND_RECEIVE` | IN-02, IN-03 |
+| POST | `/receipts/{id}/scan` | **Quét nhận một mặt hàng** (barcode, số lượng, lô, hạn dùng; `serials[]` một serial cho mỗi đơn vị nếu SKU quản lý serial, mục 8.25). Nhãn GS1-128 tự cung cấp lô, hạn dùng, số lượng nếu request không gửi | `INBOUND_RECEIVE` | IN-02, IN-03 |
 | DELETE | `/receipts/{id}/lines/{lineId}` | Xóa dòng quét nhầm (khi lần nhận chưa hoàn tất) | `INBOUND_RECEIVE` | IN-02 |
 | PUT | `/receipts/{id}/lines/{lineId}/qc` | Ghi kết quả QC: `PASSED`, `FAILED`, `QUARANTINE` | `INBOUND_QC` | IN-04 |
 | POST | `/receipts/{id}/complete` | Hoàn tất lần nhận, **sinh tác vụ cất hàng** | `INBOUND_RECEIVE` | IN-02, IN-05 |
@@ -1563,10 +1605,10 @@ Quy tắc phân quyền, khóa tài khoản và thu hồi phiên ở mục 8.19.
 | GET | `/return-orders/returnable?outboundOrderId=&excludeReturnId=` | Số còn được trả theo dòng đơn và lô | `RETURN_EDIT` | IN-08 |
 | POST / GET / PUT | `/return-orders`, `/return-orders/{id}` | Lập / xem / sửa (khi `REQUESTED`) | `RETURN_EDIT` / `RETURN_VIEW` | IN-08 |
 | POST | `/return-orders/{id}/cancel` | Hủy khi chưa nhận | `RETURN_EDIT` | IN-08 |
-| POST | `/return-orders/{id}/receive` | **Quét nhận:** `locationId`, `productId`, `lotNo`, `expiryDate`, `qty`; trả về dòng và cảnh báo | `RETURN_EDIT` | IN-08 |
+| POST | `/return-orders/{id}/receive` | **Quét nhận:** `locationId`, `productId`, `lotNo`, `expiryDate`, `qty`, `serials[]` (SKU quản lý serial); trả về dòng và cảnh báo | `RETURN_EDIT` | IN-08 |
 | POST | `/return-orders/{id}/lines/{lineId}/reset` | Hủy số đã nhận của một dòng | `RETURN_EDIT` | IN-08 |
 | POST | `/return-orders/{id}/finish-receiving` | Xong nhận hàng → `RECEIVED` | `RETURN_EDIT` | IN-08 |
-| POST | `/return-orders/{id}/lines/{lineId}/inspect` | Kết quả kiểm tra: `results[]` (`qty`, `condition`, `disposition`), `note` | `RETURN_EDIT` | IN-08 |
+| POST | `/return-orders/{id}/lines/{lineId}/inspect` | Kết quả kiểm tra: `results[]` (`qty`, `condition`, `disposition`, `serials[]` khi chia dòng có serial thành nhiều phần), `note` | `RETURN_EDIT` | IN-08 |
 | POST | `/return-orders/{id}/close` | Thực hiện xử lý: nhập lại kho / hủy / trả NCC (mục 8.17) | `RETURN_EDIT` | IN-08 |
 
 #### 7.4.4. Tồn kho, kiểm kê, điều chỉnh
@@ -1577,6 +1619,8 @@ Quy tắc phân quyền, khóa tài khoản và thu hồi phiên ở mục 8.19.
 | GET | `/inventory/summary` | Tồn gộp theo sản phẩm (thực tế, đã giữ, khả dụng, số vị trí) | `INVENTORY_VIEW` | INV-01 |
 | GET | `/inventory/by-location/{locationId}` | Hàng đang nằm ở một vị trí (dùng khi quét vị trí trên PDA) | `INVENTORY_VIEW` | INV-01 |
 | GET | `/inventory/transactions` | Sổ giao dịch; lọc `productId`, `locationId`, `txnType`, `refType`, `refId`, `fromDate`, `toDate`, `performedBy` | `INVENTORY_VIEW` | INV-02 |
+| GET | `/serials` | Tra cứu serial: `q` (serial hoặc SKU, tìm một phần), `productId`, `status`, `warehouseId`; không có `warehouseId` thì tìm trong mọi kho người dùng được xem. Trả trạng thái, kho, lô, đơn xuất và khách hàng gần nhất | `INVENTORY_VIEW` | MD-03 |
+| GET | `/serials/{id}` | Chi tiết một serial: phiếu nhận, thùng, phiếu trả gần nhất và toàn bộ lịch sử (`events[]`) | `INVENTORY_VIEW` | MD-03 |
 | POST | `/inventory/moves` | Chuyển vị trí (từ, đến, sản phẩm, lô, số lượng) | `INVENTORY_MOVE` | INV-03 |
 | POST | `/inventory/status-changes` | Đổi trạng thái tồn (ví dụ `AVAILABLE` → `QUARANTINE`) | `INVENTORY_ADJUST` | INV-05 |
 | GET | `/inventory/alerts?warehouseId=&type=&days=` | Cảnh báo; `type=LOW_STOCK\|EXPIRING\|SLOW_MOVING`, `days` (mục 8.10) | `INVENTORY_VIEW` | INV-08 |
@@ -1625,7 +1669,7 @@ Quy tắc phân quyền, khóa tài khoản và thu hồi phiên ở mục 8.19.
 | GET | `/waves/{id}/sort` | Tường chia của đợt soạn gộp: mỗi đơn một ô (`slot`), số đã soạn, đã chia, còn chờ chia | `OUTBOUND_VIEW` | OUT-04 |
 | POST | `/waves/{id}/sort` | Quét một món ở trạm chia `{ barcode, qty?, lotNo? }`; trả ô (đơn) cần bỏ vào, có thể chia sang nhiều ô nếu số lượng vượt nhu cầu ô đầu | `OUTBOUND_PACK` | OUT-04 |
 | POST | `/outbound-orders/{id}/packages` | Mở thùng mới cho đơn | `OUTBOUND_PACK` | OUT-06 |
-| POST | `/packages/{id}/scan` | **Quét hàng vào thùng** (barcode, số lượng, lô) | `OUTBOUND_PACK` | OUT-06 |
+| POST | `/packages/{id}/scan` | **Quét hàng vào thùng** (barcode, số lượng, lô, `serials[]` cho SKU quản lý serial) | `OUTBOUND_PACK` | OUT-06 |
 | DELETE | `/packages/{id}/items/{itemId}` | Bỏ hàng khỏi thùng (khi thùng chưa đóng) | `OUTBOUND_PACK` | OUT-06 |
 | POST | `/packages/{id}/close` | Đóng thùng, nhập cân nặng | `OUTBOUND_PACK` | OUT-06 |
 | POST | `/packages/{id}/reopen` | Mở lại thùng đã đóng (khi chưa lên chuyến) | `OUTBOUND_PACK` | OUT-06 |
@@ -2786,6 +2830,37 @@ Chứng từ đi qua đúng các service của màn hình, nên mọi quy tắc 
 | Đóng gói | Đơn thuộc đợt `BATCH` chỉ đóng gói được phần đã chia vào ô của nó (từng dòng: `sorted_qty` − đã đóng gói); vượt thì `INVALID_STATE` "chia hàng trước khi đóng gói" |
 
 Chưa có: bỏ một món ra khỏi ô (chia nhầm), soạn theo cụm nhiều thùng trên xe (cluster picking, chia ngay khi soạn) và đèn báo ô (put-to-light).
+
+### 8.25. Quản lý serial
+
+Sản phẩm bật `track_serial` (điện thoại, laptop, đồ điện máy có bảo hành) được theo dõi **từng đơn vị** bằng số serial. Serial được ghi nhận ở những chỗ hàng vào hoặc ra khỏi kho: nhận hàng, đóng gói (và giao đi), khách trả hàng. Di chuyển trong kho (cất hàng, chuyển vị trí, soạn hàng) không theo dõi theo serial: tồn kho vẫn tính theo vị trí, sản phẩm, lô như mục 8.1.
+
+**Nhập serial:**
+
+| Quy tắc | Chi tiết |
+|---|---|
+| Số lượng | Một serial cho mỗi đơn vị cơ sở: số lượng quét (đã quy đổi, kể cả hàng hỏng) phải là số nguyên và bằng số serial, sai thì `SERIAL_COUNT_MISMATCH` |
+| Chuẩn hóa | Bỏ khoảng trắng hai đầu, viết hoa; tối đa 64 ký tự, không có khoảng trắng hay ký tự điều khiển (`SERIAL_INVALID`) |
+| Trùng | Một serial quét hai lần trong cùng yêu cầu: `SERIAL_DUPLICATE`. Serial là duy nhất theo sản phẩm (`product_id`, `serial_no`) |
+| GS1 | Nhãn GS1-128 có AI 21 điền sẵn serial đầu tiên |
+
+**Vòng đời (`serial_numbers.status`):**
+
+| Sự kiện | Điều kiện | Trạng thái sau |
+|---|---|---|
+| Nhận hàng (`POST /receipts/{id}/scan`) | Serial mới, hoặc serial đã giao đi / đã trả nhà cung cấp quay lại (hàng chuyển kho tới, hàng mua lại). Serial đang ở trong một kho: `SERIAL_NOT_AVAILABLE` | `IN_STOCK` |
+| Xóa dòng nhận | Serial mới bị xóa hẳn; serial quay lại trở về trạng thái và kho trước đó | |
+| Đóng gói (`POST /packages/{id}/scan`) | Serial `IN_STOCK` ở đúng kho của đơn. Serial **chưa từng ghi nhận** vẫn được nhận và tạo mới: hàng vào kho trước khi bật theo dõi, tồn đầu kỳ, điều chỉnh tăng. Serial ghi theo dòng đơn và lô của thùng | `PACKED` |
+| Bỏ hàng khỏi thùng, hủy đơn đã đóng gói | Serial của dòng thùng đó | `IN_STOCK` |
+| Giao (`POST /shipments/{id}/ship`) | Mỗi dòng thùng có serial phải đủ một serial mỗi đơn vị (có thể thiếu nếu bật theo dõi sau khi đóng gói), thiếu thì `SERIAL_COUNT_MISMATCH` và phải mở lại thùng đóng lại | `SHIPPED` |
+| Khách trả (`POST /return-orders/{id}/receive`) | Phiếu trả có đơn gốc: serial phải đã giao theo đơn đó (`SERIAL_NOT_ON_ORDER`). Phiếu không có đơn gốc: serial lạ vẫn nhận, kèm cảnh báo `SERIAL_UNKNOWN`. Serial chưa giao: `SERIAL_NOT_AVAILABLE` | `IN_RETURN` |
+| Đóng phiếu trả | Theo cách xử lý: nhập lại kho `IN_STOCK`, hủy bỏ `SCRAPPED`, trả nhà cung cấp `RETURNED_TO_VENDOR` | |
+
+**Kiểm tra hàng trả:** dòng có serial chia thành nhiều phần (ví dụ 1 máy tốt nhập lại, 1 máy hỏng hủy) thì mỗi phần phải chỉ rõ serial của nó, số serial bằng số lượng của phần. Dòng chỉ có một phần thì mọi serial theo phần đó.
+
+**Lịch sử:** mọi thay đổi ghi một dòng `serial_events` (sự kiện, trạng thái trước và sau, kho, chứng từ, người làm, thời điểm); bảng chỉ INSERT, trừ khi xóa dòng nhận một serial mới (serial đó coi như chưa từng có). Trang tra cứu serial (`/inventory/serials`) cho biết đơn vị đang ở đâu, đã giao theo đơn nào cho khách nào, phục vụ bảo hành và đổi trả.
+
+Chưa có: kiểm kê theo serial, quét serial khi soạn hàng, in serial trên phiếu giao hàng và gửi serial trong webhook `order.shipped`.
 ---
 
 ## 9. Thiết kế giao diện
@@ -2809,7 +2884,7 @@ flowchart LR
   LOGIN -- "other roles" --> DASH["/dashboard"]
   DASH --> IN["Inbound<br/>/inbound/orders<br/>/inbound/receipts<br/>/inbound/returns"]
   DASH --> OUT["Outbound<br/>/outbound/orders<br/>/outbound/waves<br/>/outbound/packing<br/>/outbound/shipments"]
-  DASH --> INV["Inventory<br/>/inventory/stock<br/>/inventory/transactions<br/>/inventory/counts<br/>/inventory/adjustments<br/>/inventory/transfers"]
+  DASH --> INV["Inventory<br/>/inventory/stock<br/>/inventory/transactions<br/>/inventory/serials<br/>/inventory/counts<br/>/inventory/adjustments<br/>/inventory/transfers"]
   DASH --> TSK["Tasks<br/>/tasks"]
   DASH --> MD["Master data<br/>/master/products<br/>/master/locations<br/>/master/partners<br/>/master/warehouses"]
   DASH --> SYS["System and reports<br/>/system/users, roles<br/>/system/settings<br/>/system/audit-logs<br/>/reports/*"]
@@ -2838,6 +2913,7 @@ Sau khi đăng nhập, người dùng có vai trò `PICKER` được đưa thẳ
 | `/outbound/shipments`, `/[id]` | Chuyến giao, quét thùng lên xe, xác nhận giao | `SHIPMENT_VIEW` | `/shipments` | OUT-07 |
 | `/inventory/stock` | Tra cứu tồn theo sản phẩm / vị trí / lô | `INVENTORY_VIEW` | `GET /inventory/summary`, `/inventory/balances` | INV-01 |
 | `/inventory/transactions` | Sổ giao dịch | `INVENTORY_VIEW` | `GET /inventory/transactions` | INV-02 |
+| `/inventory/serials` | Tra cứu serial: ô quét serial hoặc SKU (tìm trong mọi kho được xem), lọc trạng thái; bấm một dòng mở lịch sử của serial (nhận, đóng gói, giao, trả) với liên kết sang chuyến giao, phiếu trả | `INVENTORY_VIEW` | `GET /serials`, `GET /serials/{id}` | MD-03 |
 | `/inventory/counts`, `/[id]` | Kiểm kê: lập phiếu, theo dõi, duyệt chênh lệch | `COUNT_VIEW` | `/cycle-counts` | INV-06 |
 | `/inventory/adjustments`, `/[id]` | Phiếu điều chỉnh, duyệt | `INVENTORY_VIEW` | `/stock-adjustments` | INV-07 |
 | `/inventory/transfers`, `/new`, `/[id]` | Chuyển kho: danh sách chuyển đi / chuyển đến, form có tồn khả dụng ở kho đi, chi tiết 4 bước với liên kết đơn xuất và phiếu nhập, số đang vận chuyển và hao hụt | `INVENTORY_VIEW` (tạo: `TRANSFER_CREATE`) | `/transfers` | INV-04 |
@@ -3125,6 +3201,16 @@ erDiagram
   transfer_orders ||--o{ transfer_order_lines : "transfer_order_id"
   products ||--o{ transfer_order_lines : "product_id"
   uoms ||--o{ transfer_order_lines : "uom_id"
+  products ||--o{ serial_numbers : "product_id"
+  warehouses ||--o{ serial_numbers : "warehouse_id"
+  lots ||--o{ serial_numbers : "lot_id"
+  receipt_lines ||--o{ serial_numbers : "receipt_line_id"
+  packages ||--o{ serial_numbers : "package_id"
+  outbound_order_lines ||--o{ serial_numbers : "outbound_order_line_id"
+  return_order_lines ||--o{ serial_numbers : "return_order_line_id"
+  return_line_results ||--o{ serial_numbers : "return_line_result_id"
+  serial_numbers ||--o{ serial_events : "serial_id"
+  warehouses ||--o{ serial_events : "warehouse_id"
   warehouses ||--o{ inbound_orders : "warehouse_id"
   partners ||--o{ inbound_orders : "supplier_id"
   inbound_orders ||--o{ inbound_order_lines : "inbound_order_id"
@@ -3674,6 +3760,23 @@ create table transfer_order_lines (
   constraint uq_transfer_order_lines_transfer_order_line_no unique (transfer_order_id, line_no)
 );
 
+-- Physical receiving sessions
+create table receipts (
+  id bigint generated always as identity primary key,
+  receipt_no varchar(30) not null unique,
+  inbound_order_id bigint not null references inbound_orders(id),
+  warehouse_id bigint not null references warehouses(id),
+  dock_location_id bigint references locations(id),
+  status varchar(20) not null default 'IN_PROGRESS',
+  received_by bigint references users(id),
+  received_at timestamptz,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_receipts_inbound_order_id on receipts (inbound_order_id);
+
 -- Expected receipt lines
 create table inbound_order_lines (
   id bigint generated always as identity primary key,
@@ -3692,23 +3795,6 @@ create table inbound_order_lines (
   constraint uq_inbound_order_lines_inbound_order_line_no unique (inbound_order_id, line_no)
 );
 
--- Physical receiving sessions
-create table receipts (
-  id bigint generated always as identity primary key,
-  receipt_no varchar(30) not null unique,
-  inbound_order_id bigint not null references inbound_orders(id),
-  warehouse_id bigint not null references warehouses(id),
-  dock_location_id bigint references locations(id),
-  status varchar(20) not null default 'IN_PROGRESS',
-  received_by bigint references users(id),
-  received_at timestamptz,
-  created_at timestamptz not null default now(),
-  created_by bigint,
-  updated_at timestamptz,
-  updated_by bigint
-);
-create index ix_receipts_inbound_order_id on receipts (inbound_order_id);
-
 -- Scanned received goods with QC result
 create table receipt_lines (
   id bigint generated always as identity primary key,
@@ -3726,6 +3812,60 @@ create table receipt_lines (
   updated_by bigint
 );
 create index ix_receipt_lines_receipt_id on receipt_lines (receipt_id);
+
+-- Shipments handed to carriers
+create table shipments (
+  id bigint generated always as identity primary key,
+  shipment_no varchar(30) not null unique,
+  warehouse_id bigint not null references warehouses(id),
+  carrier_id bigint references partners(id),
+  tracking_no varchar(100),
+  status varchar(20) not null default 'PACKING',
+  shipped_by bigint references users(id),
+  shipped_at timestamptz,
+  version bigint not null default 0,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+
+-- Packed cartons
+create table packages (
+  id bigint generated always as identity primary key,
+  package_no varchar(40) not null unique,
+  shipment_id bigint references shipments(id),
+  outbound_order_id bigint not null references outbound_orders(id),
+  weight_kg numeric(10,3),
+  packed_by bigint references users(id),
+  packed_at timestamptz,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_packages_outbound_order_id on packages (outbound_order_id);
+create index ix_packages_shipment_id on packages (shipment_id);
+
+-- Outbound order lines
+create table outbound_order_lines (
+  id bigint generated always as identity primary key,
+  outbound_order_id bigint not null references outbound_orders(id),
+  line_no integer not null,
+  product_id bigint not null references products(id),
+  uom_id bigint not null references uoms(id),
+  ordered_qty numeric(18,3) not null,
+  allocated_qty numeric(18,3) not null default 0,
+  picked_qty numeric(18,3) not null default 0,
+  sorted_qty numeric(18,3) not null default 0,
+  shipped_qty numeric(18,3) not null default 0,
+  short_qty numeric(18,3) not null default 0,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint,
+  constraint uq_outbound_order_lines_outbound_order_line_no unique (outbound_order_id, line_no)
+);
 
 -- Customer returns (RMA)
 create table return_orders (
@@ -3749,26 +3889,6 @@ create table return_orders (
   updated_by bigint
 );
 create index ix_return_orders_outbound_order_id on return_orders (outbound_order_id);
-
--- Outbound order lines
-create table outbound_order_lines (
-  id bigint generated always as identity primary key,
-  outbound_order_id bigint not null references outbound_orders(id),
-  line_no integer not null,
-  product_id bigint not null references products(id),
-  uom_id bigint not null references uoms(id),
-  ordered_qty numeric(18,3) not null,
-  allocated_qty numeric(18,3) not null default 0,
-  picked_qty numeric(18,3) not null default 0,
-  sorted_qty numeric(18,3) not null default 0,
-  shipped_qty numeric(18,3) not null default 0,
-  short_qty numeric(18,3) not null default 0,
-  created_at timestamptz not null default now(),
-  created_by bigint,
-  updated_at timestamptz,
-  updated_by bigint,
-  constraint uq_outbound_order_lines_outbound_order_line_no unique (outbound_order_id, line_no)
-);
 
 -- Customer return lines (requested and received)
 create table return_order_lines (
@@ -3858,6 +3978,52 @@ create table return_line_results (
 );
 create index ix_return_line_results_return_order_line_id on return_line_results (return_order_line_id);
 
+-- serial_numbers
+create table serial_numbers (
+  id bigint generated always as identity primary key,
+  product_id bigint not null references products(id),
+  serial_no varchar(64) not null,
+  status varchar(20) not null,
+  warehouse_id bigint not null references warehouses(id),
+  lot_id bigint references lots(id),
+  receipt_line_id bigint references receipt_lines(id),
+  package_id bigint references packages(id),
+  outbound_order_line_id bigint references outbound_order_lines(id),
+  return_order_line_id bigint references return_order_lines(id),
+  return_line_result_id bigint references return_line_results(id),
+  received_at timestamptz,
+  shipped_at timestamptz,
+  version bigint not null default 0,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint,
+  constraint uq_serial_numbers_product_serial_no unique (product_id, serial_no)
+);
+create index ix_serial_numbers_status_warehouse_id on serial_numbers (status, warehouse_id);
+create index ix_serial_numbers_outbound_order_line_id on serial_numbers (outbound_order_line_id);
+create index ix_serial_numbers_package_id on serial_numbers (package_id);
+create index ix_serial_numbers_receipt_line_id on serial_numbers (receipt_line_id);
+create index ix_serial_numbers_return_order_line_id on serial_numbers (return_order_line_id);
+
+-- serial_events
+create table serial_events (
+  id bigint generated always as identity primary key,
+  serial_id bigint not null references serial_numbers(id),
+  event varchar(20) not null,
+  from_status varchar(20),
+  to_status varchar(20),
+  warehouse_id bigint not null references warehouses(id),
+  ref_type varchar(30),
+  ref_id bigint,
+  ref_no varchar(30),
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_serial_events_serial_id on serial_events (serial_id);
+
 -- Allocation strategy rules per customer / product / order type
 create table allocation_rules (
   id bigint generated always as identity primary key,
@@ -3882,40 +4048,6 @@ create table allocation_rules (
   updated_by bigint
 );
 create index ix_allocation_rules_warehouse_id on allocation_rules (warehouse_id);
-
--- Shipments handed to carriers
-create table shipments (
-  id bigint generated always as identity primary key,
-  shipment_no varchar(30) not null unique,
-  warehouse_id bigint not null references warehouses(id),
-  carrier_id bigint references partners(id),
-  tracking_no varchar(100),
-  status varchar(20) not null default 'PACKING',
-  shipped_by bigint references users(id),
-  shipped_at timestamptz,
-  version bigint not null default 0,
-  created_at timestamptz not null default now(),
-  created_by bigint,
-  updated_at timestamptz,
-  updated_by bigint
-);
-
--- Packed cartons
-create table packages (
-  id bigint generated always as identity primary key,
-  package_no varchar(40) not null unique,
-  shipment_id bigint references shipments(id),
-  outbound_order_id bigint not null references outbound_orders(id),
-  weight_kg numeric(10,3),
-  packed_by bigint references users(id),
-  packed_at timestamptz,
-  created_at timestamptz not null default now(),
-  created_by bigint,
-  updated_at timestamptz,
-  updated_by bigint
-);
-create index ix_packages_outbound_order_id on packages (outbound_order_id);
-create index ix_packages_shipment_id on packages (shipment_id);
 
 -- Items inside each carton
 create table package_items (
@@ -4125,7 +4257,7 @@ create index ix_audit_logs_created_at_desc on audit_logs (created_at desc);
 | 1 | ~~Module xuất kho~~: đơn xuất, phân bổ tồn, sóng soạn hàng, tác vụ soạn, đóng gói, giao hàng (mục 8.5 trở đi) | **Đã xong** ở bản 0.12; kiểm đột xuất khi báo thiếu hàng ở 0.14; soạn gộp rồi chia ở 0.25 (mục 8.24). Còn có thể làm thêm: soạn theo cụm (cluster picking), đèn báo ô (put-to-light) |
 | 2 | ~~API key tích hợp~~ | **Đã xong**: refresh token ở 0.21 (mục 8.19); `api_clients`, `webhooks`, `webhook_deliveries` ở 0.23; giới hạn tần suất gọi cho mỗi client ở 0.24 (mục 8.23) |
 | 3 | ~~Cấu hình vị trí soạn hàng cố định~~ | Đã làm ở 0.13: bảng `pick_faces`, dùng cho luật cất hàng `FIXED_LOCATION` (mục 8.4, 8.11) |
-| 4 | Quản lý serial từng sản phẩm | Cờ `track_serial` đã có; bảng `serial_numbers` để giai đoạn sau |
+| 4 | ~~Quản lý serial từng sản phẩm~~ | **Đã xong** ở bản 0.26 (mục 8.25). Còn có thể làm thêm: kiểm kê theo serial, serial trên phiếu giao và webhook |
 | 5 | Quản lý pallet / LPN | Chưa có bảng riêng |
 | 6 | Phân loại ABC dùng cho gợi ý vị trí | **Đã xong** ở bản 0.11: bảng `product_abc`, job đêm, ghi đè (mục 8.4) |
 | 7 | Chạy thử script DDL trên PostgreSQL 15+ | **Đã xong**: Flyway chạy V1 trên PostgreSQL 16.4, Hibernate kiểm tra khớp 38 bảng |
@@ -4157,6 +4289,7 @@ create index ix_audit_logs_created_at_desc on audit_logs (created_at desc);
 | 0.18 | 12/12/2026 | Dữ liệu gốc: màn hình danh mục và đơn vị tính, đối tác, kho và khu, vị trí (sinh hàng loạt, khóa, in nhãn), lô hàng (tạm giữ, sửa ngày); sản phẩm thêm kích thước, ảnh, tồn tối đa, đơn vị quy đổi trên cùng hộp sửa; barcode không trùng giữa sản phẩm và đơn vị quy đổi. Nhập sản phẩm và vị trí từ Excel có chạy thử và báo lỗi từng dòng (mục 8.20, 7.4.2, 9.2) |
 | 0.19 | 12/12/2026 | Bổ sung hàng (TSK-04): kiểm tra định kỳ, sau phát hành đợt / đơn, sau mỗi lần soạn từ vị trí cố định và bấm tay; tính cả hàng đang mang tới; làm tròn theo thùng; nguồn FEFO ở khu lưu trữ; giữ hàng nguồn khi sinh tác vụ, trả lại khi hủy; báo thiếu khi kho không đủ; màn hình mức tồn và PDA 4 bước. Khóa cấu hình `replenish.intervalMinutes`, `replenish.roundToCase` (mục 8.11, 8.12, 8.13, 7.4.6, 9.2) |
 | 0.20 | 12/12/2026 | Chuyển kho (INV-04): bảng `transfer_orders`, `transfer_order_lines`; xác nhận sinh đơn xuất `TRANSFER`, giao sinh phiếu nhập `TRANSFER` theo lô thực xuất; trạng thái đang vận chuyển, hao hụt khi đóng phiếu nhập thiếu; hủy theo đơn xuất; phiếu nhập chuyển kho không hủy được; nhận hàng tự lấy lô khi phiếu nhập chỉ báo một lô. Tiền tố `CK` (mục 8.14, 8.21, 7.4.4, 9.2) |
+| 0.26 | 13/12/2026 | Quản lý serial: bảng `serial_numbers`, `serial_events`; quét serial khi nhận hàng, đóng gói, khách trả hàng (kiểm tra theo đơn gốc), chia serial khi kiểm tra hàng trả; giao hàng chuyển serial sang `SHIPPED`; hủy dòng nhận, bỏ hàng khỏi thùng, hủy đơn trả serial về trạng thái trước; trang tra cứu serial và lịch sử; mã lỗi `SERIAL_*`. Flyway V16 (mục 7.4.4, 8.25, 9.2) |
 | 0.25 | 13/12/2026 | Soạn gộp rồi chia (batch picking): đợt soạn có cách soạn `DISCRETE` / `BATCH`; đợt gộp sinh tác vụ cha cho mỗi vị trí, sản phẩm, lô và giữ tác vụ con theo đơn; xác nhận và báo thiếu chia theo ưu tiên đơn; hủy đơn thu nhỏ tác vụ gộp, hủy tác vụ gộp thì tách; trạm chia hàng theo ô, đóng gói chỉ nhận phần đã chia; danh sách soạn in theo tác vụ gộp. Cột mới `waves.pick_method`, `outbound_orders.sort_slot`, `outbound_order_lines.sorted_qty`, `tasks.parent_task_id`. Flyway V15 (mục 7.4.5, 8.6, 8.24, 9.2) |
 | 0.24 | 13/12/2026 | Giới hạn tần suất gọi API tích hợp cho mỗi client: cửa sổ trượt một phút đếm trên Redis, giới hạn riêng `api_clients.rate_limit_per_minute` hoặc cấu hình `integration.rateLimitPerMinute` (mặc định 600); header `X-RateLimit-*`, 429 `RATE_LIMITED` kèm `Retry-After`. Flyway V14 (mục 7.4.9, 8.12, 8.23) |
 | 0.23 | 13/12/2026 | Tích hợp (SYS-06): API client với API key băm SHA-256 và tài khoản dịch vụ, scope và kho được phép; API đẩy / xem / hủy phiếu nhập và đơn xuất theo `externalRef` (gửi lại an toàn, `EXTERNAL_REF_LOCKED` khi kho đã xử lý), tra tồn đồng bộ tăng dần; webhook kiểu outbox `inbound.received`, `outbound.shipped`, `outbound.cancelled`, `inventory.changed`, ký HMAC-SHA256, thử lại 8 lần, chống SSRF, nhật ký gửi và gửi lại; quyền `INTEGRATION_MANAGE`; màn hình Tích hợp. Lỗi mới `CODE_NOT_FOUND`, `EXTERNAL_REF_LOCKED`, `WEBHOOK_URL_INVALID`. Flyway V13 (mục 7.4.9, 8.12, 8.23, 9.2) |

@@ -27,6 +27,7 @@ import com.wms.inventory.domain.StockStatus;
 import com.wms.inventory.domain.TxnType;
 import com.wms.inventory.service.DocRef;
 import com.wms.inventory.service.InventoryService;
+import com.wms.inventory.service.SerialService;
 import com.wms.inventory.service.StockKey;
 import com.wms.masterdata.domain.Location;
 import com.wms.masterdata.domain.Lot;
@@ -36,8 +37,8 @@ import com.wms.masterdata.repository.LocationRepository;
 import com.wms.masterdata.repository.LotRepository;
 import com.wms.masterdata.repository.ProductRepository;
 import com.wms.masterdata.repository.ZoneRepository;
-import com.wms.masterdata.service.UomConversionService;
 import com.wms.masterdata.service.UomConversionService.Scanned;
+import com.wms.masterdata.service.UomConversionService;
 import com.wms.system.service.SettingsService;
 import com.wms.task.domain.TaskType;
 import com.wms.task.service.TaskDoneEvent;
@@ -96,14 +97,16 @@ public class ReceiptService {
     private final DocumentNumberService numbers;
     private final JdbcTemplate jdbc;
     private final Messages messages;
+    private final SerialService serials;
 
     public ReceiptService(ReceiptRepository receipts, ReceiptLineRepository receiptLines,
                           InboundOrderLineRepository orderLines, InboundOrderService orders, ProductRepository products,
                           LocationRepository locations, ZoneRepository zones, LotRepository lots,
                           UomConversionService conversion, InventoryService inventory, TaskService tasks,
                           SettingsService settings, DocumentNumberService numbers, JdbcTemplate jdbc, Messages messages,
-            ApplicationEventPublisher events) {
+            ApplicationEventPublisher events, SerialService serials) {
         this.events = events;
+        this.serials = serials;
         this.receipts = receipts;
         this.receiptLines = receiptLines;
         this.orderLines = orderLines;
@@ -206,6 +209,8 @@ public class ReceiptService {
         LocalDate mfgIn = req.mfgDate() != null ? req.mfgDate() : gs1 == null ? null : gs1.productionDate();
         InboundOrderLine line = pickLine(candidates, p, lotNo);
         List<String> warnings = new ArrayList<>();
+        // Serial-tracked products: one serial per unit, damaged ones included (design doc 8.25)
+        List<String> serialNos = Boolean.TRUE.equals(p.getTrackSerial()) ? SerialService.parse(p, req.serials(), qty) : List.of();
 
         // Over-receipt tolerance (design doc 8.3)
         BigDecimal expected = orders.expectedBase(line, p);
@@ -239,6 +244,7 @@ public class ReceiptService {
         rl.setDamagedQty(damaged);
         rl.setQcStatus(needsQc ? QcStatus.PENDING : QcStatus.PASSED);
         rl = receiptLines.saveAndFlush(rl);
+        serials.receive(p, r.getWarehouseId(), rl.getLotId(), r.getId(), rl.getId(), r.getReceiptNo(), serialNos);
 
         StockKey dock = new StockKey(r.getWarehouseId(), r.getDockLocationId(), p.getId(), rl.getLotId(), StockStatus.AVAILABLE);
         DocRef ref = new DocRef("RECEIPT", r.getId(), rl.getId(), null);
@@ -254,7 +260,7 @@ public class ReceiptService {
         if (o.getStatus() == InboundOrderStatus.CONFIRMED) {
             o.setStatus(InboundOrderStatus.RECEIVING);
         }
-        return new ScanResult(lineView(rl, p, lot, locations.findById(rl.getLocationId()).orElseThrow(), userName(rl.getCreatedBy())),
+        return new ScanResult(lineView(rl, p, lot, locations.findById(rl.getLocationId()).orElseThrow(), userName(rl.getCreatedBy()), serialNos),
                 new OrderLineProgress(line.getId(), expected, line.getReceivedQty(),
                         expected.subtract(line.getReceivedQty()).max(BigDecimal.ZERO)),
                 warnings);
@@ -276,6 +282,7 @@ public class ReceiptService {
         }
         InboundOrderLine line = orderLines.findById(rl.getInboundOrderLineId()).orElseThrow();
         line.setReceivedQty(line.getReceivedQty().subtract(rl.getQty()));
+        serials.reverseReceipt(r.getId(), rl.getId(), r.getReceiptNo());
         receiptLines.delete(rl);
         receiptLines.flush();
         // Back to CONFIRMED when nothing at all is left received on the order
@@ -311,7 +318,8 @@ public class ReceiptService {
         rl.setQcStatus(req.result());
         Product p = products.findById(rl.getProductId()).orElseThrow();
         Lot lot = rl.getLotId() == null ? null : lots.findById(rl.getLotId()).orElseThrow();
-        return lineView(rl, p, lot, locations.findById(rl.getLocationId()).orElseThrow(), userName(rl.getCreatedBy()));
+        return lineView(rl, p, lot, locations.findById(rl.getLocationId()).orElseThrow(), userName(rl.getCreatedBy()),
+                serials.ofReceiptLines(List.of(rl.getId())).getOrDefault(rl.getId(), List.of()));
     }
 
     /** Closes the session and creates one putaway task per stock status of each line. */
@@ -377,10 +385,11 @@ public class ReceiptService {
         Map<Long, Location> locMap = locations.findAllById(ls.stream().map(ReceiptLine::getLocationId).toList()).stream()
                 .collect(Collectors.toMap(Location::getId, Function.identity()));
         String orderNo = orders.get(r.getInboundOrderId()).getOrderNo();
+        Map<Long, List<String>> sn = serials.ofReceiptLines(ls.stream().map(ReceiptLine::getId).toList());
         return new ReceiptView(r.getId(), r.getReceiptNo(), r.getInboundOrderId(), orderNo, r.getWarehouseId(),
                 r.getDockLocationId(), r.getStatus(), r.getReceivedBy(), r.getReceivedAt(),
                 ls.stream().map(l -> lineView(l, ps.get(l.getProductId()), lotMap.get(l.getLotId()),
-                        locMap.get(l.getLocationId()), userName(l.getCreatedBy()))).toList());
+                        locMap.get(l.getLocationId()), userName(l.getCreatedBy()), sn.getOrDefault(l.getId(), List.of()))).toList());
     }
 
     /** Stock status of the undamaged part of a line for each QC state. */
@@ -517,9 +526,10 @@ public class ReceiptService {
                 Long.class, orderId);
     }
 
-    private static ReceiptLineView lineView(ReceiptLine l, Product p, Lot lot, Location loc, String scannedBy) {
+    private static ReceiptLineView lineView(ReceiptLine l, Product p, Lot lot, Location loc, String scannedBy, List<String> serialNos) {
         return new ReceiptLineView(l.getId(), l.getInboundOrderLineId(), p.getId(), p.getSku(), p.getName(),
                 l.getLotId(), lot == null ? null : lot.getLotNo(), lot == null ? null : lot.getExpiryDate(),
-                loc.getId(), loc.getCode(), l.getQty(), l.getDamagedQty(), l.getQcStatus(), l.getCreatedAt(), scannedBy);
+                loc.getId(), loc.getCode(), l.getQty(), l.getDamagedQty(), l.getQcStatus(), l.getCreatedAt(), scannedBy,
+                serialNos);
     }
 }

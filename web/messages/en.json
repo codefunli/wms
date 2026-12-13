@@ -69,7 +69,8 @@
     "warehouses": "Warehouses and zones",
     "replenishment": "Replenishment",
     "transfers": "Transfers",
-    "integrations": "Integration"
+    "integrations": "Integration",
+    "serials": "Serial lookup"
   },
   "login": {
     "title": "Sign in",
@@ -298,7 +299,10 @@
     "slotComplete": "Complete, ready to pack",
     "sortWaiting": "Scan the first item",
     "stillPicking": "still picking",
-    "goPack": "Pack"
+    "goPack": "Pack",
+    "scanSerial": "Scan serial",
+    "scanSerialFor": "{sku}: scan serial {n}/{total}",
+    "serialTwice": "Serial {serial} was already scanned."
   },
   "qc": {
     "pass": "Pass",
@@ -465,7 +469,8 @@
     "wrongFace": "Wrong location: replenish {expected}.",
     "replenishDone": "Replenished {code}.",
     "nextReplenish": "Next replenishment",
-    "batchPick": "Batch pick for {n} orders: pick the total, sort at packing"
+    "batchPick": "Batch pick for {n} orders: pick the total, sort at packing",
+    "returnSerialUnknown": "A serial the system has never seen (sold before tracking or through another channel); received anyway, check it carefully."
   },
   "strategy": {
     "title": "Warehouse strategies",
@@ -1129,5 +1134,41 @@
     "rateLimitField": "Calls per minute",
     "rateLimitPlaceholder": "Empty: use the global setting",
     "rateLimitHint": "Above the limit the API answers 429 with a Retry-After header. The global default is under Settings → Integration."
+  },
+  "serials": {
+    "title": "Serial lookup",
+    "searchPlaceholder": "Scan or type a serial or SKU",
+    "status": "Status",
+    "all": "All",
+    "allWarehouses": "Searching every warehouse you can see",
+    "thisWarehouse": "Serials of the selected warehouse",
+    "serial": "Serial",
+    "product": "Product",
+    "warehouse": "Warehouse",
+    "lot": "Lot",
+    "order": "Outbound order",
+    "customer": "Customer",
+    "receivedAt": "Received",
+    "shippedAt": "Shipped",
+    "empty": "No serials.",
+    "receipt": "Receipt",
+    "package": "Carton",
+    "return": "Return",
+    "history": "History",
+    "capture": "Serials",
+    "scan": "Scan serial",
+    "remove": "Remove serial",
+    "event": {
+      "RECEIVED": "Received",
+      "RECEIPT_REVERSED": "Receipt line undone",
+      "PACKED": "Packed",
+      "UNPACKED": "Taken out of carton",
+      "SHIPPED": "Shipped",
+      "RETURNED": "Returned by customer",
+      "RETURN_REVERSED": "Return line undone",
+      "RESTOCKED": "Restocked",
+      "SCRAPPED": "Scrapped",
+      "RETURNED_TO_VENDOR": "Returned to vendor"
+    }
   }
 }

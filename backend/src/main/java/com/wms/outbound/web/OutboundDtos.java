@@ -149,11 +149,11 @@ public final class OutboundDtos {
 
     public record PackingLine(Long lineId, Integer lineNo, Long productId, String sku, String productName,
                               String baseUomCode, BigDecimal orderedQty, BigDecimal pickedQty, BigDecimal packedQty,
-                              BigDecimal toPackQty) {
+                              BigDecimal toPackQty, boolean trackSerial) {
     }
 
     public record PackageItemView(Long id, Long lineId, Long productId, String sku, String productName, Long lotId,
-                                  String lotNo, BigDecimal qty) {
+                                  String lotNo, BigDecimal qty, List<String> serials) {
     }
 
     public record PackageView(Long id, String packageNo, Long orderId, String orderNo, Long shipmentId, String shipmentNo,
@@ -166,8 +166,9 @@ public final class OutboundDtos {
                               List<PackingLine> lines, List<PackageView> packages) {
     }
 
+    /** serials: one per unit, required for products with track_serial (design doc 8.25). */
     public record PackScanRequest(@NotBlank @Size(max = 120) String barcode, @Positive BigDecimal qty,
-                                  @Size(max = 64) String lotNo) {
+                                  @Size(max = 64) String lotNo, @Size(max = 500) List<@Size(max = 64) String> serials) {
     }
 
     public record ClosePackageRequest(@Positive BigDecimal weightKg) {

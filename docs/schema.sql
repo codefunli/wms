@@ -461,6 +461,23 @@ create table transfer_order_lines (
   constraint uq_transfer_order_lines_transfer_order_line_no unique (transfer_order_id, line_no)
 );
 
+-- Physical receiving sessions
+create table receipts (
+  id bigint generated always as identity primary key,
+  receipt_no varchar(30) not null unique,
+  inbound_order_id bigint not null references inbound_orders(id),
+  warehouse_id bigint not null references warehouses(id),
+  dock_location_id bigint references locations(id),
+  status varchar(20) not null default 'IN_PROGRESS',
+  received_by bigint references users(id),
+  received_at timestamptz,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_receipts_inbound_order_id on receipts (inbound_order_id);
+
 -- Expected receipt lines
 create table inbound_order_lines (
   id bigint generated always as identity primary key,
@@ -479,23 +496,6 @@ create table inbound_order_lines (
   constraint uq_inbound_order_lines_inbound_order_line_no unique (inbound_order_id, line_no)
 );
 
--- Physical receiving sessions
-create table receipts (
-  id bigint generated always as identity primary key,
-  receipt_no varchar(30) not null unique,
-  inbound_order_id bigint not null references inbound_orders(id),
-  warehouse_id bigint not null references warehouses(id),
-  dock_location_id bigint references locations(id),
-  status varchar(20) not null default 'IN_PROGRESS',
-  received_by bigint references users(id),
-  received_at timestamptz,
-  created_at timestamptz not null default now(),
-  created_by bigint,
-  updated_at timestamptz,
-  updated_by bigint
-);
-create index ix_receipts_inbound_order_id on receipts (inbound_order_id);
-
 -- Scanned received goods with QC result
 create table receipt_lines (
   id bigint generated always as identity primary key,
@@ -513,6 +513,60 @@ create table receipt_lines (
   updated_by bigint
 );
 create index ix_receipt_lines_receipt_id on receipt_lines (receipt_id);
+
+-- Shipments handed to carriers
+create table shipments (
+  id bigint generated always as identity primary key,
+  shipment_no varchar(30) not null unique,
+  warehouse_id bigint not null references warehouses(id),
+  carrier_id bigint references partners(id),
+  tracking_no varchar(100),
+  status varchar(20) not null default 'PACKING',
+  shipped_by bigint references users(id),
+  shipped_at timestamptz,
+  version bigint not null default 0,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+
+-- Packed cartons
+create table packages (
+  id bigint generated always as identity primary key,
+  package_no varchar(40) not null unique,
+  shipment_id bigint references shipments(id),
+  outbound_order_id bigint not null references outbound_orders(id),
+  weight_kg numeric(10,3),
+  packed_by bigint references users(id),
+  packed_at timestamptz,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_packages_outbound_order_id on packages (outbound_order_id);
+create index ix_packages_shipment_id on packages (shipment_id);
+
+-- Outbound order lines
+create table outbound_order_lines (
+  id bigint generated always as identity primary key,
+  outbound_order_id bigint not null references outbound_orders(id),
+  line_no integer not null,
+  product_id bigint not null references products(id),
+  uom_id bigint not null references uoms(id),
+  ordered_qty numeric(18,3) not null,
+  allocated_qty numeric(18,3) not null default 0,
+  picked_qty numeric(18,3) not null default 0,
+  sorted_qty numeric(18,3) not null default 0,
+  shipped_qty numeric(18,3) not null default 0,
+  short_qty numeric(18,3) not null default 0,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint,
+  constraint uq_outbound_order_lines_outbound_order_line_no unique (outbound_order_id, line_no)
+);
 
 -- Customer returns (RMA)
 create table return_orders (
@@ -536,26 +590,6 @@ create table return_orders (
   updated_by bigint
 );
 create index ix_return_orders_outbound_order_id on return_orders (outbound_order_id);
-
--- Outbound order lines
-create table outbound_order_lines (
-  id bigint generated always as identity primary key,
-  outbound_order_id bigint not null references outbound_orders(id),
-  line_no integer not null,
-  product_id bigint not null references products(id),
-  uom_id bigint not null references uoms(id),
-  ordered_qty numeric(18,3) not null,
-  allocated_qty numeric(18,3) not null default 0,
-  picked_qty numeric(18,3) not null default 0,
-  sorted_qty numeric(18,3) not null default 0,
-  shipped_qty numeric(18,3) not null default 0,
-  short_qty numeric(18,3) not null default 0,
-  created_at timestamptz not null default now(),
-  created_by bigint,
-  updated_at timestamptz,
-  updated_by bigint,
-  constraint uq_outbound_order_lines_outbound_order_line_no unique (outbound_order_id, line_no)
-);
 
 -- Customer return lines (requested and received)
 create table return_order_lines (
@@ -645,6 +679,52 @@ create table return_line_results (
 );
 create index ix_return_line_results_return_order_line_id on return_line_results (return_order_line_id);
 
+-- serial_numbers
+create table serial_numbers (
+  id bigint generated always as identity primary key,
+  product_id bigint not null references products(id),
+  serial_no varchar(64) not null,
+  status varchar(20) not null,
+  warehouse_id bigint not null references warehouses(id),
+  lot_id bigint references lots(id),
+  receipt_line_id bigint references receipt_lines(id),
+  package_id bigint references packages(id),
+  outbound_order_line_id bigint references outbound_order_lines(id),
+  return_order_line_id bigint references return_order_lines(id),
+  return_line_result_id bigint references return_line_results(id),
+  received_at timestamptz,
+  shipped_at timestamptz,
+  version bigint not null default 0,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint,
+  constraint uq_serial_numbers_product_serial_no unique (product_id, serial_no)
+);
+create index ix_serial_numbers_status_warehouse_id on serial_numbers (status, warehouse_id);
+create index ix_serial_numbers_outbound_order_line_id on serial_numbers (outbound_order_line_id);
+create index ix_serial_numbers_package_id on serial_numbers (package_id);
+create index ix_serial_numbers_receipt_line_id on serial_numbers (receipt_line_id);
+create index ix_serial_numbers_return_order_line_id on serial_numbers (return_order_line_id);
+
+-- serial_events
+create table serial_events (
+  id bigint generated always as identity primary key,
+  serial_id bigint not null references serial_numbers(id),
+  event varchar(20) not null,
+  from_status varchar(20),
+  to_status varchar(20),
+  warehouse_id bigint not null references warehouses(id),
+  ref_type varchar(30),
+  ref_id bigint,
+  ref_no varchar(30),
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_serial_events_serial_id on serial_events (serial_id);
+
 -- Allocation strategy rules per customer / product / order type
 create table allocation_rules (
   id bigint generated always as identity primary key,
@@ -669,40 +749,6 @@ create table allocation_rules (
   updated_by bigint
 );
 create index ix_allocation_rules_warehouse_id on allocation_rules (warehouse_id);
-
--- Shipments handed to carriers
-create table shipments (
-  id bigint generated always as identity primary key,
-  shipment_no varchar(30) not null unique,
-  warehouse_id bigint not null references warehouses(id),
-  carrier_id bigint references partners(id),
-  tracking_no varchar(100),
-  status varchar(20) not null default 'PACKING',
-  shipped_by bigint references users(id),
-  shipped_at timestamptz,
-  version bigint not null default 0,
-  created_at timestamptz not null default now(),
-  created_by bigint,
-  updated_at timestamptz,
-  updated_by bigint
-);
-
--- Packed cartons
-create table packages (
-  id bigint generated always as identity primary key,
-  package_no varchar(40) not null unique,
-  shipment_id bigint references shipments(id),
-  outbound_order_id bigint not null references outbound_orders(id),
-  weight_kg numeric(10,3),
-  packed_by bigint references users(id),
-  packed_at timestamptz,
-  created_at timestamptz not null default now(),
-  created_by bigint,
-  updated_at timestamptz,
-  updated_by bigint
-);
-create index ix_packages_outbound_order_id on packages (outbound_order_id);
-create index ix_packages_shipment_id on packages (shipment_id);
 
 -- Items inside each carton
 create table package_items (

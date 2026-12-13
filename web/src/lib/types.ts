@@ -17,7 +17,7 @@ export type OrderSummary = {
 export type ReceiptLine = {
   id: number; orderLineId: number; productId: number; sku: string; productName: string; lotId?: number; lotNo?: string;
   expiryDate?: string; locationId: number; locationCode: string; qty: number; damagedQty: number; qcStatus: string;
-  scannedAt?: string; scannedBy?: string;
+  scannedAt?: string; scannedBy?: string; serials: string[];
 };
 export type Receipt = {
   id: number; receiptNo: string; inboundOrderId: number; orderNo: string; warehouseId: number; dockLocationId: number;
@@ -42,7 +42,7 @@ export type Task = {
 export type Resolved = {
   productId: number; sku: string; name: string; uomId: number; uomCode: string; baseUomCode: string; factor: number;
   trackLot: boolean; trackExpiry: boolean; requiresQc: boolean; gs1: boolean; lotNo?: string; expiryDate?: string;
-  productionDate?: string; count?: number;
+  productionDate?: string; count?: number; trackSerial: boolean; serial?: string;
 };
 export type Suggestion = { locationId: number; locationCode: string; zoneType: string; score: number; reasons: string[]; ruleId?: number | null; rule?: string | null };
 export type PutawayRule = {
@@ -120,7 +120,7 @@ export type SortView = { waveId: number; waveNo: string; status: string; pickMet
 
 export type ReleaseResult = { waveId: number; waveNo: string; tasksCreated: number; taskIds: number[] };
 
-export type PackageItem = { id: number; lineId: number; productId: number; sku: string; productName: string; lotId?: number; lotNo?: string; qty: number };
+export type PackageItem = { id: number; lineId: number; productId: number; sku: string; productName: string; lotId?: number; lotNo?: string; qty: number; serials: string[] };
 
 export type ShippingPackage = {
   id: number; packageNo: string; orderId: number; orderNo: string; shipmentId?: number; shipmentNo?: string; closed: boolean;
@@ -130,7 +130,7 @@ export type ShippingPackage = {
 export type PackingView = {
   orderId: number; orderNo: string; status: string; version: number; customerName?: string; carrierName?: string;
   shipToName?: string; shipToAddress?: string; complete: boolean;
-  lines: { lineId: number; lineNo: number; productId: number; sku: string; productName: string; baseUomCode: string; orderedQty: number; pickedQty: number; packedQty: number; toPackQty: number }[];
+  lines: { lineId: number; lineNo: number; productId: number; sku: string; productName: string; baseUomCode: string; orderedQty: number; pickedQty: number; packedQty: number; toPackQty: number; trackSerial: boolean }[];
   packages: ShippingPackage[];
 };
 
@@ -199,13 +199,13 @@ export type ReturnSummary = {
 };
 export type ReturnResult = {
   id: number; qty: number; condition: "GOOD" | "DAMAGED"; disposition: "RESTOCK" | "SCRAP" | "RETURN_TO_VENDOR";
-  taskId?: number | null; taskNo?: string | null; taskStatus?: string | null;
+  taskId?: number | null; taskNo?: string | null; taskStatus?: string | null; serials: string[];
 };
 export type ReturnLine = {
-  id: number; outboundOrderLineId?: number | null; productId: number; sku: string; productName: string; trackLot: boolean;
+  id: number; outboundOrderLineId?: number | null; productId: number; sku: string; productName: string; trackLot: boolean; trackSerial: boolean;
   uomCode?: string | null; lotId?: number | null; lotNo?: string | null; expiryDate?: string | null; qty: number; receivedQty: number;
   locationId?: number | null; locationCode?: string | null; inspectedByName?: string | null; inspectedAt?: string | null;
-  note?: string | null; results: ReturnResult[];
+  note?: string | null; results: ReturnResult[]; serials: string[];
 };
 export type ReturnView = Omit<ReturnSummary, "lineCount" | "requestedQty" | "receivedQty"> & {
   note?: string | null; receiveLocationId?: number | null; receiveLocationCode?: string | null; receivedByName?: string | null;
@@ -328,3 +328,14 @@ export type DeliveryView = {
   id: number; webhookId: number; event: string; eventId: string; status: "PENDING" | "SUCCEEDED" | "FAILED" | "DEAD"; attempts: number;
   createdAt: string; nextAttemptAt?: string | null; lastAttemptAt?: string | null; responseCode?: number | null; lastError?: string | null; payload: unknown;
 };
+
+export type SerialRow = {
+  id: number; serialNo: string; productId: number; sku: string; productName: string; status: string; warehouseId: number;
+  warehouseCode: string; lotNo?: string | null; orderNo?: string | null; customerName?: string | null; receivedAt?: string | null;
+  shippedAt?: string | null;
+};
+export type SerialEvent = {
+  id: number; event: string; fromStatus?: string | null; toStatus?: string | null; warehouseCode: string; refType?: string | null;
+  refId?: number | null; refNo?: string | null; at: string; by?: string | null;
+};
+export type SerialDetail = { serial: SerialRow; packageNo?: string | null; receiptNo?: string | null; returnNo?: string | null; events: SerialEvent[] };

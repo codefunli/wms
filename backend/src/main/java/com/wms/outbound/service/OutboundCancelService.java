@@ -2,6 +2,7 @@ package com.wms.outbound.service;
 
 import com.wms.inventory.domain.StockStatus;
 import com.wms.inventory.service.InventoryService;
+import com.wms.inventory.service.SerialService;
 import com.wms.outbound.domain.OutboundOrder;
 import com.wms.outbound.domain.OutboundOrderLine;
 import com.wms.outbound.domain.OutboundOrderStatus;
@@ -39,12 +40,14 @@ public class OutboundCancelService {
     private final InventoryService inventory;
     private final ShippingPackageRepository packages;
     private final ShippingPackageItemRepository items;
+    private final SerialService serials;
 
     public OutboundCancelService(OutboundOrderService orders, AllocationService allocation, PackingService packing,
                                  WaveService waves, TaskService taskService, InventoryService inventory,
                                  ShippingPackageRepository packages, ShippingPackageItemRepository items,
-            ApplicationEventPublisher events) {
+            ApplicationEventPublisher events, SerialService serials) {
         this.events = events;
+        this.serials = serials;
         this.orders = orders;
         this.allocation = allocation;
         this.packing = packing;
@@ -85,6 +88,7 @@ public class OutboundCancelService {
             }
             for (ShippingPackage p : packing.packagesOf(o.getId())) {
                 items.deleteAll(items.findAll((r, q, cb) -> cb.equal(r.get("packageId"), p.getId())));
+                serials.unpackAll(p.getId(), p.getPackageNo());
                 packages.delete(p);
             }
         }

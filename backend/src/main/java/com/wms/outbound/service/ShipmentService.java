@@ -11,6 +11,7 @@ import com.wms.inventory.domain.StockStatus;
 import com.wms.inventory.domain.TxnType;
 import com.wms.inventory.service.DocRef;
 import com.wms.inventory.service.InventoryService;
+import com.wms.inventory.service.SerialService;
 import com.wms.inventory.service.StockKey;
 import com.wms.masterdata.repository.PartnerRepository;
 import com.wms.outbound.domain.OutboundOrder;
@@ -51,6 +52,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class ShipmentService {
 
     private final ApplicationEventPublisher events;
+    private final SerialService serials;
 
     private final ShipmentRepository shipments;
     private final ShippingPackageRepository packages;
@@ -68,8 +70,9 @@ public class ShipmentService {
                            AllocationService allocation, PackingService packing, InventoryService inventory,
                            PartnerRepository partners, SettingsService settings, DocumentNumberService numbers,
                            JdbcTemplate jdbc, Messages messages,
-            ApplicationEventPublisher events) {
+            ApplicationEventPublisher events, SerialService serials) {
         this.events = events;
+        this.serials = serials;
         this.shipments = shipments;
         this.packages = packages;
         this.orders = orders;
@@ -184,6 +187,8 @@ public class ShipmentService {
         if (loaded.isEmpty()) {
             throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.shipmentEmpty", s.getShipmentNo()));
         }
+        List<Long> packageIds = loaded.stream().map(ShippingPackage::getId).toList();
+        serials.requireComplete(packageIds);
         boolean allowPartial = settings.flag(SettingsService.OUT_ALLOW_PARTIAL_SHIPMENT, s.getWarehouseId(), false);
         for (Long orderId : new TreeSet<>(loaded.stream().map(ShippingPackage::getOutboundOrderId).toList())) {
             OutboundOrder o = orders.lock(orderId);
@@ -215,6 +220,7 @@ public class ShipmentService {
             o.setStatus(OutboundOrderStatus.SHIPPED);
             events.publishEvent(new OutboundOrderEvent(o.getId(), OutboundOrderEvent.Kind.SHIPPED));
         }
+        serials.ship(packageIds, s.getId(), s.getShipmentNo());
         s.setStatus(ShipmentStatus.SHIPPED);
         s.setShippedAt(Instant.now());
         s.setShippedBy(CurrentUser.require().id());

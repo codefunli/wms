@@ -6,6 +6,7 @@ import com.wms.common.error.ApiException;
 import com.wms.common.error.ErrorCode;
 import com.wms.common.i18n.Messages;
 import com.wms.common.sequence.DocumentNumberService;
+import com.wms.inventory.service.SerialService;
 import com.wms.masterdata.domain.Lot;
 import com.wms.masterdata.domain.Product;
 import com.wms.masterdata.repository.LotRepository;
@@ -63,12 +64,15 @@ public class PackingService {
     private final JdbcTemplate jdbc;
     private final Messages messages;
     private final SortService sorting;
+    private final SerialService serials;
 
     public PackingService(OutboundOrderService orders, AllocationService allocation, ShippingPackageRepository packages,
                           ShippingPackageItemRepository items, ShipmentRepository shipments, ProductRepository products,
                           UomRepository uoms, LotRepository lots, UomConversionService conversion, SettingsService settings,
-                          DocumentNumberService numbers, JdbcTemplate jdbc, Messages messages, SortService sorting) {
+                          DocumentNumberService numbers, JdbcTemplate jdbc, Messages messages, SortService sorting,
+                          SerialService serials) {
         this.sorting = sorting;
+        this.serials = serials;
         this.orders = orders;
         this.allocation = allocation;
         this.packages = packages;
@@ -166,6 +170,10 @@ public class PackingService {
                 throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.notSorted", product.getSku(), sortable, qty));
             }
         }
+        // Serial-tracked products: one serial per unit, checked before anything is written
+        List<SerialService.Serial> sx = Boolean.TRUE.equals(product.getTrackSerial())
+                ? serials.forPacking(product, o.getWarehouseId(), SerialService.parse(product, req.serials(), qty)) : List.of();
+        int nextSerial = 0;
         BigDecimal left = qty;
         for (Map.Entry<String, BigDecimal> e : free.entrySet()) {
             if (left.signum() == 0) {
@@ -195,6 +203,9 @@ public class PackingService {
             } else {
                 item.setQty(item.getQty().add(take));
             }
+            for (int k = 0; k < take.intValue() && nextSerial < sx.size(); k++) {
+                serials.pack(sx.get(nextSerial++), p.getId(), p.getPackageNo(), lineId, lotId);
+            }
             left = left.subtract(take);
         }
         if (left.signum() > 0) {
@@ -209,6 +220,7 @@ public class PackingService {
         ShippingPackageItem i = items.findById(itemId).filter(x -> x.getPackageId().equals(p.getId()))
                 .orElseThrow(() -> ApiException.notFound("packageItem", itemId));
         items.delete(i);
+        serials.unpack(p.getId(), p.getPackageNo(), i.getOutboundOrderLineId(), i.getLotId());
         return p;
     }
 
@@ -301,7 +313,7 @@ public class PackingService {
             complete &= toPack.signum() == 0;
             out.add(new PackingLine(l.getId(), l.getLineNo(), p.getId(), p.getSku(), p.getName(),
                     uoms.findById(p.getBaseUomId()).map(u -> u.getCode()).orElse(null), orders.orderedBase(l),
-                    l.getPickedQty(), pk, toPack));
+                    l.getPickedQty(), pk, toPack, Boolean.TRUE.equals(p.getTrackSerial())));
         }
         List<PackageView> pv = packagesOf(o.getId()).stream().map(this::packageView).toList();
         return new PackingView(o.getId(), o.getOrderNo(), o.getStatus(), o.getVersion(), orders.partnerName(o.getCustomerId()),
@@ -315,11 +327,12 @@ public class PackingService {
         String packedBy = p.getPackedBy() == null ? null
                 : jdbc.queryForList("select full_name from users where id = ?", String.class, p.getPackedBy()).stream().findFirst().orElse(null);
         List<PackageItemView> iv = new ArrayList<>();
+        Map<String, List<String>> sn = serials.ofPackage(p.getId());
         for (ShippingPackageItem i : items.findAll(Specs.<ShippingPackageItem>eq("packageId", p.getId()), Sort.by("id"))) {
             Product pr = products.findById(i.getProductId()).orElseThrow();
             String lotNo = i.getLotId() == null ? null : lots.findById(i.getLotId()).map(Lot::getLotNo).orElse(null);
             iv.add(new PackageItemView(i.getId(), i.getOutboundOrderLineId(), pr.getId(), pr.getSku(), pr.getName(), i.getLotId(),
-                    lotNo, i.getQty()));
+                    lotNo, i.getQty(), sn.getOrDefault(i.getOutboundOrderLineId() + ":" + i.getLotId(), List.of())));
         }
         return new PackageView(p.getId(), p.getPackageNo(), p.getOutboundOrderId(), orderNo, p.getShipmentId(), shipmentNo,
                 p.getPackedAt() != null, p.getWeightKg(), p.getPackedAt(), packedBy, iv);

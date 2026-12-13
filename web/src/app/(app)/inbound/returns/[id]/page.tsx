@@ -3,7 +3,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useFormatter, useTranslations } from "next-intl";
 import Link from "next/link";
-import { use, useState } from "react";
+import { Fragment, use, useState } from "react";
 import { ReturnForm } from "@/components/inbound/return-form";
 import { StatusBadge } from "@/components/status-badge";
 import { Button, Card, ErrorText, inputClass, Modal, Td, Th } from "@/components/ui";
@@ -107,6 +107,7 @@ export default function ReturnDetail({ params }: { params: Promise<{ id: string 
                   <Td>
                     <span className="font-mono">{l.sku}</span> · {l.productName}
                     {l.qty === 0 && <div className="text-xs text-amber-700">{t("unplanned")}</div>}
+                    {l.serials.length > 0 && <div className="font-mono text-xs text-slate-500">SN: {l.serials.join(", ")}</div>}
                   </Td>
                   <Td mono>{l.lotNo ?? "—"}</Td>
                   <Td right>{format.number(l.qty, "qty")}</Td>
@@ -127,6 +128,7 @@ export default function ReturnDetail({ params }: { params: Promise<{ id: string 
                             <b className="tabular-nums">{format.number(x.qty, "qty")}</b>
                             <StatusBadge value={x.condition} /> → <span>{label(x.disposition)}</span>
                             {x.taskNo && <span className="text-xs text-slate-500">· {x.taskNo} <StatusBadge value={x.taskStatus ?? ""} /></span>}
+                            {x.serials.length > 0 && <span className="w-full font-mono text-xs text-slate-500">SN: {x.serials.join(", ")}</span>}
                           </li>
                         ))}
                         {l.inspectedByName && <li className="text-xs text-slate-400">{l.inspectedByName}{l.inspectedAt && ` · ${format.dateTime(new Date(l.inspectedAt), "dateTime")}`}</li>}
@@ -155,7 +157,7 @@ export default function ReturnDetail({ params }: { params: Promise<{ id: string 
   );
 }
 
-type Part = { key: number; qty: string; condition: ReturnResult["condition"]; disposition: ReturnResult["disposition"] };
+type Part = { key: number; qty: string; condition: ReturnResult["condition"]; disposition: ReturnResult["disposition"]; serials: string[] };
 
 /** Splits the received quantity of a line into parts with a condition and a disposition each. */
 function InspectDialog({ r, line, onClose }: { r: ReturnView; line: ReturnLine; onClose: () => void }) {
@@ -165,8 +167,14 @@ function InspectDialog({ r, line, onClose }: { r: ReturnView; line: ReturnLine; 
   const label = useEnumLabel();
   const qc = useQueryClient();
   const [parts, setParts] = useState<Part[]>(line.results.length
-    ? line.results.map((x, i) => ({ key: i, qty: String(x.qty), condition: x.condition, disposition: x.disposition }))
-    : [{ key: 0, qty: String(line.receivedQty), condition: "GOOD", disposition: "RESTOCK" }]);
+    ? line.results.map((x, i) => ({ key: i, qty: String(x.qty), condition: x.condition, disposition: x.disposition, serials: x.serials }))
+    : [{ key: 0, qty: String(line.receivedQty), condition: "GOOD", disposition: "RESTOCK", serials: [] }]);
+  // Serial-tracked line split into several parts: each part names its units (design doc 8.25)
+  const bySerial = line.trackSerial && line.serials.length > 0 && parts.length > 1;
+  const toggleSerial = (key: number, s: string) => setParts((ps) => ps.map((p) => {
+    const serials = p.key === key ? (p.serials.includes(s) ? p.serials.filter((x) => x !== s) : [...p.serials, s]) : p.serials.filter((x) => x !== s);
+    return { ...p, serials, qty: String(serials.length) };
+  }));
   const [note, setNote] = useState(line.note ?? "");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -179,7 +187,10 @@ function InspectDialog({ r, line, onClose }: { r: ReturnView; line: ReturnLine; 
     try {
       const v = await api<ReturnView>(`/return-orders/${r.id}/lines/${line.id}/inspect`, {
         method: "POST",
-        body: JSON.stringify({ results: parts.map((p) => ({ qty: Number(p.qty), condition: p.condition, disposition: p.disposition })), note: note || null }),
+        body: JSON.stringify({
+          results: parts.map((p) => ({ qty: Number(p.qty), condition: p.condition, disposition: p.disposition, serials: bySerial ? p.serials : undefined })),
+          note: note || null,
+        }),
       });
       qc.setQueryData(["return", r.id], v);
       onClose();
@@ -197,8 +208,9 @@ function InspectDialog({ r, line, onClose }: { r: ReturnView; line: ReturnLine; 
         <thead className="text-slate-500"><tr><Th>{t("qty")}</Th><Th>{t("condition")}</Th><Th>{t("disposition")}</Th><Th /></tr></thead>
         <tbody>
           {parts.map((p) => (
-            <tr key={p.key}>
-              <Td><input type="number" min={0} className={`${inputClass} w-24 text-right`} value={p.qty} onChange={(e) => set(p.key, { qty: e.target.value })} /></Td>
+            <Fragment key={p.key}>
+            <tr>
+              <Td><input type="number" min={0} readOnly={bySerial} className={`${inputClass} w-24 text-right`} value={p.qty} onChange={(e) => set(p.key, { qty: e.target.value })} /></Td>
               <Td>
                 <select className={inputClass} value={p.condition} onChange={(e) => set(p.key, { condition: e.target.value as Part["condition"] })}>
                   {(["GOOD", "DAMAGED"] as const).map((c) => <option key={c} value={c}>{label(c)}</option>)}
@@ -211,11 +223,24 @@ function InspectDialog({ r, line, onClose }: { r: ReturnView; line: ReturnLine; 
               </Td>
               <Td>{parts.length > 1 && <button className="text-red-600" aria-label={t("removeLine")} onClick={() => setParts((ps) => ps.filter((x) => x.key !== p.key))}>✕</button>}</Td>
             </tr>
+            {bySerial && (
+              <tr>
+                <td colSpan={4} className="px-2 pb-2">
+                  <div className="flex flex-wrap gap-1">
+                    {line.serials.map((s) => (
+                      <button key={s} type="button" onClick={() => toggleSerial(p.key, s)}
+                        className={`rounded px-2 py-0.5 font-mono text-xs ${p.serials.includes(s) ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-600"}`}>{s}</button>
+                    ))}
+                  </div>
+                </td>
+              </tr>
+            )}
+            </Fragment>
           ))}
         </tbody>
       </table>
       <div className="mb-3 flex items-center justify-between text-sm">
-        <Button onClick={() => setParts((ps) => [...ps, { key: Date.now(), qty: "", condition: "DAMAGED", disposition: "SCRAP" }])}>+ {t("addPart")}</Button>
+        <Button onClick={() => setParts((ps) => [...ps, { key: Date.now(), qty: "", condition: "DAMAGED", disposition: "SCRAP", serials: [] }])}>+ {t("addPart")}</Button>
         <span className={sum === line.receivedQty ? "text-emerald-700" : "text-red-700"}>
           {t("total", { sum: format.number(sum, "qty"), qty: format.number(line.receivedQty, "qty") })}
         </span>

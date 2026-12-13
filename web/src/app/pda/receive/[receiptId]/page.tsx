@@ -5,10 +5,13 @@ import { useFormatter, useTranslations } from "next-intl";
 import Link from "next/link";
 import { use, useRef, useState } from "react";
 import { feedback, ScanInput, type ScanInputHandle } from "@/components/scan-input";
+import { SerialCapture } from "@/components/serial-capture";
 import { download, errorText, newIdempotencyKey, openPdf, api } from "@/lib/api";
 import type { InboundOrder, Receipt, Resolved, ScanResult } from "@/lib/types";
 
-type Pending = { resolved: Resolved; barcode: string; qty: string; damaged: string; lotNo: string; expiry: string; key: string };
+type Pending = {
+  resolved: Resolved; barcode: string; qty: string; damaged: string; lotNo: string; expiry: string; key: string; serials: string[];
+};
 
 /**
  * Receiving screen (design doc 9.6): scan box on top; the green panel shows what was just scanned so qty,
@@ -57,6 +60,7 @@ export default function PdaReceive({ params }: { params: Promise<{ receiptId: st
         resolved: r, barcode: code, key: newIdempotencyKey(),
         qty: String(r.count ?? 1), damaged: "0",
         lotNo: r.lotNo ?? line.lotNo ?? "", expiry: r.expiryDate ?? line.expiryDate ?? "",
+        serials: r.trackSerial && r.serial ? [r.serial.toUpperCase()] : [],
       });
     } catch (e) {
       fail(errorText(e, tc("error")));
@@ -76,6 +80,7 @@ export default function PdaReceive({ params }: { params: Promise<{ receiptId: st
           damagedQty: Number(pending.damaged || 0),
           lotNo: pending.lotNo || null,
           expiryDate: pending.expiry || null,
+          serials: pending.resolved.trackSerial ? pending.serials : undefined,
         }),
       });
       feedback(true);
@@ -162,6 +167,10 @@ export default function PdaReceive({ params }: { params: Promise<{ receiptId: st
                 {(r.trackLot || r.trackExpiry) && <PdaField label={t("lot")}><input value={pending.lotNo} onChange={(e) => setPending({ ...pending, lotNo: e.target.value.toUpperCase() })} className="pda-input" /></PdaField>}
                 {r.trackExpiry && <PdaField label={t("expiry")}><input type="date" value={pending.expiry} onChange={(e) => setPending({ ...pending, expiry: e.target.value })} className="pda-input" /></PdaField>}
               </div>
+              {r.trackSerial && (
+                <SerialCapture serials={pending.serials} needed={Math.round(Number(pending.qty || 0) * r.factor)} disabled={busy}
+                  onChange={(serials) => setPending({ ...pending, serials })} />
+              )}
               <div className="grid grid-cols-3 gap-2">
                 <button onClick={() => { setPending(null); scanRef.current?.focus(); }} className="h-12 rounded-lg border border-slate-300 bg-white font-medium">{tc("cancel")}</button>
                 <button disabled={busy} onClick={record} className="col-span-2 h-12 rounded-lg bg-emerald-600 text-lg font-semibold text-white disabled:opacity-50">{t("record")}</button>
@@ -196,6 +205,7 @@ export default function PdaReceive({ params }: { params: Promise<{ receiptId: st
                   {l.lotNo && <span className="text-slate-500"> · {l.lotNo}</span>}
                   {l.damagedQty > 0 && <span className="text-red-600"> · {t("damaged")} {format.number(l.damagedQty, "qty")}</span>}
                   {l.qcStatus === "PENDING" && <span className="ml-1 rounded bg-amber-100 px-1 text-xs text-amber-800">QC</span>}
+                  {l.serials.length > 0 && <span className="block font-mono text-xs text-slate-500">SN: {l.serials.join(", ")}</span>}
                 </span>
                 {!closed && <button onClick={() => undo(l.id)} className="px-2 text-slate-400">↶</button>}
               </li>

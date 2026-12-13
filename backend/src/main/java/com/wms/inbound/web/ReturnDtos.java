@@ -32,7 +32,7 @@ public final class ReturnDtos {
 
     /** One scan at the return dock: quantity in the base unit; lotNo / expiry as read from the label. */
     public record ReceiveRequest(@NotNull Long locationId, @NotNull Long productId, String lotNo, LocalDate expiryDate,
-                                 @NotNull @Positive BigDecimal qty) {
+                                 @NotNull @Positive BigDecimal qty, @Size(max = 500) List<@Size(max = 64) String> serials) {
     }
 
     /** Inspection of one line: its received quantity split by condition and disposition. */
@@ -40,7 +40,7 @@ public final class ReturnDtos {
     }
 
     public record ResultRequest(@NotNull @Positive BigDecimal qty, @NotNull ReturnCondition condition,
-                                @NotNull ReturnDisposition disposition) {
+                                @NotNull ReturnDisposition disposition, @Size(max = 500) List<@Size(max = 64) String> serials) {
     }
 
     public record ReceiveResult(ReturnLineView line, List<String> warnings) {
@@ -52,13 +52,14 @@ public final class ReturnDtos {
     }
 
     public record ResultView(Long id, BigDecimal qty, ReturnCondition condition, ReturnDisposition disposition, Long taskId,
-                             String taskNo, WarehouseTaskStatus taskStatus) {
+                             String taskNo, WarehouseTaskStatus taskStatus, List<String> serials) {
     }
 
     public record ReturnLineView(Long id, Long outboundOrderLineId, Long productId, String sku, String productName,
-                                 boolean trackLot, String uomCode, Long lotId, String lotNo, LocalDate expiryDate,
+                                 boolean trackLot, boolean trackSerial, String uomCode, Long lotId, String lotNo, LocalDate expiryDate,
                                  BigDecimal qty, BigDecimal receivedQty, Long locationId, String locationCode,
-                                 String inspectedByName, Instant inspectedAt, String note, List<ResultView> results) {
+                                 String inspectedByName, Instant inspectedAt, String note, List<ResultView> results,
+                                 List<String> serials) {
     }
 
     public record ReturnView(Long id, String returnNo, Long warehouseId, ReturnOrderStatus status, Long outboundOrderId,
