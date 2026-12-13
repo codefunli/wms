@@ -310,7 +310,12 @@
     "unpackPallet": "Unpack pallet",
     "palletsToPack": "Whole pallets to pack",
     "packPallet": "Pack whole pallet",
-    "scanPallet": "Scan pallet label (LPN or SSCC)"
+    "scanPallet": "Scan pallet label (LPN or SSCC)",
+    "takeOut": "Take out",
+    "takeOutHint": "Taking goods out of slot {slot} ({order}): scan each item taken out. Packed goods cannot be taken out.",
+    "scanTakeOut": "Scan item taken out of the slot",
+    "takenOutOf": "Taken out of slot",
+    "sortAgain": "Put it back in the tote and sort it again"
   },
   "qc": {
     "pass": "Pass",

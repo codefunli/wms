@@ -104,7 +104,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </tr>
 </thead><tbody><tr>
 <td><strong>Phiên bản</strong></td>
-<td>0.34</td>
+<td>0.35</td>
 </tr>
 <tr>
 <td><strong>Cập nhật</strong></td>
@@ -2171,6 +2171,13 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <td>Quét một món ở trạm chia <code>{ barcode, qty?, lotNo? }</code>; trả ô (đơn) cần bỏ vào, có thể chia sang nhiều ô nếu số lượng vượt nhu cầu ô đầu</td>
 <td><code>OUTBOUND_PACK</code></td>
 <td>OUT-04</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/waves/{id}/sort/{orderId}/remove</code></td>
+<td><strong>Lấy hàng ra khỏi ô</strong> của đơn <code>{ barcode, qty? }</code>: trừ phần đã chia (chưa đóng gói), hàng trở lại chờ chia; trả <code>placements</code> với <code>qty</code> âm (mục 8.24)</td>
+<td><code>OUTBOUND_PACK</code></td>
+<td>OUT-06</td>
 </tr>
 <tr>
 <td>POST</td>
@@ -4653,7 +4660,25 @@ RETURNING last_value;</code></pre>
 <td>Đơn thuộc đợt <code>BATCH</code> chỉ đóng gói được phần đã chia vào ô của nó (từng dòng: <code>sorted_qty</code> − đã đóng gói); vượt thì <code>INVALID_STATE</code> &quot;chia hàng trước khi đóng gói&quot;</td>
 </tr>
 </tbody></table></div>
-<p>Chưa có: bỏ một món ra khỏi ô (chia nhầm), soạn theo cụm nhiều thùng trên xe (cluster picking, chia ngay khi soạn) và đèn báo ô (put-to-light).</p>
+<p><strong>Lấy hàng ra khỏi ô</strong> (từ bản 0.35, <code>POST /waves/{id}/sort/{orderId}/remove</code>): khi bỏ nhầm ô, hoặc không chắc trong ô có gì, nhân viên bấm <em>Lấy ra</em> trên ô rồi quét từng món lấy ra (số lượng như khi chia):</p>
+<div class="tw"><table class="stack"><thead><tr>
+<th>Quy tắc</th>
+<th>Chi tiết</th>
+</tr>
+</thead><tbody><tr>
+<td>Lấy được</td>
+<td>Chỉ phần đã chia mà chưa đóng gói của đơn đó (từng dòng: <code>sorted_qty</code> − đã đóng gói), dòng sau trước; vượt thì <code>INVALID_STATE</code> kèm số còn lấy được. Đơn phải thuộc đợt và đang <code>PICKING</code>, <code>PICKED</code> hoặc <code>PACKED</code> (đơn đã hủy thì hàng trong ô về kệ theo tác vụ <code>MOVE</code>, mục 8.9)</td>
+</tr>
+<tr>
+<td>Ghi nhận</td>
+<td>Trừ <code>sorted_qty</code>; hàng trở lại chờ chia, lần quét chia sau chỉ ô cần nó. Không chuyển tồn. Ghi audit log <code>SORT_REMOVE</code> (đợt, ô, SKU, số lượng)</td>
+</tr>
+<tr>
+<td>Màn hình</td>
+<td>Ô số lớn màu cam &quot;đã lấy ra khỏi ô&quot;, nhắc để hàng lại vào thùng chờ chia</td>
+</tr>
+</tbody></table></div>
+<p>Chưa có: soạn theo cụm nhiều thùng trên xe (cluster picking, chia ngay khi soạn) và đèn báo ô (put-to-light).</p>
 <h3 id="825-quan-ly-serial">8.25. Quản lý serial</h3>
 <p>Sản phẩm bật <code>track_serial</code> (điện thoại, laptop, đồ điện máy có bảo hành) được theo dõi <strong>từng đơn vị</strong> bằng số serial. Serial được ghi nhận ở những chỗ hàng vào hoặc ra khỏi kho: nhận hàng, đóng gói (và giao đi), khách trả hàng. Di chuyển trong kho (cất hàng, chuyển vị trí, soạn hàng) không theo dõi theo serial: tồn kho vẫn tính theo vị trí, sản phẩm, lô như mục 8.1.</p>
 <p><strong>Nhập serial:</strong></p>
@@ -4701,7 +4726,7 @@ RETURNING last_value;</code></pre>
 </tr>
 <tr>
 <td>Đóng gói (<code>POST /packages/{id}/scan</code>)</td>
-<td>Đơn có serial đã soạn (<code>PICKED</code>) của sản phẩm: <strong>chỉ nhận các serial đó</strong>, sai thì <code>SERIAL_NOT_PICKED</code> kèm danh sách serial đang chờ. Serial đã soạn cho đơn khác <strong>cùng đợt</strong> (soạn gộp rồi chia, có thể chia nhầm máy) được nhận bằng cách đổi chỗ: một serial cùng lô của đơn này chuyển sang đơn kia. Đơn không có serial đã soạn (tắt cài đặt, soạn trước khi bật): serial <code>IN_STOCK</code> ở đúng kho của đơn; serial <strong>chưa từng ghi nhận</strong> vẫn được nhận và tạo mới (hàng vào kho trước khi bật theo dõi, tồn đầu kỳ, điều chỉnh tăng). Serial ghi theo dòng đơn và lô của thùng</td>
+<td>Đơn có serial đã soạn (<code>PICKED</code>) của sản phẩm: <strong>chỉ nhận các serial đó</strong>, sai thì <code>SERIAL_NOT_PICKED</code> kèm danh sách serial đang chờ. Serial đã soạn cho đơn khác <strong>cùng đợt</strong> (soạn gộp rồi chia, có thể chia nhầm máy) được nhận bằng cách đổi chỗ: một serial cùng lô của đơn này chuyển sang đơn kia. Serial vừa được nhả ra từ một đơn <strong>cùng đợt đã hủy</strong> (sự kiện gần nhất là <code>UNPICKED</code> của đơn đó: máy nằm nhầm trong ô đơn này khi đơn kia bị hủy) cũng được nhận: nó thành <code>PICKED</code> cho đơn này, một serial cùng lô đang chờ của đơn này về <code>IN_STOCK</code> (<code>UNPICKED</code>), vì máy đó đang nằm trong ô đơn đã hủy và về kệ cùng hàng của đơn ấy (từ bản 0.35). Đơn không có serial đã soạn (tắt cài đặt, soạn trước khi bật): serial <code>IN_STOCK</code> ở đúng kho của đơn; serial <strong>chưa từng ghi nhận</strong> vẫn được nhận và tạo mới (hàng vào kho trước khi bật theo dõi, tồn đầu kỳ, điều chỉnh tăng). Serial ghi theo dòng đơn và lô của thùng</td>
 <td><code>PACKED</code></td>
 </tr>
 <tr>
@@ -5764,6 +5789,11 @@ RETURNING last_value;</code></pre>
 <td>Chuyển kho (INV-04): bảng <code>transfer_orders</code>, <code>transfer_order_lines</code>; xác nhận sinh đơn xuất <code>TRANSFER</code>, giao sinh phiếu nhập <code>TRANSFER</code> theo lô thực xuất; trạng thái đang vận chuyển, hao hụt khi đóng phiếu nhập thiếu; hủy theo đơn xuất; phiếu nhập chuyển kho không hủy được; nhận hàng tự lấy lô khi phiếu nhập chỉ báo một lô. Tiền tố <code>CK</code> (mục 8.14, 8.21, 7.4.4, 9.2)</td>
 </tr>
 <tr>
+<td>0.35</td>
+<td>13/12/2026</td>
+<td>Lấy hàng ra khỏi ô chia (<code>POST /waves/{id}/sort/{orderId}/remove</code>, nút <em>Lấy ra</em> trên tường chia, audit <code>SORT_REMOVE</code>). Đóng gói nhận serial vừa được nhả từ đơn cùng đợt đã hủy, đổi chỗ với serial đang chờ của đơn, bỏ giới hạn hủy đơn sau khi chia (mục 8.24, 8.25)</td>
+</tr>
+<tr>
 <td>0.34</td>
 <td>13/12/2026</td>
 <td>Xuất nguyên pallet: phân bổ ưu tiên giữ trọn pallet một mã hàng (<code>{outbound.fullPalletFirst}</code>), PDA <em>Lấy nguyên pallet</em> (<code>POST /tasks/{id}/pick-lpn</code>), bàn đóng gói <em>Đóng nguyên pallet</em> thành một kiện (<code>POST /outbound-orders/{id}/pallets</code>), pallet <code>SHIPPED</code> khi giao. Mã SSCC-18 cho LPN theo <code>{outbound.gs1CompanyPrefix}</code>, quét được ở mọi ô quét pallet; nhãn pallet A6 có GS1-128 <code>(00)</code>, nhãn giao hàng của kiện SSCC cũng vậy. Thêm <code>lpns.sscc</code>, <code>lpns.outbound_order_id</code>, <code>packages.lpn_id</code> (V21) (mục 8.13, 8.26)</td>
@@ -6427,7 +6457,7 @@ for(const x of T)for(const c of x.c){const d=fkOf(c);if(!d||d===x.n)continue;con
 const nFk=T.reduce((a,x)=>a+x.c.filter(c=>fkOf(c)).length,0);
 const esc=s=>String(s).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const aid=n=>'t-'+n.replace(/_/g,'-');
-document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.34</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>194</b>dòng endpoint</span>`;
+document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.35</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>195</b>dòng endpoint</span>`;
 
 /* ---------- diagram ---------- */
 const CW=240,BW=190,BH=30,GAP=12,X0=20,Y0=58;const pos={};

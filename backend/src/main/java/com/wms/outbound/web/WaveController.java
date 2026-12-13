@@ -86,6 +86,13 @@ public class WaveController {
         return tx.run(() -> sorting.sort(id, body));
     }
 
+    /** Takes goods back out of an order's slot; they wait to be sorted again (design doc 8.24). */
+    @PostMapping("/{id}/sort/{orderId}/remove")
+    @PreAuthorize("hasAuthority('OUTBOUND_PACK')")
+    public SortService.SortResult unsort(@PathVariable Long id, @PathVariable Long orderId, @Valid @RequestBody PackScanRequest body) {
+        return tx.run(() -> sorting.unsort(id, orderId, body));
+    }
+
     @GetMapping("/{id}/pick-list")
     @PreAuthorize("hasAuthority('OUTBOUND_VIEW')")
     public ResponseEntity<byte[]> pickList(@PathVariable Long id) {

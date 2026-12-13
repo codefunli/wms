@@ -53,9 +53,11 @@ public class SortService {
     private final OutboundOrderService orders;
     private final UomConversionService conversion;
     private final Messages messages;
+    private final com.wms.system.service.AuditService audit;
 
     public SortService(WaveService waves, OutboundOrderRepository orderRepo, OutboundOrderService orders,
-                       UomConversionService conversion, Messages messages) {
+                       UomConversionService conversion, Messages messages, com.wms.system.service.AuditService audit) {
+        this.audit = audit;
         this.waves = waves;
         this.orderRepo = orderRepo;
         this.orders = orders;
@@ -114,6 +116,51 @@ public class SortService {
             out.add(new Placement(o.getId(), o.getOrderNo(), o.getSortSlot(), l.getId(), l.getLineNo(), take, l.getSortedQty(),
                     l.getPickedQty(), sorted(o)));
         }
+        return new SortResult(product.getId(), product.getSku(), product.getName(), qty, out, toSort(w));
+    }
+
+    /**
+     * Takes goods back out of one slot (put in the wrong slot, or the sorter is not sure what is in it): the order's
+     * sorted quantity drops, the goods are waiting to be sorted again and the next scan of them says where they go.
+     * Only what is sorted and not packed yet can leave the slot; latest lines first.
+     */
+    public SortResult unsort(Long waveId, Long orderId, PackScanRequest req) {
+        Wave w = batchWave(waveId);
+        UomConversionService.ScanMatch m = conversion.resolveScan(req.barcode().trim());
+        Product product = m.scanned().product();
+        BigDecimal units = req.qty() != null ? req.qty()
+                : m.gs1() != null && m.gs1().count() != null ? BigDecimal.valueOf(m.gs1().count()) : BigDecimal.ONE;
+        BigDecimal qty = conversion.toBase(units, m.scanned().factor());
+        OutboundOrder o = orders.lock(orderId);
+        if (!w.getId().equals(o.getWaveId())) {
+            throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.orderNotInWave", o.getOrderNo(), w.getWaveNo()));
+        }
+        if (o.getStatus() != OutboundOrderStatus.PICKING && o.getStatus() != OutboundOrderStatus.PICKED
+                && o.getStatus() != OutboundOrderStatus.PACKED) {
+            throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.slotNotOpen", o.getOrderNo(), o.getStatus()));
+        }
+        Map<Long, BigDecimal> free = sortedNotPacked(o);
+        List<OutboundOrderLine> ls = new ArrayList<>(orders.lines(o.getId()).stream()
+                .filter(l -> l.getProductId().equals(product.getId()) && free.get(l.getId()).signum() > 0).toList());
+        ls.sort(Comparator.comparing(OutboundOrderLine::getLineNo).reversed());
+        BigDecimal removable = ls.stream().map(l -> free.get(l.getId())).reduce(BigDecimal.ZERO, BigDecimal::add);
+        if (removable.compareTo(qty) < 0) {
+            throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.overUnsort", product.getSku(), o.getSortSlot(), removable, qty));
+        }
+        List<Placement> out = new ArrayList<>();
+        BigDecimal left = qty;
+        for (OutboundOrderLine l : ls) {
+            if (left.signum() == 0) {
+                break;
+            }
+            BigDecimal take = left.min(free.get(l.getId()));
+            l.setSortedQty(l.getSortedQty().subtract(take));
+            left = left.subtract(take);
+            out.add(new Placement(o.getId(), o.getOrderNo(), o.getSortSlot(), l.getId(), l.getLineNo(), take.negate(), l.getSortedQty(),
+                    l.getPickedQty(), sorted(o)));
+        }
+        audit.log("SORT_REMOVE", "OUTBOUND_ORDER", o.getId(), null,
+                Map.of("waveNo", w.getWaveNo(), "slot", String.valueOf(o.getSortSlot()), "sku", product.getSku(), "qty", qty));
         return new SortResult(product.getId(), product.getSku(), product.getName(), qty, out, toSort(w));
     }
 

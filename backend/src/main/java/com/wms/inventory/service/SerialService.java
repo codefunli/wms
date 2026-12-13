@@ -286,6 +286,31 @@ public class SerialService {
                         continue;
                     }
                 }
+                if (x != null && x.status() == SerialStatus.IN_STOCK && x.warehouseId().equals(warehouseId) && waveId != null
+                        && releasedInWave(x.id(), waveId)) {
+                    // A unit of an order of the same wave cancelled after sorting, left in this order's slot: it takes
+                    // the place of one of this order's picked units, which is in the cancelled order's slot and goes
+                    // back to storage with that order's goods
+                    Serial y = waiting.stream().filter(w -> !scanned.contains(w.serialNo()) && !swapped.contains(w.id())
+                            && java.util.Objects.equals(w.lotId(), x.lotId())).findFirst().orElse(null);
+                    if (y != null) {
+                        swapped.add(y.id());
+                        String[] ref = orderRef(y.outboundOrderLineId());
+                        jdbc.update("""
+                                update serial_numbers set status = 'IN_STOCK', outbound_order_line_id = null, version = version + 1,
+                                  updated_at = now(), updated_by = ? where id = ?""", CurrentUser.idOrNull(), y.id());
+                        event(y.id(), "UNPICKED", SerialStatus.PICKED, SerialStatus.IN_STOCK, y.warehouseId(), "OUTBOUND_ORDER",
+                                Long.valueOf(ref[0]), ref[1]);
+                        jdbc.update("""
+                                update serial_numbers set status = 'PICKED', outbound_order_line_id = ?, version = version + 1,
+                                  updated_at = now(), updated_by = ? where id = ?""", y.outboundOrderLineId(), CurrentUser.idOrNull(), x.id());
+                        event(x.id(), "PICKED", SerialStatus.IN_STOCK, SerialStatus.PICKED, x.warehouseId(), "OUTBOUND_ORDER",
+                                Long.valueOf(ref[0]), ref[1]);
+                        out.add(new Serial(x.id(), x.productId(), x.serialNo(), SerialStatus.PICKED, x.warehouseId(), x.lotId(),
+                                y.outboundOrderLineId(), x.packageId()));
+                        continue;
+                    }
+                }
                 List<String> expected = waiting.stream().map(Serial::serialNo).filter(w -> !scanned.contains(w)).limit(5).toList();
                 throw new ApiException(ErrorCode.SERIAL_NOT_PICKED, s, p.getSku(), expected.isEmpty() ? "—" : String.join(", ", expected));
             }
@@ -565,6 +590,23 @@ public class SerialService {
 
     private static String ids(Collection<Long> ids) {
         return ids.isEmpty() ? "null" : ids.stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(","));
+    }
+
+    /** Whether the unit's last event released it from a (cancelled) order of this wave. */
+    private boolean releasedInWave(Long serialId, Long waveId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                select coalesce((select e.event = 'UNPICKED' and e.ref_type = 'OUTBOUND_ORDER'
+                                   and exists (select 1 from outbound_orders o where o.id = e.ref_id and o.wave_id = ?
+                                                 and o.status = 'CANCELLED')
+                                 from serial_events e where e.serial_id = ? order by e.id desc limit 1), false)""",
+                Boolean.class, waveId, serialId));
+    }
+
+    /** Id and number of the order of an order line. */
+    private String[] orderRef(Long orderLineId) {
+        return jdbc.queryForObject("""
+                select o.id, o.order_no from outbound_order_lines l join outbound_orders o on o.id = l.outbound_order_id where l.id = ?""",
+                (rs, i) -> new String[] {rs.getString(1), rs.getString(2)}, orderLineId);
     }
 
     private Long waveOf(Long orderLineId) {

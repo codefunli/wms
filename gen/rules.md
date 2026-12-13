@@ -848,7 +848,15 @@ Chứng từ đi qua đúng các service của màn hình, nên mọi quy tắc 
 | Ô đủ | Đơn đã soạn xong (`PICKED`) và mọi dòng có `sorted_qty` = `picked_qty` |
 | Đóng gói | Đơn thuộc đợt `BATCH` chỉ đóng gói được phần đã chia vào ô của nó (từng dòng: `sorted_qty` − đã đóng gói); vượt thì `INVALID_STATE` "chia hàng trước khi đóng gói" |
 
-Chưa có: bỏ một món ra khỏi ô (chia nhầm), soạn theo cụm nhiều thùng trên xe (cluster picking, chia ngay khi soạn) và đèn báo ô (put-to-light).
+**Lấy hàng ra khỏi ô** (từ bản 0.35, `POST /waves/{id}/sort/{orderId}/remove`): khi bỏ nhầm ô, hoặc không chắc trong ô có gì, nhân viên bấm *Lấy ra* trên ô rồi quét từng món lấy ra (số lượng như khi chia):
+
+| Quy tắc | Chi tiết |
+|---|---|
+| Lấy được | Chỉ phần đã chia mà chưa đóng gói của đơn đó (từng dòng: `sorted_qty` − đã đóng gói), dòng sau trước; vượt thì `INVALID_STATE` kèm số còn lấy được. Đơn phải thuộc đợt và đang `PICKING`, `PICKED` hoặc `PACKED` (đơn đã hủy thì hàng trong ô về kệ theo tác vụ `MOVE`, mục 8.9) |
+| Ghi nhận | Trừ `sorted_qty`; hàng trở lại chờ chia, lần quét chia sau chỉ ô cần nó. Không chuyển tồn. Ghi audit log `SORT_REMOVE` (đợt, ô, SKU, số lượng) |
+| Màn hình | Ô số lớn màu cam "đã lấy ra khỏi ô", nhắc để hàng lại vào thùng chờ chia |
+
+Chưa có: soạn theo cụm nhiều thùng trên xe (cluster picking, chia ngay khi soạn) và đèn báo ô (put-to-light).
 
 ### 8.25. Quản lý serial
 
@@ -870,7 +878,7 @@ Sản phẩm bật `track_serial` (điện thoại, laptop, đồ điện máy c
 | Nhận hàng (`POST /receipts/{id}/scan`) | Serial mới, hoặc serial đã giao đi / đã trả nhà cung cấp / thất lạc quay lại (hàng chuyển kho tới, hàng mua lại). Serial đang ở trong một kho: `SERIAL_NOT_AVAILABLE` | `IN_STOCK` |
 | Xóa dòng nhận | Serial mới bị xóa hẳn; serial quay lại trở về trạng thái và kho trước đó | |
 | Soạn hàng (`POST /tasks/{id}/confirm`, `/short`), khi `{outbound.serialAtPick}` = true | Một serial cho mỗi đơn vị lấy khỏi kệ (cả phần tìm thấy khi báo thiếu). Serial `IN_STOCK` (hoặc `MISSING`, nay đã tìm thấy) ở kho của tác vụ, cùng lô với tác vụ nếu serial đã biết lô (sai lô: `WRONG_LOT`). Serial chưa từng ghi nhận được tạo mới như khi đóng gói. Serial ghi theo dòng đơn; soạn gộp chia serial cho các đơn theo thứ tự quét | `PICKED` |
-| Đóng gói (`POST /packages/{id}/scan`) | Đơn có serial đã soạn (`PICKED`) của sản phẩm: **chỉ nhận các serial đó**, sai thì `SERIAL_NOT_PICKED` kèm danh sách serial đang chờ. Serial đã soạn cho đơn khác **cùng đợt** (soạn gộp rồi chia, có thể chia nhầm máy) được nhận bằng cách đổi chỗ: một serial cùng lô của đơn này chuyển sang đơn kia. Đơn không có serial đã soạn (tắt cài đặt, soạn trước khi bật): serial `IN_STOCK` ở đúng kho của đơn; serial **chưa từng ghi nhận** vẫn được nhận và tạo mới (hàng vào kho trước khi bật theo dõi, tồn đầu kỳ, điều chỉnh tăng). Serial ghi theo dòng đơn và lô của thùng | `PACKED` |
+| Đóng gói (`POST /packages/{id}/scan`) | Đơn có serial đã soạn (`PICKED`) của sản phẩm: **chỉ nhận các serial đó**, sai thì `SERIAL_NOT_PICKED` kèm danh sách serial đang chờ. Serial đã soạn cho đơn khác **cùng đợt** (soạn gộp rồi chia, có thể chia nhầm máy) được nhận bằng cách đổi chỗ: một serial cùng lô của đơn này chuyển sang đơn kia. Serial vừa được nhả ra từ một đơn **cùng đợt đã hủy** (sự kiện gần nhất là `UNPICKED` của đơn đó: máy nằm nhầm trong ô đơn này khi đơn kia bị hủy) cũng được nhận: nó thành `PICKED` cho đơn này, một serial cùng lô đang chờ của đơn này về `IN_STOCK` (`UNPICKED`), vì máy đó đang nằm trong ô đơn đã hủy và về kệ cùng hàng của đơn ấy (từ bản 0.35). Đơn không có serial đã soạn (tắt cài đặt, soạn trước khi bật): serial `IN_STOCK` ở đúng kho của đơn; serial **chưa từng ghi nhận** vẫn được nhận và tạo mới (hàng vào kho trước khi bật theo dõi, tồn đầu kỳ, điều chỉnh tăng). Serial ghi theo dòng đơn và lô của thùng | `PACKED` |
 | Bỏ hàng khỏi thùng | Serial đã soạn trở lại `PICKED` trên dòng đơn cũ (hàng vẫn ở bàn đóng gói); serial nhận lúc đóng gói về `IN_STOCK` | `PICKED` / `IN_STOCK` |
 | Hủy đơn đã soạn hoặc đã đóng gói | Serial trong thùng và serial `PICKED` của đơn (sự kiện `UNPICKED`); hàng về kệ theo tác vụ `MOVE` (mục 8.9) | `IN_STOCK` |
 | Giao (`POST /shipments/{id}/ship`) | Mỗi dòng thùng có serial phải đủ một serial mỗi đơn vị (có thể thiếu nếu bật theo dõi sau khi đóng gói), thiếu thì `SERIAL_COUNT_MISMATCH` và phải mở lại thùng đóng lại | `SHIPPED` |

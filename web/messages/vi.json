@@ -310,7 +310,12 @@
     "unpackPallet": "Bỏ pallet ra",
     "palletsToPack": "Pallet lấy nguyên, chờ đóng",
     "packPallet": "Đóng nguyên pallet",
-    "scanPallet": "Quét nhãn pallet (LPN hoặc SSCC)"
+    "scanPallet": "Quét nhãn pallet (LPN hoặc SSCC)",
+    "takeOut": "Lấy ra",
+    "takeOutHint": "Lấy hàng ra khỏi ô {slot} ({order}): quét từng món lấy ra. Hàng đã đóng gói không lấy ra được.",
+    "scanTakeOut": "Quét món lấy ra khỏi ô",
+    "takenOutOf": "Đã lấy ra khỏi ô",
+    "sortAgain": "Để lại vào thùng chờ chia rồi quét chia lại"
   },
   "qc": {
     "pass": "Đạt",

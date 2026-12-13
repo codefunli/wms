@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Phiên bản** | 0.34 |
+| **Phiên bản** | 0.35 |
 | **Cập nhật** | 12/12/2026 |
 | **Công nghệ** | Backend Spring Boot 3 (Java 21) · Frontend Next.js 15 · PostgreSQL 15+ |
 | **Trạng thái** | Đang triển khai. Đã xong: thiết kế, khung dự án, dữ liệu gốc, InventoryService, nhập kho (API và giao diện web + PDA), phân loại ABC, in nhãn GS1-128, chống gửi trùng, xuất kho (phân bổ, đợt soạn, soạn hàng, đóng gói, giao hàng; giao diện web + PDA). Tiếp theo: tồn kho, kiểm kê và điều chỉnh |
@@ -1791,6 +1791,7 @@ Quy tắc phân quyền, khóa tài khoản và thu hồi phiên ở mục 8.19.
 | GET | `/waves/{id}/pick-list?format=pdf` | In danh sách soạn hàng; đợt soạn gộp in một dòng cho mỗi tác vụ gộp, cột đơn ghi `× n` | `OUTBOUND_VIEW` | OUT-04 |
 | GET | `/waves/{id}/sort` | Tường chia của đợt soạn gộp: mỗi đơn một ô (`slot`), số đã soạn, đã chia, còn chờ chia | `OUTBOUND_VIEW` | OUT-04 |
 | POST | `/waves/{id}/sort` | Quét một món ở trạm chia `{ barcode, qty?, lotNo? }`; trả ô (đơn) cần bỏ vào, có thể chia sang nhiều ô nếu số lượng vượt nhu cầu ô đầu | `OUTBOUND_PACK` | OUT-04 |
+| POST | `/waves/{id}/sort/{orderId}/remove` | **Lấy hàng ra khỏi ô** của đơn `{ barcode, qty? }`: trừ phần đã chia (chưa đóng gói), hàng trở lại chờ chia; trả `placements` với `qty` âm (mục 8.24) | `OUTBOUND_PACK` | OUT-06 |
 | POST | `/outbound-orders/{id}/packages` | Mở thùng mới cho đơn | `OUTBOUND_PACK` | OUT-06 |
 | POST | `/packages/{id}/scan` | **Quét hàng vào thùng** (barcode, số lượng, lô, `serials[]` cho SKU quản lý serial) | `OUTBOUND_PACK` | OUT-06 |
 | DELETE | `/packages/{id}/items/{itemId}` | Bỏ hàng khỏi thùng (khi thùng chưa đóng) | `OUTBOUND_PACK` | OUT-06 |
@@ -2997,7 +2998,15 @@ Chứng từ đi qua đúng các service của màn hình, nên mọi quy tắc 
 | Ô đủ | Đơn đã soạn xong (`PICKED`) và mọi dòng có `sorted_qty` = `picked_qty` |
 | Đóng gói | Đơn thuộc đợt `BATCH` chỉ đóng gói được phần đã chia vào ô của nó (từng dòng: `sorted_qty` − đã đóng gói); vượt thì `INVALID_STATE` "chia hàng trước khi đóng gói" |
 
-Chưa có: bỏ một món ra khỏi ô (chia nhầm), soạn theo cụm nhiều thùng trên xe (cluster picking, chia ngay khi soạn) và đèn báo ô (put-to-light).
+**Lấy hàng ra khỏi ô** (từ bản 0.35, `POST /waves/{id}/sort/{orderId}/remove`): khi bỏ nhầm ô, hoặc không chắc trong ô có gì, nhân viên bấm *Lấy ra* trên ô rồi quét từng món lấy ra (số lượng như khi chia):
+
+| Quy tắc | Chi tiết |
+|---|---|
+| Lấy được | Chỉ phần đã chia mà chưa đóng gói của đơn đó (từng dòng: `sorted_qty` − đã đóng gói), dòng sau trước; vượt thì `INVALID_STATE` kèm số còn lấy được. Đơn phải thuộc đợt và đang `PICKING`, `PICKED` hoặc `PACKED` (đơn đã hủy thì hàng trong ô về kệ theo tác vụ `MOVE`, mục 8.9) |
+| Ghi nhận | Trừ `sorted_qty`; hàng trở lại chờ chia, lần quét chia sau chỉ ô cần nó. Không chuyển tồn. Ghi audit log `SORT_REMOVE` (đợt, ô, SKU, số lượng) |
+| Màn hình | Ô số lớn màu cam "đã lấy ra khỏi ô", nhắc để hàng lại vào thùng chờ chia |
+
+Chưa có: soạn theo cụm nhiều thùng trên xe (cluster picking, chia ngay khi soạn) và đèn báo ô (put-to-light).
 
 ### 8.25. Quản lý serial
 
@@ -3019,7 +3028,7 @@ Sản phẩm bật `track_serial` (điện thoại, laptop, đồ điện máy c
 | Nhận hàng (`POST /receipts/{id}/scan`) | Serial mới, hoặc serial đã giao đi / đã trả nhà cung cấp / thất lạc quay lại (hàng chuyển kho tới, hàng mua lại). Serial đang ở trong một kho: `SERIAL_NOT_AVAILABLE` | `IN_STOCK` |
 | Xóa dòng nhận | Serial mới bị xóa hẳn; serial quay lại trở về trạng thái và kho trước đó | |
 | Soạn hàng (`POST /tasks/{id}/confirm`, `/short`), khi `{outbound.serialAtPick}` = true | Một serial cho mỗi đơn vị lấy khỏi kệ (cả phần tìm thấy khi báo thiếu). Serial `IN_STOCK` (hoặc `MISSING`, nay đã tìm thấy) ở kho của tác vụ, cùng lô với tác vụ nếu serial đã biết lô (sai lô: `WRONG_LOT`). Serial chưa từng ghi nhận được tạo mới như khi đóng gói. Serial ghi theo dòng đơn; soạn gộp chia serial cho các đơn theo thứ tự quét | `PICKED` |
-| Đóng gói (`POST /packages/{id}/scan`) | Đơn có serial đã soạn (`PICKED`) của sản phẩm: **chỉ nhận các serial đó**, sai thì `SERIAL_NOT_PICKED` kèm danh sách serial đang chờ. Serial đã soạn cho đơn khác **cùng đợt** (soạn gộp rồi chia, có thể chia nhầm máy) được nhận bằng cách đổi chỗ: một serial cùng lô của đơn này chuyển sang đơn kia. Đơn không có serial đã soạn (tắt cài đặt, soạn trước khi bật): serial `IN_STOCK` ở đúng kho của đơn; serial **chưa từng ghi nhận** vẫn được nhận và tạo mới (hàng vào kho trước khi bật theo dõi, tồn đầu kỳ, điều chỉnh tăng). Serial ghi theo dòng đơn và lô của thùng | `PACKED` |
+| Đóng gói (`POST /packages/{id}/scan`) | Đơn có serial đã soạn (`PICKED`) của sản phẩm: **chỉ nhận các serial đó**, sai thì `SERIAL_NOT_PICKED` kèm danh sách serial đang chờ. Serial đã soạn cho đơn khác **cùng đợt** (soạn gộp rồi chia, có thể chia nhầm máy) được nhận bằng cách đổi chỗ: một serial cùng lô của đơn này chuyển sang đơn kia. Serial vừa được nhả ra từ một đơn **cùng đợt đã hủy** (sự kiện gần nhất là `UNPICKED` của đơn đó: máy nằm nhầm trong ô đơn này khi đơn kia bị hủy) cũng được nhận: nó thành `PICKED` cho đơn này, một serial cùng lô đang chờ của đơn này về `IN_STOCK` (`UNPICKED`), vì máy đó đang nằm trong ô đơn đã hủy và về kệ cùng hàng của đơn ấy (từ bản 0.35). Đơn không có serial đã soạn (tắt cài đặt, soạn trước khi bật): serial `IN_STOCK` ở đúng kho của đơn; serial **chưa từng ghi nhận** vẫn được nhận và tạo mới (hàng vào kho trước khi bật theo dõi, tồn đầu kỳ, điều chỉnh tăng). Serial ghi theo dòng đơn và lô của thùng | `PACKED` |
 | Bỏ hàng khỏi thùng | Serial đã soạn trở lại `PICKED` trên dòng đơn cũ (hàng vẫn ở bàn đóng gói); serial nhận lúc đóng gói về `IN_STOCK` | `PICKED` / `IN_STOCK` |
 | Hủy đơn đã soạn hoặc đã đóng gói | Serial trong thùng và serial `PICKED` của đơn (sự kiện `UNPICKED`); hàng về kệ theo tác vụ `MOVE` (mục 8.9) | `IN_STOCK` |
 | Giao (`POST /shipments/{id}/ship`) | Mỗi dòng thùng có serial phải đủ một serial mỗi đơn vị (có thể thiếu nếu bật theo dõi sau khi đóng gói), thiếu thì `SERIAL_COUNT_MISMATCH` và phải mở lại thùng đóng lại | `SHIPPED` |
@@ -4699,6 +4708,7 @@ create index ix_audit_logs_created_at_desc on audit_logs (created_at desc);
 | 0.18 | 12/12/2026 | Dữ liệu gốc: màn hình danh mục và đơn vị tính, đối tác, kho và khu, vị trí (sinh hàng loạt, khóa, in nhãn), lô hàng (tạm giữ, sửa ngày); sản phẩm thêm kích thước, ảnh, tồn tối đa, đơn vị quy đổi trên cùng hộp sửa; barcode không trùng giữa sản phẩm và đơn vị quy đổi. Nhập sản phẩm và vị trí từ Excel có chạy thử và báo lỗi từng dòng (mục 8.20, 7.4.2, 9.2) |
 | 0.19 | 12/12/2026 | Bổ sung hàng (TSK-04): kiểm tra định kỳ, sau phát hành đợt / đơn, sau mỗi lần soạn từ vị trí cố định và bấm tay; tính cả hàng đang mang tới; làm tròn theo thùng; nguồn FEFO ở khu lưu trữ; giữ hàng nguồn khi sinh tác vụ, trả lại khi hủy; báo thiếu khi kho không đủ; màn hình mức tồn và PDA 4 bước. Khóa cấu hình `replenish.intervalMinutes`, `replenish.roundToCase` (mục 8.11, 8.12, 8.13, 7.4.6, 9.2) |
 | 0.20 | 12/12/2026 | Chuyển kho (INV-04): bảng `transfer_orders`, `transfer_order_lines`; xác nhận sinh đơn xuất `TRANSFER`, giao sinh phiếu nhập `TRANSFER` theo lô thực xuất; trạng thái đang vận chuyển, hao hụt khi đóng phiếu nhập thiếu; hủy theo đơn xuất; phiếu nhập chuyển kho không hủy được; nhận hàng tự lấy lô khi phiếu nhập chỉ báo một lô. Tiền tố `CK` (mục 8.14, 8.21, 7.4.4, 9.2) |
+| 0.35 | 13/12/2026 | Lấy hàng ra khỏi ô chia (`POST /waves/{id}/sort/{orderId}/remove`, nút *Lấy ra* trên tường chia, audit `SORT_REMOVE`). Đóng gói nhận serial vừa được nhả từ đơn cùng đợt đã hủy, đổi chỗ với serial đang chờ của đơn, bỏ giới hạn hủy đơn sau khi chia (mục 8.24, 8.25) |
 | 0.34 | 13/12/2026 | Xuất nguyên pallet: phân bổ ưu tiên giữ trọn pallet một mã hàng (`{outbound.fullPalletFirst}`), PDA *Lấy nguyên pallet* (`POST /tasks/{id}/pick-lpn`), bàn đóng gói *Đóng nguyên pallet* thành một kiện (`POST /outbound-orders/{id}/pallets`), pallet `SHIPPED` khi giao. Mã SSCC-18 cho LPN theo `{outbound.gs1CompanyPrefix}`, quét được ở mọi ô quét pallet; nhãn pallet A6 có GS1-128 `(00)`, nhãn giao hàng của kiện SSCC cũng vậy. Thêm `lpns.sscc`, `lpns.outbound_order_id`, `packages.lpn_id` (V21) (mục 8.13, 8.26) |
 | 0.33 | 13/12/2026 | Quét serial khi soạn hàng (`{outbound.serialAtPick}`, mặc định bật): xác nhận và báo thiếu tác vụ `PICK` nhận `serials[]`, serial chuyển `PICKED` theo dòng đơn; đóng gói chỉ nhận serial đã soạn (`SERIAL_NOT_PICKED`), đổi chỗ serial giữa các đơn cùng đợt; bỏ khỏi thùng trả về `PICKED`, hủy đơn nhả về `IN_STOCK` (`UNPICKED`). PDA soạn hàng có ô quét serial, bàn đóng gói hiện serial đã soạn (mục 8.13, 8.25) |
 | 0.32 | 13/12/2026 | Phiếu giao hàng PDF (`GET /outbound-orders/{id}/delivery-note`): người gửi / nhận, chuyến và mã vận đơn, hàng đã đóng thùng theo dòng và lô kèm serial, ô ký; nút trên màn đơn xuất. API tích hợp và webhook `outbound.shipped` có thêm `serials[]` (mục 7.4.9, 8.8, 8.25) |

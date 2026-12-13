@@ -321,6 +321,19 @@ class OutboundFlowApiTest {
                 .allMatch(JsonNode::asBoolean);
 
         call(post("/api/v1/packages/" + box + "/scan"), Map.of("barcode", eanA, "qty", 5)).andExpect(status().isOk());
+
+        // Taking goods back out of a slot: what is packed cannot leave; the rest waits to be sorted again
+        String slot = "/api/v1/waves/" + wave + "/sort/";
+        call(post(slot + o1 + "/remove"), Map.of("barcode", eanA, "qty", 1)).andExpect(jsonPath("$.code").value("INVALID_STATE"));
+        call(post(slot + o3 + "/remove"), Map.of("barcode", eanA, "qty", 3)).andExpect(jsonPath("$.code").value("INVALID_STATE"));
+        JsonNode out = body(call(post(slot + o3 + "/remove"), Map.of("barcode", eanA, "qty", 1)).andExpect(status().isOk()));
+        assertThat(out.get("placements").get(0).get("qty").decimalValue()).isEqualByComparingTo("-1");
+        assertThat(out.get("placements").get(0).get("orderSorted").asBoolean()).isFalse();
+        assertThat(out.get("waveLeft").decimalValue()).isEqualByComparingTo("1");
+        assertThat(jdbc.queryForObject("select count(*) from audit_logs where action = 'SORT_REMOVE' and entity_id = ?", Long.class, o3))
+                .isEqualTo(1);
+        JsonNode again = body(call(post("/api/v1/waves/" + wave + "/sort"), Map.of("barcode", eanA)).andExpect(status().isOk()));
+        assertThat(again.get("placements").get(0).get("slot").asInt()).isEqualTo(3);
         byte[] pickList = call(get("/api/v1/waves/" + wave + "/pick-list"), null).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsByteArray();
         assertThat(new PdfTextExtractor(new PdfReader(pickList)).getTextFromPage(1)).contains("× 3");

@@ -249,6 +249,42 @@ class SerialApiTest {
                 .containsExactly("PICKED", "UNPICKED");
     }
 
+    @Test
+    void aUnitLeftBehindByACancelledOrderOfTheWaveIsPackedInPlaceOfOne() throws Exception {
+        jdbc.update("update settings set value = 'true'::jsonb where setting_key = 'outbound.serialAtPick' and warehouse_id = ?", wh);
+        jdbc.update("insert into inventory_balances (warehouse_id, location_id, product_id, status, qty_on_hand) values (?, ?, ?, 'AVAILABLE', 3)",
+                wh, pickBin, phone);
+        for (String s : List.of("T1-", "T2-", "T3-")) {
+            jdbc.update("insert into serial_numbers (product_id, serial_no, status, warehouse_id) values (?, ?, 'IN_STOCK', ?)", phone, s + n, wh);
+        }
+        long a = allocatedOrder(1);
+        long b = allocatedOrder(1);
+        long wave = body(call(post("/api/v1/waves"), Map.of("warehouseId", wh, "orderIds", List.of(a, b), "pickMethod", "DISCRETE"))
+                .andExpect(status().isCreated())).get("id").asLong();
+        for (JsonNode id : body(call(post("/api/v1/waves/" + wave + "/release"), null).andExpect(status().isOk())).get("taskIds")) {
+            JsonNode t = body(call(get("/api/v1/tasks/" + id.asLong()), null));
+            String serial = t.get("refId").asLong() == a ? "T1-" + n : "T2-" + n;
+            call(post("/api/v1/tasks/" + id.asLong() + "/confirm"), pickBody(t, 1, List.of(serial))).andExpect(status().isOk());
+        }
+        // Order a is cancelled after its unit T1 went into b's slot (and b's T2 into a's, going back to storage)
+        long v = jdbc.queryForObject("select version from outbound_orders where id = ?", Long.class, a);
+        call(post("/api/v1/outbound-orders/" + a + "/cancel"), Map.of("version", v)).andExpect(status().isOk());
+        assertThat(serialStatus("T1-" + n)).isEqualTo("IN_STOCK");
+
+        long box = body(call(post("/api/v1/outbound-orders/" + b + "/packages"), null).andExpect(status().isCreated())).get("id").asLong();
+        String pack = "/api/v1/packages/" + box + "/scan";
+        // Any other unit in stock is still refused
+        call(post(pack), Map.of("barcode", ean, "serials", List.of("T3-" + n))).andExpect(jsonPath("$.code").value("SERIAL_NOT_PICKED"));
+        call(post(pack), Map.of("barcode", ean, "serials", List.of("T1-" + n))).andExpect(status().isOk());
+        assertThat(serialStatus("T1-" + n)).isEqualTo("PACKED");
+        assertThat(lineOrder("T1-" + n)).isEqualTo(b);
+        assertThat(serialStatus("T2-" + n)).isEqualTo("IN_STOCK");
+        assertThat(jdbc.queryForList("""
+                select e.event from serial_events e join serial_numbers s on s.id = e.serial_id
+                where s.product_id = ? and s.serial_no = ? order by e.id""", String.class, phone, "T2-" + n))
+                .containsExactly("PICKED", "UNPICKED");
+    }
+
     Map<String, Object> pickBody(JsonNode task, int qty, List<String> serials) {
         return Map.of("version", task.get("version").asLong(), "scannedLocation", "P-" + n, "scannedBarcode", ean, "qty", qty,
                 "serials", serials);
