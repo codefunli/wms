@@ -44,6 +44,22 @@ public class LabelRenderer {
     }
 
     /** Captions of the shipping label, in the requester's language. */
+    /** One delivered product / lot: quantity, cartons and (serial-tracked goods) the serial of each unit. */
+    public record DeliveryLine(String no, String sku, String name, String lot, String qty, String cartons, List<String> serials) {
+    }
+
+    /** Delivery note of an order (design doc 8.8): who sends to whom, the shipments, what was packed. */
+    public record DeliveryNote(String orderNo, String externalRef, String date, String fromName, String fromAddress, String toName,
+                               String toPhone, String toAddress, String carrierLine, String summary, List<DeliveryLine> lines,
+                               String note) {
+    }
+
+    /** Texts of the delivery note in the request language. */
+    public record DeliveryCaptions(String title, String from, String to, String order, String externalRef, String date,
+                                   String carrier, String product, String lot, String qty, String cartons, String serials,
+                                   String note, String sender, String receiver, String signHint) {
+    }
+
     public record ShippingCaptions(String from, String to, String carrier, String order, String carton, String weight) {
     }
 
@@ -299,6 +315,136 @@ public class LabelRenderer {
         doc.add(t);
         doc.close();
         return out.toByteArray();
+    }
+
+    /**
+     * A4 portrait delivery note: title and order barcode, sender / receiver blocks, carrier, the packed lines (serials
+     * listed under their line), totals and two signature boxes.
+     */
+    public byte[] deliveryNotePdf(DeliveryNote n, DeliveryCaptions c) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        Document doc = new Document(com.lowagie.text.PageSize.A4, 32, 32, 32, 36);
+        PdfWriter writer = PdfWriter.getInstance(doc, out);
+        com.lowagie.text.Font f8 = new com.lowagie.text.Font(regular(), 8);
+        com.lowagie.text.Font f9 = new com.lowagie.text.Font(regular(), 9);
+        com.lowagie.text.Font b9 = new com.lowagie.text.Font(bold(), 9);
+        com.lowagie.text.Font b10 = new com.lowagie.text.Font(bold(), 10);
+        com.lowagie.text.Font mono = new com.lowagie.text.Font(regular(), 7.5f, com.lowagie.text.Font.NORMAL, new Color(0x33, 0x41, 0x55));
+        writer.setPageEvent(new com.lowagie.text.pdf.PdfPageEventHelper() {
+            @Override
+            public void onEndPage(PdfWriter w, Document d) {
+                PdfContentByte cb = w.getDirectContent();
+                cb.beginText();
+                cb.setFontAndSize(regular(), 8);
+                cb.showTextAligned(com.lowagie.text.Element.ALIGN_LEFT, c.title() + " " + n.orderNo(), d.left(), d.bottom() - 18, 0);
+                cb.showTextAligned(com.lowagie.text.Element.ALIGN_RIGHT, String.valueOf(w.getPageNumber()), d.right(), d.bottom() - 18, 0);
+                cb.endText();
+            }
+        });
+        doc.open();
+        doc.add(new com.lowagie.text.Paragraph(c.title(), new com.lowagie.text.Font(bold(), 18)));
+        com.lowagie.text.Paragraph meta = new com.lowagie.text.Paragraph(c.order() + ": " + n.orderNo()
+                + (n.externalRef() == null ? "" : "     " + c.externalRef() + ": " + n.externalRef())
+                + "     " + c.date() + ": " + nz(n.date()), f9);
+        doc.add(meta);
+        Barcode128 bc = new Barcode128();
+        bc.setCode(n.orderNo());
+        bc.setBarHeight(26);
+        bc.setFont(null);
+        var img = bc.createImageWithBarcode(writer.getDirectContent(), Color.BLACK, Color.BLACK);
+        img.setAbsolutePosition(doc.getPageSize().getWidth() - 32 - img.getScaledWidth(), doc.getPageSize().getHeight() - 32 - 28);
+        doc.add(img);
+
+        com.lowagie.text.pdf.PdfPTable parties = new com.lowagie.text.pdf.PdfPTable(new float[] {1, 1});
+        parties.setWidthPercentage(100);
+        parties.setSpacingBefore(10);
+        parties.addCell(partyCell(c.from(), n.fromName(), null, n.fromAddress(), b9, b10, f9));
+        parties.addCell(partyCell(c.to(), n.toName(), n.toPhone(), n.toAddress(), b9, b10, f9));
+        doc.add(parties);
+        if (n.carrierLine() != null && !n.carrierLine().isBlank()) {
+            com.lowagie.text.Paragraph cp = new com.lowagie.text.Paragraph(c.carrier() + ": " + n.carrierLine(), f9);
+            cp.setSpacingBefore(6);
+            doc.add(cp);
+        }
+
+        float[] widths = {4, 13, 33, 14, 10, 26};
+        com.lowagie.text.pdf.PdfPTable t = new com.lowagie.text.pdf.PdfPTable(widths);
+        t.setWidthPercentage(100);
+        t.setSpacingBefore(10);
+        t.setHeaderRows(1);
+        String[] head = {"#", "SKU", c.product(), c.lot(), c.qty(), c.cartons()};
+        for (int i = 0; i < head.length; i++) {
+            com.lowagie.text.pdf.PdfPCell h = new com.lowagie.text.pdf.PdfPCell(new com.lowagie.text.Phrase(head[i], b9));
+            h.setBackgroundColor(new Color(0xE2, 0xE8, 0xF0));
+            h.setPadding(4);
+            h.setHorizontalAlignment(i == 4 ? com.lowagie.text.Element.ALIGN_RIGHT : com.lowagie.text.Element.ALIGN_LEFT);
+            t.addCell(h);
+        }
+        for (DeliveryLine l : n.lines()) {
+            String[] v = {l.no(), l.sku(), l.name(), l.lot(), l.qty(), l.cartons()};
+            for (int i = 0; i < v.length; i++) {
+                com.lowagie.text.pdf.PdfPCell cell = new com.lowagie.text.pdf.PdfPCell(new com.lowagie.text.Phrase(nz(v[i]), f9));
+                cell.setPadding(4);
+                cell.setHorizontalAlignment(i == 4 ? com.lowagie.text.Element.ALIGN_RIGHT : com.lowagie.text.Element.ALIGN_LEFT);
+                if (!l.serials().isEmpty()) {
+                    cell.setBorderWidthBottom(0);
+                }
+                t.addCell(cell);
+            }
+            if (!l.serials().isEmpty()) {
+                com.lowagie.text.Phrase ph = new com.lowagie.text.Phrase();
+                ph.add(new com.lowagie.text.Chunk(c.serials() + " (" + l.serials().size() + "): ", new com.lowagie.text.Font(bold(), 7.5f)));
+                ph.add(new com.lowagie.text.Chunk(String.join("  ·  ", l.serials()), mono));
+                com.lowagie.text.pdf.PdfPCell sc = new com.lowagie.text.pdf.PdfPCell(ph);
+                sc.setColspan(widths.length);
+                sc.setPaddingLeft(4 + 0.04f * (doc.right() - doc.left()));
+                sc.setPaddingTop(0);
+                sc.setPaddingBottom(5);
+                sc.setBorderWidthTop(0);
+                t.addCell(sc);
+            }
+        }
+        doc.add(t);
+        com.lowagie.text.Paragraph sum = new com.lowagie.text.Paragraph(nz(n.summary()), b9);
+        sum.setSpacingBefore(4);
+        sum.setAlignment(com.lowagie.text.Element.ALIGN_RIGHT);
+        doc.add(sum);
+        if (n.note() != null && !n.note().isBlank()) {
+            doc.add(new com.lowagie.text.Paragraph(c.note() + ": " + n.note(), f9));
+        }
+
+        com.lowagie.text.pdf.PdfPTable sign = new com.lowagie.text.pdf.PdfPTable(new float[] {1, 1});
+        sign.setWidthPercentage(100);
+        sign.setSpacingBefore(18);
+        sign.setKeepTogether(true);
+        for (String who : List.of(c.sender(), c.receiver())) {
+            com.lowagie.text.Phrase ph = new com.lowagie.text.Phrase();
+            ph.add(new com.lowagie.text.Chunk(who + "\n", b10));
+            ph.add(new com.lowagie.text.Chunk(c.signHint(), f8));
+            com.lowagie.text.pdf.PdfPCell sc = new com.lowagie.text.pdf.PdfPCell(ph);
+            sc.setHorizontalAlignment(com.lowagie.text.Element.ALIGN_CENTER);
+            sc.setBorder(Rectangle.NO_BORDER);
+            sc.setMinimumHeight(80);
+            sign.addCell(sc);
+        }
+        doc.add(sign);
+        doc.close();
+        return out.toByteArray();
+    }
+
+    private static com.lowagie.text.pdf.PdfPCell partyCell(String caption, String name, String phone, String address,
+                                                           com.lowagie.text.Font cap, com.lowagie.text.Font big, com.lowagie.text.Font body) {
+        com.lowagie.text.Phrase ph = new com.lowagie.text.Phrase();
+        ph.add(new com.lowagie.text.Chunk(caption.toUpperCase(java.util.Locale.ROOT) + "\n", cap));
+        ph.add(new com.lowagie.text.Chunk(nz(name) + "\n", big));
+        if (phone != null && !phone.isBlank()) {
+            ph.add(new com.lowagie.text.Chunk(phone + "\n", body));
+        }
+        ph.add(new com.lowagie.text.Chunk(nz(address), body));
+        com.lowagie.text.pdf.PdfPCell cell = new com.lowagie.text.pdf.PdfPCell(ph);
+        cell.setPadding(6);
+        cell.setBorderColor(new Color(0xCB, 0xD5, 0xE1));
+        return cell;
     }
 
     private static void line(PdfContentByte cb, float x1, float y, float x2) {

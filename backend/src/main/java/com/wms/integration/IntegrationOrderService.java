@@ -137,7 +137,7 @@ public class IntegrationOrderService {
                 where r.inbound_order_id = ? and r.status = 'COMPLETED'
                 group by p.sku, lo.lot_no, lo.expiry_date, rl.qc_status order by p.sku, lo.lot_no""", orderId);
         return new DocumentStatus((String) h.get("external_ref"), (String) h.get("order_no"), (String) h.get("wh"),
-                (String) h.get("order_type"), (String) h.get("status"), ((Timestamp) h.get("ts")).toInstant(), lines, lots, null);
+                (String) h.get("order_type"), (String) h.get("status"), ((Timestamp) h.get("ts")).toInstant(), lines, lots, null, null);
     }
 
     // ---- outbound ----
@@ -222,8 +222,16 @@ public class IntegrationOrderService {
                        s.shipped_at "shippedAt"
                 from packages pk join shipments s on s.id = pk.shipment_id left join partners c on c.id = s.carrier_id
                 where pk.outbound_order_id = ? order by s.shipment_no""", orderId);
+        // Every serialised unit packed for the order, so the receiving system knows which units went to the customer
+        List<Map<String, Object>> serials = jdbc.queryForList("""
+                select l.line_no "lineNo", p.sku, lo.lot_no "lotNo", sn.serial_no "serialNo", pk.package_no "packageNo"
+                from serial_numbers sn join packages pk on pk.id = sn.package_id
+                join outbound_order_lines l on l.id = sn.outbound_order_line_id join products p on p.id = sn.product_id
+                left join lots lo on lo.id = sn.lot_id
+                where pk.outbound_order_id = ? order by l.line_no, sn.serial_no""", orderId);
         return new DocumentStatus((String) h.get("external_ref"), (String) h.get("order_no"), (String) h.get("wh"),
-                (String) h.get("order_type"), (String) h.get("status"), ((Timestamp) h.get("ts")).toInstant(), lines, lots, shipments);
+                (String) h.get("order_type"), (String) h.get("status"), ((Timestamp) h.get("ts")).toInstant(), lines, lots, shipments,
+                serials);
     }
 
     // ---- inventory ----

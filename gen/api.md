@@ -242,6 +242,7 @@ Quy tắc phân quyền, khóa tài khoản và thu hồi phiên ở mục 8.19.
 | GET | `/outbound-orders/by-code?warehouseId=&code=` | Tìm đơn theo số đơn hoặc mã tham chiếu sàn TMĐT (bàn đóng gói quét từ danh sách soạn) | `OUTBOUND_VIEW` | OUT-06 |
 | GET | `/outbound-orders/{id}/packing` | Màn hình đóng gói: đã soạn / đã đóng / còn phải đóng theo dòng, các thùng | `OUTBOUND_VIEW` | OUT-06 |
 | GET | `/outbound-orders/{id}/labels?format=pdf\|zpl` | Nhãn giao hàng mọi thùng của đơn | `OUTBOUND_VIEW` | OUT-06 |
+| GET | `/outbound-orders/{id}/delivery-note` | **Phiếu giao hàng** (PDF A4): hàng đã đóng thùng theo dòng và lô, kèm serial, thùng, chuyến và mã vận đơn, ô ký giao / nhận (mục 8.8) | `OUTBOUND_VIEW` | OUT-06 |
 | POST | `/outbound-orders/{id}/cancel` | Hủy đơn: giải phóng giữ tồn, hủy tác vụ, sinh tác vụ trả hàng đã soạn về kệ | `OUTBOUND_EDIT` | OUT-08 |
 | GET / POST | `/waves` | Danh sách (`warehouseId`, `status`) / tạo đợt soạn từ `orderIds[]`, `pickMethod` = `DISCRETE` (mặc định) hoặc `BATCH` | `OUTBOUND_VIEW` / `WAVE_MANAGE` | OUT-03 |
 | GET | `/waves/{id}` | Chi tiết đợt và tiến độ | `OUTBOUND_VIEW` | OUT-03 |
@@ -334,7 +335,7 @@ Hệ thống bên ngoài gọi `/integrations/**` bằng header `X-API-Key` (m�
 | GET | `/integrations/inbound-orders/{externalRef}?warehouseCode=` | Trạng thái, từng dòng (dự kiến, đã nhận theo đơn vị gốc) và các lô thực nhận kèm kết quả QC | `inbound:write` | SYS-06 |
 | POST | `/integrations/inbound-orders/{externalRef}/cancel?warehouseCode=` | Hủy khi chưa nhận gì | `inbound:write` | SYS-06 |
 | POST | `/integrations/outbound-orders` | Đẩy đơn bán `{ warehouseCode, externalRef, customerCode?, carrierCode?, priority?, requiredDate?, shipTo: { name, phone, address }, note?, lines: [{ sku, uomCode?, qty }] }`, cùng quy tắc như phiếu nhập | `outbound:write` | SYS-06 |
-| GET | `/integrations/outbound-orders/{externalRef}?warehouseCode=` | Trạng thái, số đã giao / thiếu từng dòng, lô đã giao, chuyến giao kèm đơn vị vận chuyển và mã vận đơn | `outbound:write` | SYS-06 |
+| GET | `/integrations/outbound-orders/{externalRef}?warehouseCode=` | Trạng thái, số đã giao / thiếu từng dòng, lô đã giao, chuyến giao kèm đơn vị vận chuyển và mã vận đơn, `serials[]` (`lineNo`, `sku`, `lotNo`, `serialNo`, `packageNo`) của hàng quản lý serial đã đóng thùng | `outbound:write` | SYS-06 |
 | POST | `/integrations/outbound-orders/{externalRef}/cancel?warehouseCode=` | Hủy như trên màn hình (mục 8.9); đơn đã giao thì không hủy được | `outbound:write` | SYS-06 |
 | GET | `/integrations/inventory?warehouseCode=&sku=&updatedSince=&page=&size=` | Tồn theo sản phẩm: `onHand`, `reserved`, `available` (chỉ trạng thái `AVAILABLE`), `unavailable` (tạm giữ, cách ly, hỏng); `updatedSince` chỉ trả sản phẩm có biến động từ thời điểm đó, dùng cho đồng bộ tăng dần; tối đa 500 dòng / trang | `inventory:read` | SYS-06 |
 
@@ -357,7 +358,7 @@ Webhook gửi `POST` JSON `{ id, event, occurredAt, warehouseCode, data }` với
 | Sự kiện | Khi nào | `data` |
 |---|---|---|
 | `inbound.received` | Phiếu nhập chuyển `RECEIVED` (nhận đủ hoặc đóng phiếu) | Như `GET /integrations/inbound-orders/{externalRef}` |
-| `outbound.shipped` | Xác nhận xuất chuyến giao có đơn | Như `GET /integrations/outbound-orders/{externalRef}` |
+| `outbound.shipped` | Xác nhận xuất chuyến giao có đơn | Như `GET /integrations/outbound-orders/{externalRef}`, gồm `serials[]` |
 | `outbound.cancelled` | Đơn xuất bị hủy (màn hình, API, chuyển kho) | Như trên |
 | `inventory.changed` | Mỗi giao dịch làm đổi tồn hoặc số giữ hàng, gộp một sự kiện cho mỗi kho | `{ items: [{ sku, onHand, reserved, available, unavailable, … }] }` — số tổng mới, không phải số chênh |
 | `ping` | Bấm gửi thử | `{ message }` |

@@ -3,6 +3,11 @@ package com.wms.outbound.service;
 import com.wms.common.data.Specs;
 import com.wms.common.i18n.Messages;
 import com.wms.common.label.LabelRenderer;
+import com.wms.common.error.ApiException;
+import com.wms.common.error.ErrorCode;
+import com.wms.common.label.LabelRenderer.DeliveryCaptions;
+import com.wms.common.label.LabelRenderer.DeliveryLine;
+import com.wms.common.label.LabelRenderer.DeliveryNote;
 import com.wms.common.label.LabelRenderer.ShippingCaptions;
 import com.wms.common.label.LabelRenderer.ShippingLabel;
 import com.wms.masterdata.domain.Location;
@@ -26,6 +31,8 @@ import com.wms.task.domain.WarehouseTask;
 import com.wms.task.domain.WarehouseTaskStatus;
 import com.wms.task.repository.WarehouseTaskRepository;
 import java.math.BigDecimal;
+import java.sql.Timestamp;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -35,10 +42,11 @@ import java.util.List;
 import java.util.Map;
 import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.data.domain.Sort;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Printed outbound documents: carton shipping labels and the wave pick list (design doc 8.16). */
+/** Printed outbound documents: carton shipping labels, the wave pick list and the delivery note (design doc 8.8, 8.16). */
 @Service
 @Transactional(readOnly = true)
 public class OutboundDocumentService {
@@ -56,11 +64,14 @@ public class OutboundDocumentService {
     private final LocationRepository locations;
     private final LotRepository lots;
     private final Messages messages;
+    private final JdbcTemplate jdbc;
 
     public OutboundDocumentService(LabelRenderer renderer, OutboundOrderService orders, OutboundOrderRepository orderRepo,
                                    PackingService packing, ShippingPackageItemRepository items, ShipmentRepository shipments,
                                    WarehouseTaskRepository tasks, WarehouseRepository warehouses, ProductRepository products,
-                                   UomRepository uoms, LocationRepository locations, LotRepository lots, Messages messages) {
+                                   UomRepository uoms, LocationRepository locations, LotRepository lots, Messages messages,
+                                   JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
         this.renderer = renderer;
         this.orders = orders;
         this.orderRepo = orderRepo;
@@ -163,5 +174,80 @@ public class OutboundDocumentService {
                 messages.get("label.task"), "OK");
         return renderer.tablePdf(messages.get("label.pickList") + " " + w.getWaveNo(), subtitle, w.getWaveNo(), header,
                 new float[] {3, 9, 9, 22, 9, 9, 9, 12, 12, 3}, rows);
+    }
+
+    /**
+     * Delivery note of an order (design doc 8.8): what was packed, by product and lot, with the cartons holding it and,
+     * for serial-tracked goods, every serial. Dated the day the order left (today while it is not shipped yet).
+     */
+    public byte[] deliveryNotePdf(Long orderId) {
+        OutboundOrder o = orders.get(orderId);
+        List<Map<String, Object>> rows = jdbc.queryForList("""
+                select l.id line_id, l.line_no, p.sku, p.name, bu.code uom, pi.lot_id, lo.lot_no, lo.expiry_date, sum(pi.qty) qty,
+                       string_agg(distinct pk.package_no, ', ') cartons
+                from package_items pi join packages pk on pk.id = pi.package_id
+                join outbound_order_lines l on l.id = pi.outbound_order_line_id join products p on p.id = pi.product_id
+                join uoms bu on bu.id = p.base_uom_id left join lots lo on lo.id = pi.lot_id
+                where pk.outbound_order_id = ?
+                group by l.id, l.line_no, p.sku, p.name, bu.code, pi.lot_id, lo.lot_no, lo.expiry_date
+                order by l.line_no, lo.lot_no nulls first""", o.getId());
+        if (rows.isEmpty()) {
+            throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.orderNotPacked", o.getOrderNo()));
+        }
+        boolean vi = !"en".equals(LocaleContextHolder.getLocale().getLanguage());
+        DateTimeFormatter df = DateTimeFormatter.ofPattern(vi ? "dd/MM/yyyy" : "dd MMM yyyy", LocaleContextHolder.getLocale());
+        List<DeliveryLine> lines = new ArrayList<>();
+        BigDecimal total = BigDecimal.ZERO;
+        int n = 1;
+        for (Map<String, Object> r : rows) {
+            List<String> serials = jdbc.queryForList("""
+                    select s.serial_no from serial_numbers s join packages pk on pk.id = s.package_id
+                    where pk.outbound_order_id = ? and s.outbound_order_line_id = ? and s.lot_id is not distinct from ?
+                    order by s.serial_no""", String.class, o.getId(), r.get("line_id"), r.get("lot_id"));
+            BigDecimal qty = (BigDecimal) r.get("qty");
+            total = total.add(qty);
+            String lot = (String) r.get("lot_no");
+            if (lot != null && r.get("expiry_date") != null) {
+                lot += " · " + ((java.sql.Date) r.get("expiry_date")).toLocalDate().format(df);
+            }
+            lines.add(new DeliveryLine(String.valueOf(n++), (String) r.get("sku"), (String) r.get("name"), lot,
+                    qty.stripTrailingZeros().toPlainString() + " " + r.get("uom"), (String) r.get("cartons"), serials));
+        }
+        List<Map<String, Object>> ships = jdbc.queryForList("""
+                select distinct s.shipment_no, s.tracking_no, s.shipped_at, c.name carrier
+                from packages pk join shipments s on s.id = pk.shipment_id left join partners c on c.id = s.carrier_id
+                where pk.outbound_order_id = ? order by s.shipment_no""", o.getId());
+        List<String> carrierParts = new ArrayList<>();
+        Instant shippedAt = null;
+        for (Map<String, Object> s : ships) {
+            String part = s.get("carrier") == null ? (String) s.get("shipment_no") : s.get("carrier") + " (" + s.get("shipment_no") + ")";
+            if (s.get("tracking_no") != null) {
+                part += " · " + messages.get("label.tracking") + " " + s.get("tracking_no");
+            }
+            carrierParts.add(part);
+            if (s.get("shipped_at") != null) {
+                Instant at = ((Timestamp) s.get("shipped_at")).toInstant();
+                shippedAt = shippedAt == null || at.isAfter(shippedAt) ? at : shippedAt;
+            }
+        }
+        if (carrierParts.isEmpty() && o.getCarrierId() != null) {
+            carrierParts.add(orders.partnerName(o.getCarrierId()));
+        }
+        ZoneId zone = ZoneId.of("Asia/Ho_Chi_Minh");
+        LocalDate date = shippedAt == null ? LocalDate.now(zone) : shippedAt.atZone(zone).toLocalDate();
+        var wh = warehouses.findById(o.getWarehouseId()).orElseThrow();
+        long cartons = jdbc.queryForObject("""
+                select count(distinct pk.id) from packages pk where pk.outbound_order_id = ?
+                and exists (select 1 from package_items pi where pi.package_id = pk.id)""", Long.class, o.getId());
+        String summary = messages.get("label.deliverySummary", cartons, total.stripTrailingZeros().toPlainString());
+        DeliveryNote note = new DeliveryNote(o.getOrderNo(), o.getExternalRef(), date.format(df), wh.getName(), wh.getAddress(),
+                o.getShipToName() != null ? o.getShipToName() : orders.partnerName(o.getCustomerId()), o.getShipToPhone(),
+                o.getShipToAddress(), String.join("; ", carrierParts), summary, lines, o.getNote());
+        DeliveryCaptions c = new DeliveryCaptions(messages.get("label.deliveryNote"), messages.get("label.from"), messages.get("label.to"),
+                messages.get("label.order"), messages.get("label.externalRef"), messages.get("label.date"), messages.get("label.carrier"),
+                messages.get("label.product"), messages.get("label.lotCol"), messages.get("label.qtyCol"), messages.get("label.cartons"),
+                messages.get("label.serials"), messages.get("label.note"), messages.get("label.sender"), messages.get("label.receiver"),
+                messages.get("label.signHint"));
+        return renderer.deliveryNotePdf(note, c);
     }
 }

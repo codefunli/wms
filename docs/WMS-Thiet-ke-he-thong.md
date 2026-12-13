@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Phiên bản** | 0.31 |
+| **Phiên bản** | 0.32 |
 | **Cập nhật** | 12/12/2026 |
 | **Công nghệ** | Backend Spring Boot 3 (Java 21) · Frontend Next.js 15 · PostgreSQL 15+ |
 | **Trạng thái** | Đang triển khai. Đã xong: thiết kế, khung dự án, dữ liệu gốc, InventoryService, nhập kho (API và giao diện web + PDA), phân loại ABC, in nhãn GS1-128, chống gửi trùng, xuất kho (phân bổ, đợt soạn, soạn hàng, đóng gói, giao hàng; giao diện web + PDA). Tiếp theo: tồn kho, kiểm kê và điều chỉnh |
@@ -1779,6 +1779,7 @@ Quy tắc phân quyền, khóa tài khoản và thu hồi phiên ở mục 8.19.
 | GET | `/outbound-orders/by-code?warehouseId=&code=` | Tìm đơn theo số đơn hoặc mã tham chiếu sàn TMĐT (bàn đóng gói quét từ danh sách soạn) | `OUTBOUND_VIEW` | OUT-06 |
 | GET | `/outbound-orders/{id}/packing` | Màn hình đóng gói: đã soạn / đã đóng / còn phải đóng theo dòng, các thùng | `OUTBOUND_VIEW` | OUT-06 |
 | GET | `/outbound-orders/{id}/labels?format=pdf\|zpl` | Nhãn giao hàng mọi thùng của đơn | `OUTBOUND_VIEW` | OUT-06 |
+| GET | `/outbound-orders/{id}/delivery-note` | **Phiếu giao hàng** (PDF A4): hàng đã đóng thùng theo dòng và lô, kèm serial, thùng, chuyến và mã vận đơn, ô ký giao / nhận (mục 8.8) | `OUTBOUND_VIEW` | OUT-06 |
 | POST | `/outbound-orders/{id}/cancel` | Hủy đơn: giải phóng giữ tồn, hủy tác vụ, sinh tác vụ trả hàng đã soạn về kệ | `OUTBOUND_EDIT` | OUT-08 |
 | GET / POST | `/waves` | Danh sách (`warehouseId`, `status`) / tạo đợt soạn từ `orderIds[]`, `pickMethod` = `DISCRETE` (mặc định) hoặc `BATCH` | `OUTBOUND_VIEW` / `WAVE_MANAGE` | OUT-03 |
 | GET | `/waves/{id}` | Chi tiết đợt và tiến độ | `OUTBOUND_VIEW` | OUT-03 |
@@ -1871,7 +1872,7 @@ Hệ thống bên ngoài gọi `/integrations/**` bằng header `X-API-Key` (m�
 | GET | `/integrations/inbound-orders/{externalRef}?warehouseCode=` | Trạng thái, từng dòng (dự kiến, đã nhận theo đơn vị gốc) và các lô thực nhận kèm kết quả QC | `inbound:write` | SYS-06 |
 | POST | `/integrations/inbound-orders/{externalRef}/cancel?warehouseCode=` | Hủy khi chưa nhận gì | `inbound:write` | SYS-06 |
 | POST | `/integrations/outbound-orders` | Đẩy đơn bán `{ warehouseCode, externalRef, customerCode?, carrierCode?, priority?, requiredDate?, shipTo: { name, phone, address }, note?, lines: [{ sku, uomCode?, qty }] }`, cùng quy tắc như phiếu nhập | `outbound:write` | SYS-06 |
-| GET | `/integrations/outbound-orders/{externalRef}?warehouseCode=` | Trạng thái, số đã giao / thiếu từng dòng, lô đã giao, chuyến giao kèm đơn vị vận chuyển và mã vận đơn | `outbound:write` | SYS-06 |
+| GET | `/integrations/outbound-orders/{externalRef}?warehouseCode=` | Trạng thái, số đã giao / thiếu từng dòng, lô đã giao, chuyến giao kèm đơn vị vận chuyển và mã vận đơn, `serials[]` (`lineNo`, `sku`, `lotNo`, `serialNo`, `packageNo`) của hàng quản lý serial đã đóng thùng | `outbound:write` | SYS-06 |
 | POST | `/integrations/outbound-orders/{externalRef}/cancel?warehouseCode=` | Hủy như trên màn hình (mục 8.9); đơn đã giao thì không hủy được | `outbound:write` | SYS-06 |
 | GET | `/integrations/inventory?warehouseCode=&sku=&updatedSince=&page=&size=` | Tồn theo sản phẩm: `onHand`, `reserved`, `available` (chỉ trạng thái `AVAILABLE`), `unavailable` (tạm giữ, cách ly, hỏng); `updatedSince` chỉ trả sản phẩm có biến động từ thời điểm đó, dùng cho đồng bộ tăng dần; tối đa 500 dòng / trang | `inventory:read` | SYS-06 |
 
@@ -1894,7 +1895,7 @@ Webhook gửi `POST` JSON `{ id, event, occurredAt, warehouseCode, data }` với
 | Sự kiện | Khi nào | `data` |
 |---|---|---|
 | `inbound.received` | Phiếu nhập chuyển `RECEIVED` (nhận đủ hoặc đóng phiếu) | Như `GET /integrations/inbound-orders/{externalRef}` |
-| `outbound.shipped` | Xác nhận xuất chuyến giao có đơn | Như `GET /integrations/outbound-orders/{externalRef}` |
+| `outbound.shipped` | Xác nhận xuất chuyến giao có đơn | Như `GET /integrations/outbound-orders/{externalRef}`, gồm `serials[]` |
 | `outbound.cancelled` | Đơn xuất bị hủy (màn hình, API, chuyển kho) | Như trên |
 | `inventory.changed` | Mỗi giao dịch làm đổi tồn hoặc số giữ hàng, gộp một sự kiện cho mỗi kho | `{ items: [{ sku, onHand, reserved, available, unavailable, … }] }` — số tổng mới, không phải số chênh |
 | `ping` | Bấm gửi thử | `{ message }` |
@@ -2459,6 +2460,18 @@ sequenceDiagram
 | Giao một phần | Đơn còn dòng thiếu (`picked_qty` < `ordered_qty`) chỉ được giao nếu `{outbound.allowPartialShipment}` = true; phần thiếu được nhả giữ, dòng ghi nhận số thiếu |
 | Xác nhận giao (`ship`) | Với mỗi reservation `PICKED` của đơn: gọi `issue(khu đóng gói, qty, consumeReservation=true, SHIP)` với tham chiếu `SHIPMENT`, chuyển reservation → `SHIPPED`, cộng `shipped_qty`; `short_qty` = đặt − đã giao. Mọi đơn trong chuyến → `SHIPPED` |
 
+**Phiếu giao hàng (`GET /outbound-orders/{id}/delivery-note`, PDF A4 dọc).** In được ngay khi đơn có hàng trong thùng (chưa có thì `INVALID_STATE`), thường in lúc giao để tài xế và khách ký.
+
+| Phần | Nội dung |
+|---|---|
+| Đầu phiếu | Tiêu đề, mã đơn và mã vạch Code 128 của mã đơn, mã đơn khách (`external_ref`), ngày: ngày giao (chuyến đã xuất) hoặc hôm nay |
+| Người gửi / người nhận | Tên và địa chỉ kho; tên, điện thoại, địa chỉ giao (thiếu tên thì lấy tên khách hàng) |
+| Vận chuyển | Từng chuyến của đơn: đơn vị vận chuyển, mã chuyến, mã vận đơn; chưa lên chuyến thì đơn vị vận chuyển của đơn |
+| Bảng hàng | Mỗi dòng đơn × lô một dòng: SKU, tên, lô · hạn dùng, **số lượng đã đóng thùng** (đơn vị cơ sở), các thùng chứa. Hàng quản lý serial có thêm một dòng liệt kê **mọi serial** của phần đó (mục 8.25) |
+| Cuối phiếu | Số thùng, tổng số lượng, ghi chú của đơn, hai ô ký "Người giao hàng" / "Người nhận hàng" |
+
+Màn chi tiết đơn xuất có nút *Phiếu giao hàng* khi đơn đã có thùng.
+
 ### 8.9. Hủy đơn xuất
 
 | Trạng thái khi hủy | Hệ thống làm gì |
@@ -3008,7 +3021,7 @@ Sản phẩm bật `track_serial` (điện thoại, laptop, đồ điện máy c
 
 **Lịch sử:** mọi thay đổi ghi một dòng `serial_events` (sự kiện, trạng thái trước và sau, kho, chứng từ, người làm, thời điểm); bảng chỉ INSERT, trừ khi xóa dòng nhận một serial mới (serial đó coi như chưa từng có). Trang tra cứu serial (`/inventory/serials`) cho biết đơn vị đang ở đâu, đã giao theo đơn nào cho khách nào, phục vụ bảo hành và đổi trả.
 
-Chưa có: quét serial khi soạn hàng, in serial trên phiếu giao hàng và gửi serial trong webhook `order.shipped`.
+Serial đã đóng gói được in trên phiếu giao hàng (mục 8.8) và gửi trong `serials[]` của `GET /integrations/outbound-orders/{externalRef}` và webhook `outbound.shipped` (mục 7.4.9). Chưa có: quét serial khi soạn hàng.
 
 ### 8.26. Pallet và mã LPN
 
@@ -4621,7 +4634,7 @@ create index ix_audit_logs_created_at_desc on audit_logs (created_at desc);
 | 1 | ~~Module xuất kho~~: đơn xuất, phân bổ tồn, sóng soạn hàng, tác vụ soạn, đóng gói, giao hàng (mục 8.5 trở đi) | **Đã xong** ở bản 0.12; kiểm đột xuất khi báo thiếu hàng ở 0.14; soạn gộp rồi chia ở 0.25 (mục 8.24). Còn có thể làm thêm: soạn theo cụm (cluster picking), đèn báo ô (put-to-light) |
 | 2 | ~~API key tích hợp~~ | **Đã xong**: refresh token ở 0.21 (mục 8.19); `api_clients`, `webhooks`, `webhook_deliveries` ở 0.23; giới hạn tần suất gọi cho mỗi client ở 0.24 (mục 8.23) |
 | 3 | ~~Cấu hình vị trí soạn hàng cố định~~ | Đã làm ở 0.13: bảng `pick_faces`, dùng cho luật cất hàng `FIXED_LOCATION` (mục 8.4, 8.11) |
-| 4 | ~~Quản lý serial từng sản phẩm~~ | **Đã xong** ở bản 0.26 (mục 8.25). Kiểm kê theo serial xong ở bản 0.30 (mục 8.10). Còn có thể làm thêm: serial trên phiếu giao và webhook |
+| 4 | ~~Quản lý serial từng sản phẩm~~ | **Đã xong** ở bản 0.26 (mục 8.25). Kiểm kê theo serial xong ở bản 0.30 (mục 8.10). Serial trên phiếu giao và webhook xong ở bản 0.32. Còn có thể làm thêm: quét serial khi soạn hàng |
 | 5 | ~~Quản lý pallet / LPN~~ | **Đã xong** ở bản 0.27 (mục 8.26): nhận vào pallet, cất và chuyển nguyên pallet. Kiểm kê theo LPN xong ở bản 0.30 (mục 8.10), gộp / tách pallet ở bản 0.31. Còn có thể làm thêm: SSCC-18 |
 | 6 | Phân loại ABC dùng cho gợi ý vị trí | **Đã xong** ở bản 0.11: bảng `product_abc`, job đêm, ghi đè (mục 8.4) |
 | 7 | Chạy thử script DDL trên PostgreSQL 15+ | **Đã xong**: Flyway chạy V1 trên PostgreSQL 16.4, Hibernate kiểm tra khớp 38 bảng |
@@ -4653,6 +4666,7 @@ create index ix_audit_logs_created_at_desc on audit_logs (created_at desc);
 | 0.18 | 12/12/2026 | Dữ liệu gốc: màn hình danh mục và đơn vị tính, đối tác, kho và khu, vị trí (sinh hàng loạt, khóa, in nhãn), lô hàng (tạm giữ, sửa ngày); sản phẩm thêm kích thước, ảnh, tồn tối đa, đơn vị quy đổi trên cùng hộp sửa; barcode không trùng giữa sản phẩm và đơn vị quy đổi. Nhập sản phẩm và vị trí từ Excel có chạy thử và báo lỗi từng dòng (mục 8.20, 7.4.2, 9.2) |
 | 0.19 | 12/12/2026 | Bổ sung hàng (TSK-04): kiểm tra định kỳ, sau phát hành đợt / đơn, sau mỗi lần soạn từ vị trí cố định và bấm tay; tính cả hàng đang mang tới; làm tròn theo thùng; nguồn FEFO ở khu lưu trữ; giữ hàng nguồn khi sinh tác vụ, trả lại khi hủy; báo thiếu khi kho không đủ; màn hình mức tồn và PDA 4 bước. Khóa cấu hình `replenish.intervalMinutes`, `replenish.roundToCase` (mục 8.11, 8.12, 8.13, 7.4.6, 9.2) |
 | 0.20 | 12/12/2026 | Chuyển kho (INV-04): bảng `transfer_orders`, `transfer_order_lines`; xác nhận sinh đơn xuất `TRANSFER`, giao sinh phiếu nhập `TRANSFER` theo lô thực xuất; trạng thái đang vận chuyển, hao hụt khi đóng phiếu nhập thiếu; hủy theo đơn xuất; phiếu nhập chuyển kho không hủy được; nhận hàng tự lấy lô khi phiếu nhập chỉ báo một lô. Tiền tố `CK` (mục 8.14, 8.21, 7.4.4, 9.2) |
+| 0.32 | 13/12/2026 | Phiếu giao hàng PDF (`GET /outbound-orders/{id}/delivery-note`): người gửi / nhận, chuyến và mã vận đơn, hàng đã đóng thùng theo dòng và lô kèm serial, ô ký; nút trên màn đơn xuất. API tích hợp và webhook `outbound.shipped` có thêm `serials[]` (mục 7.4.9, 8.8, 8.25) |
 | 0.31 | 13/12/2026 | Gộp và tách pallet: API `POST /lpns/{id}/transfer` chuyển hết hoặc một phần hàng sang pallet cùng vị trí (hoặc nhãn chưa dùng), tồn kho không đổi, ghi nhật ký kiểm toán `LPN_TRANSFER`; chế độ *Gộp / tách pallet* trên PDA và trong trang quản lý LPN (mục 8.26) |
 | 0.30 | 13/12/2026 | Kiểm kê theo pallet và serial: bảng `cycle_count_lpns`, `cycle_count_serials`, trạng thái serial `MISSING`; API `POST /cycle-counts/{id}/lpns`, `serials[]` khi đếm; xác nhận nguyên pallet hoặc mở ra đếm, pallet sai vị trí tự chuyển trên sổ; hoàn tất đưa serial tìm thấy về kho và đánh dấu serial thất lạc; màn duyệt liệt kê pallet và serial; mã lỗi `SERIAL_ALREADY_COUNTED`. Flyway V20 (mục 7.4.4, 8.10, 8.25, 9.2) |
 | 0.29 | 13/12/2026 | Thông báo đẩy (Web Push): bảng `push_subscriptions`, `push_vapid_keys`; API `/push/*`; service worker `/sw.js`; trang thông báo đẩy trên web và PDA; chỉ đẩy khi người dùng không mở trang; nội dung mã hóa RFC 8291, ký VAPID; đăng xuất gỡ thiết bị; mã lỗi `PUSH_SUBSCRIPTION_INVALID`. Flyway V19 (mục 7.4.4, 8.28, 9.2) |

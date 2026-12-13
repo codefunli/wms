@@ -303,7 +303,8 @@
     "goPack": "Đóng gói",
     "scanSerial": "Quét serial",
     "scanSerialFor": "{sku}: quét serial {n}/{total}",
-    "serialTwice": "Serial {serial} đã quét rồi."
+    "serialTwice": "Serial {serial} đã quét rồi.",
+    "deliveryNote": "Phiếu giao hàng"
   },
   "qc": {
     "pass": "Đạt",

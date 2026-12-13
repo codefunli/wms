@@ -9,6 +9,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.lowagie.text.pdf.PdfReader;
+import com.lowagie.text.pdf.parser.PdfTextExtractor;
+import com.wms.integration.IntegrationDtos.DocumentStatus;
+import com.wms.integration.IntegrationOrderService;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -33,6 +37,8 @@ class SerialApiTest {
     ObjectMapper json;
     @Autowired
     JdbcTemplate jdbc;
+    @Autowired
+    IntegrationOrderService integration;
 
     TestData data;
     String admin;
@@ -114,6 +120,16 @@ class SerialApiTest {
         assertThat(serialStatus("NEW-" + n)).isEqualTo("SHIPPED");
         assertThat(serialStatus("B-" + n)).isEqualTo("IN_STOCK");
 
+        // ---- delivery note and the outbound.shipped payload list the serials that left
+        byte[] note = call(get("/api/v1/outbound-orders/" + order + "/delivery-note"), null).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray();
+        String text = new PdfTextExtractor(new PdfReader(note)).getTextFromPage(1);
+        assertThat(text).contains("PHIẾU GIAO HÀNG", orderNo(order), "A-" + n, "NEW-" + n, packageNo, "Người nhận hàng");
+        assertThat(text).doesNotContain("B-" + n);
+        DocumentStatus shipped = integration.outboundStatus(order);
+        assertThat(shipped.serials()).extracting(m -> m.get("serialNo")).containsExactlyInAnyOrder("A-" + n, "NEW-" + n);
+        assertThat(shipped.serials()).allSatisfy(m -> assertThat(m.get("packageNo")).isEqualTo(packageNo));
+
         // ---- lookup: where it went and its history
         JsonNode found = body(call(get("/api/v1/serials?q=a-" + n.toLowerCase()), null).andExpect(status().isOk()));
         assertThat(found.get("totalElements").asInt()).isEqualTo(1);
@@ -160,6 +176,7 @@ class SerialApiTest {
         jdbc.update("insert into inventory_balances (warehouse_id, location_id, product_id, status, qty_on_hand) values (?, ?, ?, 'AVAILABLE', 2)",
                 wh, pickBin, phone);
         long order = pickedOrder(1);
+        call(get("/api/v1/outbound-orders/" + order + "/delivery-note"), null).andExpect(jsonPath("$.code").value("INVALID_STATE"));
         long box = body(call(post("/api/v1/outbound-orders/" + order + "/packages"), null)).get("id").asLong();
         call(post("/api/v1/packages/" + box + "/scan"), Map.of("barcode", ean, "serials", List.of("X-" + n))).andExpect(status().isOk());
         assertThat(serialStatus("X-" + n)).isEqualTo("PACKED");

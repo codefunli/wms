@@ -35,7 +35,9 @@ import java.util.List;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
@@ -231,6 +233,17 @@ public class OutboundController {
     public ResponseEntity<byte[]> labels(@PathVariable Long id, @RequestParam(defaultValue = "pdf") String format) {
         String name = orders.get(id).getOrderNo();
         return LabelFormat.of(format).respond(name, () -> documents.shippingPdf(id, null), () -> documents.shippingZpl(id, null));
+    }
+
+    /** Delivery note (A4 PDF) of the packed goods, with lots and serials; signed on hand-over. */
+    @GetMapping("/{id}/delivery-note")
+    @PreAuthorize("hasAuthority('OUTBOUND_VIEW')")
+    public ResponseEntity<byte[]> deliveryNote(@PathVariable Long id) {
+        String name = orders.get(id).getOrderNo();
+        byte[] pdf = documents.deliveryNotePdf(id);
+        return ResponseEntity.ok().contentType(MediaType.APPLICATION_PDF)
+                .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + name + "-delivery-note.pdf\"")
+                .body(pdf);
     }
 
     private static Long version(ActionRequest body) {

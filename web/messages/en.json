@@ -303,7 +303,8 @@
     "goPack": "Pack",
     "scanSerial": "Scan serial",
     "scanSerialFor": "{sku}: scan serial {n}/{total}",
-    "serialTwice": "Serial {serial} was already scanned."
+    "serialTwice": "Serial {serial} was already scanned.",
+    "deliveryNote": "Delivery note"
   },
   "qc": {
     "pass": "Pass",

@@ -104,7 +104,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </tr>
 </thead><tbody><tr>
 <td><strong>Phiên bản</strong></td>
-<td>0.31</td>
+<td>0.32</td>
 </tr>
 <tr>
 <td><strong>Cập nhật</strong></td>
@@ -2110,6 +2110,13 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <td>OUT-06</td>
 </tr>
 <tr>
+<td>GET</td>
+<td><code>/outbound-orders/{id}/delivery-note</code></td>
+<td><strong>Phiếu giao hàng</strong> (PDF A4): hàng đã đóng thùng theo dòng và lô, kèm serial, thùng, chuyến và mã vận đơn, ô ký giao / nhận (mục 8.8)</td>
+<td><code>OUTBOUND_VIEW</code></td>
+<td>OUT-06</td>
+</tr>
+<tr>
 <td>POST</td>
 <td><code>/outbound-orders/{id}/cancel</code></td>
 <td>Hủy đơn: giải phóng giữ tồn, hủy tác vụ, sinh tác vụ trả hàng đã soạn về kệ</td>
@@ -2583,7 +2590,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <tr>
 <td>GET</td>
 <td><code>/integrations/outbound-orders/{externalRef}?warehouseCode=</code></td>
-<td>Trạng thái, số đã giao / thiếu từng dòng, lô đã giao, chuyến giao kèm đơn vị vận chuyển và mã vận đơn</td>
+<td>Trạng thái, số đã giao / thiếu từng dòng, lô đã giao, chuyến giao kèm đơn vị vận chuyển và mã vận đơn, <code>serials[]</code> (<code>lineNo</code>, <code>sku</code>, <code>lotNo</code>, <code>serialNo</code>, <code>packageNo</code>) của hàng quản lý serial đã đóng thùng</td>
 <td><code>outbound:write</code></td>
 <td>SYS-06</td>
 </tr>
@@ -2678,7 +2685,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <tr>
 <td><code>outbound.shipped</code></td>
 <td>Xác nhận xuất chuyến giao có đơn</td>
-<td>Như <code>GET /integrations/outbound-orders/{externalRef}</code></td>
+<td>Như <code>GET /integrations/outbound-orders/{externalRef}</code>, gồm <code>serials[]</code></td>
 </tr>
 <tr>
 <td><code>outbound.cancelled</code></td>
@@ -3604,6 +3611,33 @@ line.setAllocatedQty(line.getOrderedQtyBase().subtract(remaining));</code></pre>
 <td>Với mỗi reservation <code>PICKED</code> của đơn: gọi <code>issue(khu đóng gói, qty, consumeReservation=true, SHIP)</code> với tham chiếu <code>SHIPMENT</code>, chuyển reservation → <code>SHIPPED</code>, cộng <code>shipped_qty</code>; <code>short_qty</code> = đặt − đã giao. Mọi đơn trong chuyến → <code>SHIPPED</code></td>
 </tr>
 </tbody></table></div>
+<p><strong>Phiếu giao hàng (<code>GET /outbound-orders/{id}/delivery-note</code>, PDF A4 dọc).</strong> In được ngay khi đơn có hàng trong thùng (chưa có thì <code>INVALID_STATE</code>), thường in lúc giao để tài xế và khách ký.</p>
+<div class="tw"><table class="stack"><thead><tr>
+<th>Phần</th>
+<th>Nội dung</th>
+</tr>
+</thead><tbody><tr>
+<td>Đầu phiếu</td>
+<td>Tiêu đề, mã đơn và mã vạch Code 128 của mã đơn, mã đơn khách (<code>external_ref</code>), ngày: ngày giao (chuyến đã xuất) hoặc hôm nay</td>
+</tr>
+<tr>
+<td>Người gửi / người nhận</td>
+<td>Tên và địa chỉ kho; tên, điện thoại, địa chỉ giao (thiếu tên thì lấy tên khách hàng)</td>
+</tr>
+<tr>
+<td>Vận chuyển</td>
+<td>Từng chuyến của đơn: đơn vị vận chuyển, mã chuyến, mã vận đơn; chưa lên chuyến thì đơn vị vận chuyển của đơn</td>
+</tr>
+<tr>
+<td>Bảng hàng</td>
+<td>Mỗi dòng đơn × lô một dòng: SKU, tên, lô · hạn dùng, <strong>số lượng đã đóng thùng</strong> (đơn vị cơ sở), các thùng chứa. Hàng quản lý serial có thêm một dòng liệt kê <strong>mọi serial</strong> của phần đó (mục 8.25)</td>
+</tr>
+<tr>
+<td>Cuối phiếu</td>
+<td>Số thùng, tổng số lượng, ghi chú của đơn, hai ô ký &quot;Người giao hàng&quot; / &quot;Người nhận hàng&quot;</td>
+</tr>
+</tbody></table></div>
+<p>Màn chi tiết đơn xuất có nút <em>Phiếu giao hàng</em> khi đơn đã có thùng.</p>
 <h3 id="89-huy-don-xuat">8.9. Hủy đơn xuất</h3>
 <div class="tw"><table class="stack"><thead><tr>
 <th>Trạng thái khi hủy</th>
@@ -4661,7 +4695,7 @@ RETURNING last_value;</code></pre>
 </tbody></table></div>
 <p><strong>Kiểm tra hàng trả:</strong> dòng có serial chia thành nhiều phần (ví dụ 1 máy tốt nhập lại, 1 máy hỏng hủy) thì mỗi phần phải chỉ rõ serial của nó, số serial bằng số lượng của phần. Dòng chỉ có một phần thì mọi serial theo phần đó.</p>
 <p><strong>Lịch sử:</strong> mọi thay đổi ghi một dòng <code>serial_events</code> (sự kiện, trạng thái trước và sau, kho, chứng từ, người làm, thời điểm); bảng chỉ INSERT, trừ khi xóa dòng nhận một serial mới (serial đó coi như chưa từng có). Trang tra cứu serial (<code>/inventory/serials</code>) cho biết đơn vị đang ở đâu, đã giao theo đơn nào cho khách nào, phục vụ bảo hành và đổi trả.</p>
-<p>Chưa có: quét serial khi soạn hàng, in serial trên phiếu giao hàng và gửi serial trong webhook <code>order.shipped</code>.</p>
+<p>Serial đã đóng gói được in trên phiếu giao hàng (mục 8.8) và gửi trong <code>serials[]</code> của <code>GET /integrations/outbound-orders/{externalRef}</code> và webhook <code>outbound.shipped</code> (mục 7.4.9). Chưa có: quét serial khi soạn hàng.</p>
 <h3 id="826-pallet-va-ma-lpn">8.26. Pallet và mã LPN</h3>
 <p>LPN (license plate number) là mã dán trên một pallet hoặc thùng hàng. Nhờ LPN, nhân viên cất hoặc chuyển cả pallet bằng hai lần quét (nhãn LPN, vị trí đến) thay vì quét từng mã hàng, từng lô.</p>
 <p><strong>Mô hình:</strong> <code>lpns</code> ghi pallet đang ở vị trí nào, <code>lpn_contents</code> ghi bên trong có gì (sản phẩm, lô, số lượng). Đây là <strong>lớp theo dõi đặt trên tồn kho theo vị trí</strong> (mục 8.1): tồn kho, giữ hàng, sổ giao dịch vẫn tính theo vị trí, sản phẩm, lô, trạng thái như cũ, nên mọi luồng hiện có chạy không đổi.</p>
@@ -5511,7 +5545,7 @@ RETURNING last_value;</code></pre>
 <tr>
 <td>4</td>
 <td><del>Quản lý serial từng sản phẩm</del></td>
-<td><strong>Đã xong</strong> ở bản 0.26 (mục 8.25). Kiểm kê theo serial xong ở bản 0.30 (mục 8.10). Còn có thể làm thêm: serial trên phiếu giao và webhook</td>
+<td><strong>Đã xong</strong> ở bản 0.26 (mục 8.25). Kiểm kê theo serial xong ở bản 0.30 (mục 8.10). Serial trên phiếu giao và webhook xong ở bản 0.32. Còn có thể làm thêm: quét serial khi soạn hàng</td>
 </tr>
 <tr>
 <td>5</td>
@@ -5649,6 +5683,11 @@ RETURNING last_value;</code></pre>
 <td>0.20</td>
 <td>12/12/2026</td>
 <td>Chuyển kho (INV-04): bảng <code>transfer_orders</code>, <code>transfer_order_lines</code>; xác nhận sinh đơn xuất <code>TRANSFER</code>, giao sinh phiếu nhập <code>TRANSFER</code> theo lô thực xuất; trạng thái đang vận chuyển, hao hụt khi đóng phiếu nhập thiếu; hủy theo đơn xuất; phiếu nhập chuyển kho không hủy được; nhận hàng tự lấy lô khi phiếu nhập chỉ báo một lô. Tiền tố <code>CK</code> (mục 8.14, 8.21, 7.4.4, 9.2)</td>
+</tr>
+<tr>
+<td>0.32</td>
+<td>13/12/2026</td>
+<td>Phiếu giao hàng PDF (<code>GET /outbound-orders/{id}/delivery-note</code>): người gửi / nhận, chuyến và mã vận đơn, hàng đã đóng thùng theo dòng và lô kèm serial, ô ký; nút trên màn đơn xuất. API tích hợp và webhook <code>outbound.shipped</code> có thêm <code>serials[]</code> (mục 7.4.9, 8.8, 8.25)</td>
 </tr>
 <tr>
 <td>0.31</td>
@@ -6296,7 +6335,7 @@ for(const x of T)for(const c of x.c){const d=fkOf(c);if(!d||d===x.n)continue;con
 const nFk=T.reduce((a,x)=>a+x.c.filter(c=>fkOf(c)).length,0);
 const esc=s=>String(s).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const aid=n=>'t-'+n.replace(/_/g,'-');
-document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.31</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>191</b>dòng endpoint</span>`;
+document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.32</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>192</b>dòng endpoint</span>`;
 
 /* ---------- diagram ---------- */
 const CW=240,BW=190,BH=30,GAP=12,X0=20,Y0=58;const pos={};

@@ -9,7 +9,7 @@ import { ShippingLabelMenu } from "@/components/outbound/print-menu";
 import { StatusBadge } from "@/components/status-badge";
 import { TaskTable } from "@/components/task-table";
 import { Button, Card, ErrorText, Field, LinkButton, Modal, Tabs, Td, Th, inputClass } from "@/components/ui";
-import { api, errorText, type PageResponse } from "@/lib/api";
+import { api, errorText, openPdf, type PageResponse } from "@/lib/api";
 import { useEnumLabel } from "@/lib/enums";
 import { getUser } from "@/lib/session";
 import type { AllocationResult, OutboundOrder, PackingView, ReservationRow, Task } from "@/lib/types";
@@ -94,6 +94,11 @@ export default function OutboundOrderDetailPage({ params }: { params: Promise<{ 
         </div>
         <div className="flex flex-wrap gap-2">
           {packing && packing.packages.length > 0 && <ShippingLabelMenu path={`/outbound-orders/${order.id}/labels`} name={order.orderNo} />}
+          {packing && packing.packages.length > 0 && (
+            <Button onClick={() => openPdf(`/outbound-orders/${order.id}/delivery-note`).catch((e) => setError(errorText(e, tc("error"))))}>
+              🖨 {t("deliveryNote")}
+            </Button>
+          )}
           {can("edit") && perms.includes("OUTBOUND_EDIT") && <LinkButton href={`/outbound/orders/${order.id}/edit`}>{tc("edit")}</LinkButton>}
           {can("delete") && perms.includes("OUTBOUND_EDIT") && (
             <Button variant="danger" disabled={busy} onClick={() => run(async () => {

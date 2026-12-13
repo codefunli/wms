@@ -99,9 +99,11 @@ public final class IntegrationDtos {
     public record PushResult(Long id, String orderNo, String externalRef, String status, boolean created, boolean changed) {
     }
 
+    /** serials: outbound only, one entry per serialised unit packed for the order (lineNo, sku, lotNo, serialNo, packageNo). */
     public record DocumentStatus(String externalRef, String orderNo, String warehouseCode, String orderType,
                                  String status, Instant updatedAt, List<Map<String, Object>> lines,
-                                 List<Map<String, Object>> lots, List<Map<String, Object>> shipments) {
+                                 List<Map<String, Object>> lots, List<Map<String, Object>> shipments,
+                                 List<Map<String, Object>> serials) {
     }
 
     public record StockRow(String sku, String productName, String baseUom, BigDecimal onHand, BigDecimal reserved,

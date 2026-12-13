@@ -316,6 +316,18 @@ sequenceDiagram
 | Giao một phần | Đơn còn dòng thiếu (`picked_qty` < `ordered_qty`) chỉ được giao nếu `{outbound.allowPartialShipment}` = true; phần thiếu được nhả giữ, dòng ghi nhận số thiếu |
 | Xác nhận giao (`ship`) | Với mỗi reservation `PICKED` của đơn: gọi `issue(khu đóng gói, qty, consumeReservation=true, SHIP)` với tham chiếu `SHIPMENT`, chuyển reservation → `SHIPPED`, cộng `shipped_qty`; `short_qty` = đặt − đã giao. Mọi đơn trong chuyến → `SHIPPED` |
 
+**Phiếu giao hàng (`GET /outbound-orders/{id}/delivery-note`, PDF A4 dọc).** In được ngay khi đơn có hàng trong thùng (chưa có thì `INVALID_STATE`), thường in lúc giao để tài xế và khách ký.
+
+| Phần | Nội dung |
+|---|---|
+| Đầu phiếu | Tiêu đề, mã đơn và mã vạch Code 128 của mã đơn, mã đơn khách (`external_ref`), ngày: ngày giao (chuyến đã xuất) hoặc hôm nay |
+| Người gửi / người nhận | Tên và địa chỉ kho; tên, điện thoại, địa chỉ giao (thiếu tên thì lấy tên khách hàng) |
+| Vận chuyển | Từng chuyến của đơn: đơn vị vận chuyển, mã chuyến, mã vận đơn; chưa lên chuyến thì đơn vị vận chuyển của đơn |
+| Bảng hàng | Mỗi dòng đơn × lô một dòng: SKU, tên, lô · hạn dùng, **số lượng đã đóng thùng** (đơn vị cơ sở), các thùng chứa. Hàng quản lý serial có thêm một dòng liệt kê **mọi serial** của phần đó (mục 8.25) |
+| Cuối phiếu | Số thùng, tổng số lượng, ghi chú của đơn, hai ô ký "Người giao hàng" / "Người nhận hàng" |
+
+Màn chi tiết đơn xuất có nút *Phiếu giao hàng* khi đơn đã có thùng.
+
 ### 8.9. Hủy đơn xuất
 
 | Trạng thái khi hủy | Hệ thống làm gì |
@@ -865,7 +877,7 @@ Sản phẩm bật `track_serial` (điện thoại, laptop, đồ điện máy c
 
 **Lịch sử:** mọi thay đổi ghi một dòng `serial_events` (sự kiện, trạng thái trước và sau, kho, chứng từ, người làm, thời điểm); bảng chỉ INSERT, trừ khi xóa dòng nhận một serial mới (serial đó coi như chưa từng có). Trang tra cứu serial (`/inventory/serials`) cho biết đơn vị đang ở đâu, đã giao theo đơn nào cho khách nào, phục vụ bảo hành và đổi trả.
 
-Chưa có: quét serial khi soạn hàng, in serial trên phiếu giao hàng và gửi serial trong webhook `order.shipped`.
+Serial đã đóng gói được in trên phiếu giao hàng (mục 8.8) và gửi trong `serials[]` của `GET /integrations/outbound-orders/{externalRef}` và webhook `outbound.shipped` (mục 7.4.9). Chưa có: quét serial khi soạn hàng.
 
 ### 8.26. Pallet và mã LPN
 
