@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Phiên bản** | 0.26 |
+| **Phiên bản** | 0.27 |
 | **Cập nhật** | 12/12/2026 |
 | **Công nghệ** | Backend Spring Boot 3 (Java 21) · Frontend Next.js 15 · PostgreSQL 15+ |
 | **Trạng thái** | Đang triển khai. Đã xong: thiết kế, khung dự án, dữ liệu gốc, InventoryService, nhập kho (API và giao diện web + PDA), phân loại ABC, in nhãn GS1-128, chống gửi trùng, xuất kho (phân bổ, đợt soạn, soạn hàng, đóng gói, giao hàng; giao diện web + PDA). Tiếp theo: tồn kho, kiểm kê và điều chỉnh |
@@ -572,8 +572,9 @@ Hàng đã quét nhận, kèm kết quả QC.
 | `qty` | numeric(18,3) | NOT NULL; `check (qty > 0)` | Theo đơn vị cơ sở |
 | `damaged_qty` | numeric(18,3) | NOT NULL; `default 0` |  |
 | `qc_status` | varchar(20) | NOT NULL; `default 'PENDING'` | PENDING, PASSED, FAILED, QUARANTINE |
+| `lpn_id` | bigint | FK → `lpns` | Pallet / thùng LPN nhận hàng vào |
 
-Index: `(receipt_id)`
+Index: `(receipt_id)` · Index: `(lpn_id)`
 
 #### `return_orders`
 
@@ -780,7 +781,7 @@ Lô hàng với ngày sản xuất và hạn dùng.
 
 Duy nhất: `(product_id, lot_no)` · Index: `(expiry_date)`
 
-### 6.6. Tồn kho & kiểm kê (13 bảng)
+### 6.6. Tồn kho & kiểm kê (15 bảng)
 
 #### `inventory_balances`
 
@@ -1001,6 +1002,35 @@ Dòng hàng chuyển kho.
 
 Duy nhất: `(transfer_order_id, line_no)`
 
+#### `lpns`
+
+Pallet hoặc thùng có mã LPN (license plate): di chuyển cả khối bằng một lần quét.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `lpn_no` | varchar(30) | NOT NULL, UNIQUE | Mã in trên nhãn, LP-yyyyMMdd-nnnn |
+| `warehouse_id` | bigint | NOT NULL, FK → `warehouses` |  |
+| `location_id` | bigint | FK → `locations` | Vị trí đang đặt; NULL khi chưa dùng hoặc đã rỗng |
+| `status` | varchar(20) | NOT NULL | NEW (đã in nhãn, chưa dùng), ACTIVE (đang chứa hàng), EMPTY |
+| `version` | bigint | NOT NULL; `default 0` | @Version (optimistic lock) |
+
+Index: `(warehouse_id, status)` · Index: `(location_id)`
+
+#### `lpn_contents`
+
+Hàng trong một LPN theo sản phẩm, lô; là lớp theo dõi bên trên tồn theo vị trí.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `lpn_id` | bigint | NOT NULL, FK → `lpns` |  |
+| `product_id` | bigint | NOT NULL, FK → `products` |  |
+| `lot_id` | bigint | FK → `lots` |  |
+| `qty` | numeric(18,3) | NOT NULL; `check (qty > 0)` | Theo đơn vị cơ sở |
+
+Duy nhất: `(lpn_id, product_id, lot_id)` · Index: `(product_id)`
+
 #### `serial_numbers`
 
 Số serial của từng đơn vị hàng (sản phẩm bật track_serial): ghi nhận khi nhận, đóng gói, giao và trả.
@@ -1215,6 +1245,7 @@ Hàng đợi công việc cho nhân viên kho, dùng trên màn hình PDA.
 | `done_qty` | numeric(18,3) | NOT NULL; `default 0` |  |
 | `reservation_id` | bigint | FK → `reservations` | Với task PICK |
 | `parent_task_id` | bigint | FK → `tasks` | Tác vụ soạn gộp chứa tác vụ này; tác vụ con không giao riêng |
+| `lpn_id` | bigint | FK → `lpns` | Tác vụ cất hàng của một LPN: quét LPN thì làm cùng lúc mọi tác vụ của nó |
 | `ref_type` | varchar(30) |  | RECEIPT, OUTBOUND, WAVE, COUNT |
 | `ref_id` | bigint |  |  |
 | `assigned_to` | bigint | FK → `users` |  |
@@ -1223,7 +1254,7 @@ Hàng đợi công việc cho nhân viên kho, dùng trên màn hình PDA.
 | `stock_status` | varchar(20) |  | AVAILABLE, QUARANTINE, DAMAGED, HOLD — trạng thái tồn của hàng cần chuyển |
 | `version` | bigint | NOT NULL; `default 0` | @Version (optimistic lock) |
 
-Index: `(warehouse_id, status, task_type)` · Index: `(assigned_to, status)` · Index: `(ref_type, ref_id)` · Index: `(reservation_id)` · Index: `(parent_task_id)`
+Index: `(warehouse_id, status, task_type)` · Index: `(assigned_to, status)` · Index: `(ref_type, ref_id)` · Index: `(reservation_id)` · Index: `(parent_task_id)` · Index: `(lpn_id)`
 
 #### `users`
 
@@ -1484,6 +1515,7 @@ API REST, tài liệu hóa bằng OpenAPI 3 (springdoc-openapi). Swagger UI tạ
 | 422 | `LOCATION_BLOCKED` / `LOCATION_FULL` | Vị trí bị khóa / vượt sức chứa |
 | 422 | `LOT_REQUIRED` / `EXPIRY_REQUIRED` | SKU có theo dõi lô hoặc hạn dùng nhưng không nhập |
 | 422 | `SERIAL_COUNT_MISMATCH`, `SERIAL_DUPLICATE`, `SERIAL_INVALID`, `SERIAL_NOT_FOUND`, `SERIAL_NOT_AVAILABLE`, `SERIAL_NOT_ON_ORDER` | Serial thiếu, trùng, sai định dạng, không có, đang ở trạng thái khác, hoặc không thuộc đơn gốc (mục 8.25) |
+| 422 | `LPN_NOT_FOUND` | Mã LPN không có trong kho (chưa tạo hoặc thuộc kho khác) |
 | 422 | `LOT_EXPIRED` | Lô đã hết hạn, không được phân bổ |
 | 422 | `LOT_EXPIRY_MISMATCH` | Lô đã tồn tại với hạn dùng khác hạn vừa nhập |
 | 409 | `REQUEST_IN_PROGRESS` | Request cùng `Idempotency-Key` đang được xử lý |
@@ -1594,7 +1626,7 @@ Quy tắc phân quyền, khóa tài khoản và thu hồi phiên ở mục 8.19.
 | GET | `/inbound-orders/{id}/tasks` | Tác vụ cất hàng sinh ra từ phiếu | `INBOUND_VIEW` | IN-05 |
 | GET | `/inbound/docks?warehouseId=` | Danh sách cửa nhận (vị trí thuộc khu `RECEIVING`) | `INBOUND_RECEIVE` | IN-02 |
 | GET | `/receipts`, `/receipts/{id}` | Danh sách / chi tiết lần nhận | `INBOUND_VIEW` | IN-02 |
-| POST | `/receipts/{id}/scan` | **Quét nhận một mặt hàng** (barcode, số lượng, lô, hạn dùng; `serials[]` một serial cho mỗi đơn vị nếu SKU quản lý serial, mục 8.25). Nhãn GS1-128 tự cung cấp lô, hạn dùng, số lượng nếu request không gửi | `INBOUND_RECEIVE` | IN-02, IN-03 |
+| POST | `/receipts/{id}/scan` | **Quét nhận một mặt hàng** (barcode, số lượng, lô, hạn dùng; `lpnCode` nhận vào pallet LPN, mục 8.26; `serials[]` một serial cho mỗi đơn vị nếu SKU quản lý serial, mục 8.25). Nhãn GS1-128 tự cung cấp lô, hạn dùng, số lượng nếu request không gửi | `INBOUND_RECEIVE` | IN-02, IN-03 |
 | DELETE | `/receipts/{id}/lines/{lineId}` | Xóa dòng quét nhầm (khi lần nhận chưa hoàn tất) | `INBOUND_RECEIVE` | IN-02 |
 | PUT | `/receipts/{id}/lines/{lineId}/qc` | Ghi kết quả QC: `PASSED`, `FAILED`, `QUARANTINE` | `INBOUND_QC` | IN-04 |
 | POST | `/receipts/{id}/complete` | Hoàn tất lần nhận, **sinh tác vụ cất hàng** | `INBOUND_RECEIVE` | IN-02, IN-05 |
@@ -1621,6 +1653,11 @@ Quy tắc phân quyền, khóa tài khoản và thu hồi phiên ở mục 8.19.
 | GET | `/inventory/transactions` | Sổ giao dịch; lọc `productId`, `locationId`, `txnType`, `refType`, `refId`, `fromDate`, `toDate`, `performedBy` | `INVENTORY_VIEW` | INV-02 |
 | GET | `/serials` | Tra cứu serial: `q` (serial hoặc SKU, tìm một phần), `productId`, `status`, `warehouseId`; không có `warehouseId` thì tìm trong mọi kho người dùng được xem. Trả trạng thái, kho, lô, đơn xuất và khách hàng gần nhất | `INVENTORY_VIEW` | MD-03 |
 | GET | `/serials/{id}` | Chi tiết một serial: phiếu nhận, thùng, phiếu trả gần nhất và toàn bộ lịch sử (`events[]`) | `INVENTORY_VIEW` | MD-03 |
+| GET | `/lpns` | Danh sách LPN của kho: `warehouseId`, `q` (mã LPN, vị trí, SKU), `status` (mặc định bỏ LPN rỗng), `locationId`, `productId` | `INVENTORY_VIEW` | INV-01 |
+| POST | `/lpns` | Tạo `count` mã LPN mới (tối đa 200) để in nhãn trước hoặc nút "Pallet mới" khi nhận hàng | `INBOUND_RECEIVE` hoặc `INVENTORY_MOVE` | IN-03 |
+| GET | `/lpns/{id}`, `/lpns/by-code?warehouseId=&code=` | Một LPN: vị trí, trạng thái, hàng bên trong, tác vụ cất hàng đang chờ kèm vị trí gợi ý, cờ `receiving` | `INVENTORY_VIEW` hoặc `TASK_EXECUTE` | INV-01 |
+| POST | `/lpns/{id}/move` | **Cất hoặc chuyển nguyên pallet** `{ toLocation, force }`: LPN có tác vụ cất hàng thì hoàn tất mọi tác vụ đó, ngược lại chuyển toàn bộ hàng bên trong | `INVENTORY_MOVE` hoặc `TASK_EXECUTE` | IN-05, INV-03 |
+| GET | `/lpns/labels?ids=&format=pdf\|zpl` | In nhãn LPN (mã vạch Code 128, hàng bên trong) | `INVENTORY_VIEW` hoặc `INBOUND_RECEIVE` | IN-03 |
 | POST | `/inventory/moves` | Chuyển vị trí (từ, đến, sản phẩm, lô, số lượng) | `INVENTORY_MOVE` | INV-03 |
 | POST | `/inventory/status-changes` | Đổi trạng thái tồn (ví dụ `AVAILABLE` → `QUARANTINE`) | `INVENTORY_ADJUST` | INV-05 |
 | GET | `/inventory/alerts?warehouseId=&type=&days=` | Cảnh báo; `type=LOW_STOCK\|EXPIRING\|SLOW_MOVING`, `days` (mục 8.10) | `INVENTORY_VIEW` | INV-08 |
@@ -2861,6 +2898,33 @@ Sản phẩm bật `track_serial` (điện thoại, laptop, đồ điện máy c
 **Lịch sử:** mọi thay đổi ghi một dòng `serial_events` (sự kiện, trạng thái trước và sau, kho, chứng từ, người làm, thời điểm); bảng chỉ INSERT, trừ khi xóa dòng nhận một serial mới (serial đó coi như chưa từng có). Trang tra cứu serial (`/inventory/serials`) cho biết đơn vị đang ở đâu, đã giao theo đơn nào cho khách nào, phục vụ bảo hành và đổi trả.
 
 Chưa có: kiểm kê theo serial, quét serial khi soạn hàng, in serial trên phiếu giao hàng và gửi serial trong webhook `order.shipped`.
+
+### 8.26. Pallet và mã LPN
+
+LPN (license plate number) là mã dán trên một pallet hoặc thùng hàng. Nhờ LPN, nhân viên cất hoặc chuyển cả pallet bằng hai lần quét (nhãn LPN, vị trí đến) thay vì quét từng mã hàng, từng lô.
+
+**Mô hình:** `lpns` ghi pallet đang ở vị trí nào, `lpn_contents` ghi bên trong có gì (sản phẩm, lô, số lượng). Đây là **lớp theo dõi đặt trên tồn kho theo vị trí** (mục 8.1): tồn kho, giữ hàng, sổ giao dịch vẫn tính theo vị trí, sản phẩm, lô, trạng thái như cũ, nên mọi luồng hiện có chạy không đổi.
+
+| Trạng thái | Ý nghĩa |
+|---|---|
+| `NEW` | Đã tạo mã và in nhãn, chưa dùng |
+| `ACTIVE` | Đang chứa hàng, đặt tại `location_id` |
+| `EMPTY` | Hết hàng; không còn vị trí, nhãn dùng lại được cho lần nhận sau |
+
+**Nhận hàng vào pallet:** màn nhận hàng có thanh "Pallet": quét nhãn LPN in sẵn hoặc bấm "Pallet mới" (tạo mã và in nhãn). Mọi lần quét sau đó gửi `lpnCode` và cộng vào pallet. LPN phải có sẵn trong kho (`LPN_NOT_FOUND`). LPN `NEW` / `EMPTY` được đặt tại vị trí nhận; LPN đang `ACTIVE` ở vị trí khác thì không nhận thêm. Xóa dòng nhận thì số lượng rời khỏi pallet. Hoàn tất phiếu nhận: tác vụ cất hàng của các dòng trong pallet mang `tasks.lpn_id`.
+
+**Cất và chuyển nguyên pallet (`POST /lpns/{id}/move`):**
+
+| Trường hợp | Xử lý |
+|---|---|
+| Phiếu nhận của pallet chưa hoàn tất | Từ chối: hoàn tất nhận hàng trước |
+| Pallet có tác vụ cất hàng đang mở | Hoàn tất từng tác vụ tới vị trí quét, cùng kiểm tra như cất từng tác vụ (khu phù hợp trạng thái hàng, sức chứa; quản lý được bỏ qua sức chứa) |
+| Pallet không có tác vụ | Chuyển toàn bộ hàng bên trong (giao dịch `MOVE`, `ref_type` = `LPN`), giữ nguyên trạng thái tồn; vị trí đến phải nhận được trạng thái đó |
+| Có hàng trong pallet đang được giữ cho đơn xuất | Từ chối: soạn hoặc bỏ phân bổ trước, giữ hàng không đi theo pallet |
+
+**Hàng rời pallet bằng luồng khác:** soạn hàng, điều chỉnh, kiểm kê, cất từng tác vụ, chuyển lẻ… chỉ làm giảm tồn tại vị trí. Trước khi giao dịch commit, ở mỗi (vị trí, sản phẩm, lô) vừa giảm, nếu tổng trong các pallet tại đó lớn hơn tồn thực có thì phần chênh được trừ khỏi pallet, **pallet ít hàng nhất trước** (pallet đã mở). Pallet hết hàng chuyển `EMPTY`. Hàng tăng thêm tại vị trí (kiểm kê thừa, nhập lẻ) là hàng rời, không tự vào pallet.
+
+Chưa có: xuất nguyên pallet (thùng giao hàng đã có mã riêng ở mục 8.17), gộp hoặc tách pallet, LPN lồng nhau (thùng trong pallet), kiểm kê theo LPN, mã SSCC-18 cho LPN.
 ---
 
 ## 9. Thiết kế giao diện
@@ -2884,7 +2948,7 @@ flowchart LR
   LOGIN -- "other roles" --> DASH["/dashboard"]
   DASH --> IN["Inbound<br/>/inbound/orders<br/>/inbound/receipts<br/>/inbound/returns"]
   DASH --> OUT["Outbound<br/>/outbound/orders<br/>/outbound/waves<br/>/outbound/packing<br/>/outbound/shipments"]
-  DASH --> INV["Inventory<br/>/inventory/stock<br/>/inventory/transactions<br/>/inventory/serials<br/>/inventory/counts<br/>/inventory/adjustments<br/>/inventory/transfers"]
+  DASH --> INV["Inventory<br/>/inventory/stock<br/>/inventory/transactions<br/>/inventory/serials<br/>/inventory/lpns<br/>/inventory/counts<br/>/inventory/adjustments<br/>/inventory/transfers"]
   DASH --> TSK["Tasks<br/>/tasks"]
   DASH --> MD["Master data<br/>/master/products<br/>/master/locations<br/>/master/partners<br/>/master/warehouses"]
   DASH --> SYS["System and reports<br/>/system/users, roles<br/>/system/settings<br/>/system/audit-logs<br/>/reports/*"]
@@ -2914,6 +2978,8 @@ Sau khi đăng nhập, người dùng có vai trò `PICKER` được đưa thẳ
 | `/inventory/stock` | Tra cứu tồn theo sản phẩm / vị trí / lô | `INVENTORY_VIEW` | `GET /inventory/summary`, `/inventory/balances` | INV-01 |
 | `/inventory/transactions` | Sổ giao dịch | `INVENTORY_VIEW` | `GET /inventory/transactions` | INV-02 |
 | `/inventory/serials` | Tra cứu serial: ô quét serial hoặc SKU (tìm trong mọi kho được xem), lọc trạng thái; bấm một dòng mở lịch sử của serial (nhận, đóng gói, giao, trả) với liên kết sang chuyến giao, phiếu trả | `INVENTORY_VIEW` | `GET /serials`, `GET /serials/{id}` | MD-03 |
+| `/inventory/lpns` | Pallet (LPN): tìm theo mã LPN, vị trí, SKU, lọc trạng thái; in loạt nhãn LPN mới; bấm một dòng xem hàng bên trong, tác vụ cất hàng đang chờ, cất hoặc chuyển nguyên pallet, in lại nhãn | `INVENTORY_VIEW` (chuyển: `INVENTORY_MOVE`) | `/lpns` | INV-01, INV-03 |
+| `/pda/lpn` | PDA: quét nhãn LPN, xem hàng và vị trí gợi ý, quét vị trí đến để cất hoặc chuyển cả pallet. Màn nhận hàng có thanh "Pallet" (quét LPN hoặc tạo pallet mới và in nhãn); danh sách cất hàng gom tác vụ theo LPN | `TASK_EXECUTE` hoặc `INVENTORY_MOVE` | `/lpns` | IN-05 |
 | `/inventory/counts`, `/[id]` | Kiểm kê: lập phiếu, theo dõi, duyệt chênh lệch | `COUNT_VIEW` | `/cycle-counts` | INV-06 |
 | `/inventory/adjustments`, `/[id]` | Phiếu điều chỉnh, duyệt | `INVENTORY_VIEW` | `/stock-adjustments` | INV-07 |
 | `/inventory/transfers`, `/new`, `/[id]` | Chuyển kho: danh sách chuyển đi / chuyển đến, form có tồn khả dụng ở kho đi, chi tiết 4 bước với liên kết đơn xuất và phiếu nhập, số đang vận chuyển và hao hụt | `INVENTORY_VIEW` (tạo: `TRANSFER_CREATE`) | `/transfers` | INV-04 |
@@ -3201,6 +3267,11 @@ erDiagram
   transfer_orders ||--o{ transfer_order_lines : "transfer_order_id"
   products ||--o{ transfer_order_lines : "product_id"
   uoms ||--o{ transfer_order_lines : "uom_id"
+  warehouses ||--o{ lpns : "warehouse_id"
+  locations ||--o{ lpns : "location_id"
+  lpns ||--o{ lpn_contents : "lpn_id"
+  products ||--o{ lpn_contents : "product_id"
+  lots ||--o{ lpn_contents : "lot_id"
   products ||--o{ serial_numbers : "product_id"
   warehouses ||--o{ serial_numbers : "warehouse_id"
   lots ||--o{ serial_numbers : "lot_id"
@@ -3225,6 +3296,7 @@ erDiagram
   products ||--o{ receipt_lines : "product_id"
   lots ||--o{ receipt_lines : "lot_id"
   locations ||--o{ receipt_lines : "location_id"
+  lpns ||--o{ receipt_lines : "lpn_id"
   warehouses ||--o{ return_orders : "warehouse_id"
   outbound_orders ||--o{ return_orders : "outbound_order_id"
   partners ||--o{ return_orders : "customer_id"
@@ -3272,6 +3344,7 @@ erDiagram
   locations ||--o{ tasks : "from_location_id"
   locations ||--o{ tasks : "to_location_id"
   reservations ||--o{ tasks : "reservation_id"
+  lpns ||--o{ tasks : "lpn_id"
   users ||--o{ tasks : "assigned_to"
   users ||--o{ api_clients : "user_id"
   api_clients ||--o{ webhooks : "client_id"
@@ -3760,6 +3833,37 @@ create table transfer_order_lines (
   constraint uq_transfer_order_lines_transfer_order_line_no unique (transfer_order_id, line_no)
 );
 
+-- lpns
+create table lpns (
+  id bigint generated always as identity primary key,
+  lpn_no varchar(30) not null unique,
+  warehouse_id bigint not null references warehouses(id),
+  location_id bigint references locations(id),
+  status varchar(20) not null,
+  version bigint not null default 0,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_lpns_warehouse_id_status on lpns (warehouse_id, status);
+create index ix_lpns_location_id on lpns (location_id);
+
+-- lpn_contents
+create table lpn_contents (
+  id bigint generated always as identity primary key,
+  lpn_id bigint not null references lpns(id),
+  product_id bigint not null references products(id),
+  lot_id bigint references lots(id),
+  qty numeric(18,3) not null check (qty > 0),
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint,
+  constraint uq_lpn_contents_lpn_product_lot unique (lpn_id, product_id, lot_id)
+);
+create index ix_lpn_contents_product_id on lpn_contents (product_id);
+
 -- Physical receiving sessions
 create table receipts (
   id bigint generated always as identity primary key,
@@ -3806,12 +3910,14 @@ create table receipt_lines (
   qty numeric(18,3) not null check (qty > 0),
   damaged_qty numeric(18,3) not null default 0,
   qc_status varchar(20) not null default 'PENDING',
+  lpn_id bigint references lpns(id),
   created_at timestamptz not null default now(),
   created_by bigint,
   updated_at timestamptz,
   updated_by bigint
 );
 create index ix_receipt_lines_receipt_id on receipt_lines (receipt_id);
+create index ix_receipt_lines_lpn_id on receipt_lines (lpn_id);
 
 -- Shipments handed to carriers
 create table shipments (
@@ -3945,6 +4051,7 @@ create table tasks (
   done_qty numeric(18,3) not null default 0,
   reservation_id bigint references reservations(id),
   parent_task_id bigint references tasks(id),
+  lpn_id bigint references lpns(id),
   ref_type varchar(30),
   ref_id bigint,
   assigned_to bigint references users(id),
@@ -3962,6 +4069,7 @@ create index ix_tasks_assigned_to_status on tasks (assigned_to, status);
 create index ix_tasks_ref_type_ref_id on tasks (ref_type, ref_id);
 create index ix_tasks_reservation_id on tasks (reservation_id);
 create index ix_tasks_parent_task_id on tasks (parent_task_id);
+create index ix_tasks_lpn_id on tasks (lpn_id);
 
 -- Inspection result and disposition per part of a return line
 create table return_line_results (
@@ -4258,7 +4366,7 @@ create index ix_audit_logs_created_at_desc on audit_logs (created_at desc);
 | 2 | ~~API key tích hợp~~ | **Đã xong**: refresh token ở 0.21 (mục 8.19); `api_clients`, `webhooks`, `webhook_deliveries` ở 0.23; giới hạn tần suất gọi cho mỗi client ở 0.24 (mục 8.23) |
 | 3 | ~~Cấu hình vị trí soạn hàng cố định~~ | Đã làm ở 0.13: bảng `pick_faces`, dùng cho luật cất hàng `FIXED_LOCATION` (mục 8.4, 8.11) |
 | 4 | ~~Quản lý serial từng sản phẩm~~ | **Đã xong** ở bản 0.26 (mục 8.25). Còn có thể làm thêm: kiểm kê theo serial, serial trên phiếu giao và webhook |
-| 5 | Quản lý pallet / LPN | Chưa có bảng riêng |
+| 5 | ~~Quản lý pallet / LPN~~ | **Đã xong** ở bản 0.27 (mục 8.26): nhận vào pallet, cất và chuyển nguyên pallet. Còn có thể làm thêm: gộp / tách pallet, kiểm kê theo LPN, SSCC-18 |
 | 6 | Phân loại ABC dùng cho gợi ý vị trí | **Đã xong** ở bản 0.11: bảng `product_abc`, job đêm, ghi đè (mục 8.4) |
 | 7 | Chạy thử script DDL trên PostgreSQL 15+ | **Đã xong**: Flyway chạy V1 trên PostgreSQL 16.4, Hibernate kiểm tra khớp 38 bảng |
 | 8 | Wireframe các màn hình còn lại | Mục 9 có 4 màn hình web theo 3 mẫu trang và 3 màn hình PDA; các màn hình khác dựng theo mẫu khi code |
@@ -4289,6 +4397,7 @@ create index ix_audit_logs_created_at_desc on audit_logs (created_at desc);
 | 0.18 | 12/12/2026 | Dữ liệu gốc: màn hình danh mục và đơn vị tính, đối tác, kho và khu, vị trí (sinh hàng loạt, khóa, in nhãn), lô hàng (tạm giữ, sửa ngày); sản phẩm thêm kích thước, ảnh, tồn tối đa, đơn vị quy đổi trên cùng hộp sửa; barcode không trùng giữa sản phẩm và đơn vị quy đổi. Nhập sản phẩm và vị trí từ Excel có chạy thử và báo lỗi từng dòng (mục 8.20, 7.4.2, 9.2) |
 | 0.19 | 12/12/2026 | Bổ sung hàng (TSK-04): kiểm tra định kỳ, sau phát hành đợt / đơn, sau mỗi lần soạn từ vị trí cố định và bấm tay; tính cả hàng đang mang tới; làm tròn theo thùng; nguồn FEFO ở khu lưu trữ; giữ hàng nguồn khi sinh tác vụ, trả lại khi hủy; báo thiếu khi kho không đủ; màn hình mức tồn và PDA 4 bước. Khóa cấu hình `replenish.intervalMinutes`, `replenish.roundToCase` (mục 8.11, 8.12, 8.13, 7.4.6, 9.2) |
 | 0.20 | 12/12/2026 | Chuyển kho (INV-04): bảng `transfer_orders`, `transfer_order_lines`; xác nhận sinh đơn xuất `TRANSFER`, giao sinh phiếu nhập `TRANSFER` theo lô thực xuất; trạng thái đang vận chuyển, hao hụt khi đóng phiếu nhập thiếu; hủy theo đơn xuất; phiếu nhập chuyển kho không hủy được; nhận hàng tự lấy lô khi phiếu nhập chỉ báo một lô. Tiền tố `CK` (mục 8.14, 8.21, 7.4.4, 9.2) |
+| 0.27 | 13/12/2026 | Pallet và mã LPN: bảng `lpns`, `lpn_contents`, cột `receipt_lines.lpn_id`, `tasks.lpn_id`; tạo và in nhãn LPN; nhận hàng vào pallet; cất cả pallet (hoàn tất mọi tác vụ cất hàng của LPN) hoặc chuyển nguyên pallet bằng hai lần quét; nội dung pallet tự trừ khi hàng rời vị trí bằng luồng khác; màn PDA và trang quản lý LPN; mã lỗi `LPN_NOT_FOUND`. Flyway V17 (mục 7.4.4, 8.26, 9.2) |
 | 0.26 | 13/12/2026 | Quản lý serial: bảng `serial_numbers`, `serial_events`; quét serial khi nhận hàng, đóng gói, khách trả hàng (kiểm tra theo đơn gốc), chia serial khi kiểm tra hàng trả; giao hàng chuyển serial sang `SHIPPED`; hủy dòng nhận, bỏ hàng khỏi thùng, hủy đơn trả serial về trạng thái trước; trang tra cứu serial và lịch sử; mã lỗi `SERIAL_*`. Flyway V16 (mục 7.4.4, 8.25, 9.2) |
 | 0.25 | 13/12/2026 | Soạn gộp rồi chia (batch picking): đợt soạn có cách soạn `DISCRETE` / `BATCH`; đợt gộp sinh tác vụ cha cho mỗi vị trí, sản phẩm, lô và giữ tác vụ con theo đơn; xác nhận và báo thiếu chia theo ưu tiên đơn; hủy đơn thu nhỏ tác vụ gộp, hủy tác vụ gộp thì tách; trạm chia hàng theo ô, đóng gói chỉ nhận phần đã chia; danh sách soạn in theo tác vụ gộp. Cột mới `waves.pick_method`, `outbound_orders.sort_slot`, `outbound_order_lines.sorted_qty`, `tasks.parent_task_id`. Flyway V15 (mục 7.4.5, 8.6, 8.24, 9.2) |
 | 0.24 | 13/12/2026 | Giới hạn tần suất gọi API tích hợp cho mỗi client: cửa sổ trượt một phút đếm trên Redis, giới hạn riêng `api_clients.rate_limit_per_minute` hoặc cấu hình `integration.rateLimitPerMinute` (mặc định 600); header `X-RateLimit-*`, 429 `RATE_LIMITED` kèm `Retry-After`. Flyway V14 (mục 7.4.9, 8.12, 8.23) |

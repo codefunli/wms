@@ -17,7 +17,7 @@ export type OrderSummary = {
 export type ReceiptLine = {
   id: number; orderLineId: number; productId: number; sku: string; productName: string; lotId?: number; lotNo?: string;
   expiryDate?: string; locationId: number; locationCode: string; qty: number; damagedQty: number; qcStatus: string;
-  scannedAt?: string; scannedBy?: string; serials: string[];
+  scannedAt?: string; scannedBy?: string; serials: string[]; lpnId?: number | null; lpnNo?: string | null;
 };
 export type Receipt = {
   id: number; receiptNo: string; inboundOrderId: number; orderNo: string; warehouseId: number; dockLocationId: number;
@@ -38,6 +38,8 @@ export type Task = {
   parentTaskId?: number | null;
   /** Set on a batch pick: how many orders it serves. */
   batchOrders?: number | null;
+  /** Set on putaway tasks of goods received into an LPN. */
+  lpnId?: number | null; lpnNo?: string | null;
 };
 export type Resolved = {
   productId: number; sku: string; name: string; uomId: number; uomCode: string; baseUomCode: string; factor: number;
@@ -339,3 +341,18 @@ export type SerialEvent = {
   refId?: number | null; refNo?: string | null; at: string; by?: string | null;
 };
 export type SerialDetail = { serial: SerialRow; packageNo?: string | null; receiptNo?: string | null; returnNo?: string | null; events: SerialEvent[] };
+
+export type LpnContent = {
+  productId: number; sku: string; productName: string; uomCode?: string | null; lotId?: number | null; lotNo?: string | null;
+  expiryDate?: string | null; qty: number;
+};
+export type Lpn = {
+  id: number; lpnNo: string; warehouseId: number; warehouseCode: string; locationId?: number | null; locationCode?: string | null;
+  status: "NEW" | "ACTIVE" | "EMPTY"; totalQty: number; contents: LpnContent[];
+  putaway: { taskId: number; taskNo: string; status: string; qty: number; suggestedLocationCode?: string | null }[];
+  receiving: boolean; createdAt: string; updatedAt?: string | null; version: number;
+};
+export type LpnRow = {
+  id: number; lpnNo: string; locationCode?: string | null; status: string; productCount: number; totalQty: number;
+  firstSku?: string | null; updatedAt: string;
+};

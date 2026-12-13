@@ -461,6 +461,37 @@ create table transfer_order_lines (
   constraint uq_transfer_order_lines_transfer_order_line_no unique (transfer_order_id, line_no)
 );
 
+-- lpns
+create table lpns (
+  id bigint generated always as identity primary key,
+  lpn_no varchar(30) not null unique,
+  warehouse_id bigint not null references warehouses(id),
+  location_id bigint references locations(id),
+  status varchar(20) not null,
+  version bigint not null default 0,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_lpns_warehouse_id_status on lpns (warehouse_id, status);
+create index ix_lpns_location_id on lpns (location_id);
+
+-- lpn_contents
+create table lpn_contents (
+  id bigint generated always as identity primary key,
+  lpn_id bigint not null references lpns(id),
+  product_id bigint not null references products(id),
+  lot_id bigint references lots(id),
+  qty numeric(18,3) not null check (qty > 0),
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint,
+  constraint uq_lpn_contents_lpn_product_lot unique (lpn_id, product_id, lot_id)
+);
+create index ix_lpn_contents_product_id on lpn_contents (product_id);
+
 -- Physical receiving sessions
 create table receipts (
   id bigint generated always as identity primary key,
@@ -507,12 +538,14 @@ create table receipt_lines (
   qty numeric(18,3) not null check (qty > 0),
   damaged_qty numeric(18,3) not null default 0,
   qc_status varchar(20) not null default 'PENDING',
+  lpn_id bigint references lpns(id),
   created_at timestamptz not null default now(),
   created_by bigint,
   updated_at timestamptz,
   updated_by bigint
 );
 create index ix_receipt_lines_receipt_id on receipt_lines (receipt_id);
+create index ix_receipt_lines_lpn_id on receipt_lines (lpn_id);
 
 -- Shipments handed to carriers
 create table shipments (
@@ -646,6 +679,7 @@ create table tasks (
   done_qty numeric(18,3) not null default 0,
   reservation_id bigint references reservations(id),
   parent_task_id bigint references tasks(id),
+  lpn_id bigint references lpns(id),
   ref_type varchar(30),
   ref_id bigint,
   assigned_to bigint references users(id),
@@ -663,6 +697,7 @@ create index ix_tasks_assigned_to_status on tasks (assigned_to, status);
 create index ix_tasks_ref_type_ref_id on tasks (ref_type, ref_id);
 create index ix_tasks_reservation_id on tasks (reservation_id);
 create index ix_tasks_parent_task_id on tasks (parent_task_id);
+create index ix_tasks_lpn_id on tasks (lpn_id);
 
 -- Inspection result and disposition per part of a return line
 create table return_line_results (

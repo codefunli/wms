@@ -31,6 +31,7 @@ const MENU: Group[] = [
     { key: "stock", href: "/inventory/stock", perm: "INVENTORY_VIEW", ready: true },
     { key: "ledger", href: "/inventory/transactions", perm: "INVENTORY_VIEW", ready: true },
     { key: "serials", href: "/inventory/serials", perm: "INVENTORY_VIEW", ready: true },
+    { key: "lpns", href: "/inventory/lpns", perm: "INVENTORY_VIEW", ready: true },
     { key: "counts", href: "/inventory/counts", perm: "COUNT_VIEW", ready: true },
     { key: "adjustments", href: "/inventory/adjustments", perm: "INVENTORY_VIEW", ready: true },
     { key: "transfers", href: "/inventory/transfers", perm: "INVENTORY_VIEW", ready: true },

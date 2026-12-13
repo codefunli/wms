@@ -70,7 +70,8 @@
     "replenishment": "Bổ sung hàng",
     "transfers": "Chuyển kho",
     "integrations": "Tích hợp",
-    "serials": "Tra cứu serial"
+    "serials": "Tra cứu serial",
+    "lpns": "Pallet (LPN)"
   },
   "login": {
     "title": "Đăng nhập",
@@ -367,7 +368,8 @@
       "move": "Chuyển vị trí",
       "replenish": "Bổ sung hàng",
       "lookup": "Tra cứu",
-      "return": "Trả hàng"
+      "return": "Trả hàng",
+      "lpn": "Pallet (LPN)"
     },
     "openReceipts": "Đang nhận dở",
     "expectedOrders": "Phiếu chờ nhận",
@@ -470,7 +472,13 @@
     "replenishDone": "Đã bổ sung vào {code}.",
     "nextReplenish": "Tác vụ bổ sung tiếp theo",
     "batchPick": "Soạn gộp cho {n} đơn: lấy tổng số, chia ở khu đóng gói",
-    "returnSerialUnknown": "Có serial hệ thống chưa từng ghi nhận (bán trước khi theo dõi hoặc qua kênh khác); vẫn nhận, cần kiểm tra kỹ."
+    "returnSerialUnknown": "Có serial hệ thống chưa từng ghi nhận (bán trước khi theo dõi hoặc qua kênh khác); vẫn nhận, cần kiểm tra kỹ.",
+    "pallet": "Pallet",
+    "palletScan": "Quét mã LPN",
+    "palletNew": "Pallet mới",
+    "palletDone": "Xong pallet",
+    "scanLpnToPutaway": "Quét LPN để cất cả pallet",
+    "palletItems": "{n} mã hàng"
   },
   "strategy": {
     "title": "Chiến lược kho",
@@ -1170,5 +1178,39 @@
       "SCRAPPED": "Hủy bỏ",
       "RETURNED_TO_VENDOR": "Trả nhà cung cấp"
     }
+  },
+  "lpn": {
+    "title": "Pallet (LPN)",
+    "pdaTitle": "Cất, chuyển pallet (LPN)",
+    "scanLpn": "Quét nhãn LPN",
+    "at": "Đang ở",
+    "other": "Quét LPN khác",
+    "stillReceiving": "Pallet thuộc phiếu nhận chưa hoàn tất; hoàn tất nhận hàng rồi mới cất.",
+    "scanPutaway": "Quét vị trí cất",
+    "scanDestination": "Quét vị trí đến",
+    "suggested": "Gợi ý",
+    "scanLocation": "Quét vị trí",
+    "movedTo": "Đã đặt {lpn} vào {location}.",
+    "printLabel": "In nhãn LPN",
+    "labelCount": "Số nhãn",
+    "printNew": "In nhãn LPN mới",
+    "searchPlaceholder": "Mã LPN, vị trí hoặc SKU",
+    "status": "Trạng thái",
+    "inUse": "Đang dùng (mới + có hàng)",
+    "location": "Vị trí",
+    "contents": "Hàng trong pallet",
+    "totalQty": "Tổng SL",
+    "updatedAt": "Cập nhật",
+    "empty": "Không có LPN nào.",
+    "products": "{n} mã hàng",
+    "product": "Sản phẩm",
+    "lot": "Lô",
+    "qty": "Số lượng",
+    "noContents": "Pallet rỗng.",
+    "putawayTasks": "Tác vụ cất hàng đang chờ",
+    "putawayTo": "Cất vào vị trí",
+    "moveTo": "Chuyển tới vị trí",
+    "putaway": "Cất cả pallet",
+    "move": "Chuyển cả pallet"
   }
 }

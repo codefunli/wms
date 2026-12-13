@@ -76,13 +76,14 @@ public final class InboundDtos {
                               LocalDate mfgDate,
                               LocalDate expiryDate,
                               @DecimalMin("0") BigDecimal damagedQty,
-                              @Size(max = 500) List<@Size(max = 64) String> serials) {
+                              @Size(max = 500) List<@Size(max = 64) String> serials,
+                              @Size(max = 30) String lpnCode) {
     }
 
     public record ReceiptLineView(Long id, Long orderLineId, Long productId, String sku, String productName, Long lotId,
                                   String lotNo, LocalDate expiryDate, Long locationId, String locationCode,
                                   BigDecimal qty, BigDecimal damagedQty, QcStatus qcStatus, Instant scannedAt,
-                                  String scannedBy, List<String> serials) {
+                                  String scannedBy, List<String> serials, Long lpnId, String lpnNo) {
     }
 
     public record ReceiptView(Long id, String receiptNo, Long inboundOrderId, String orderNo, Long warehouseId,

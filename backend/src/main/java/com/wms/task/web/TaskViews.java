@@ -34,6 +34,7 @@ public class TaskViews {
                 "select id, code from locations where id in (%s)", 1);
         Map<Long, String[]> users = lookup(tasks.stream().map(WarehouseTask::getAssignedTo),
                 "select id, coalesce(full_name, username) from users where id in (%s)", 1);
+        Map<Long, String[]> lpnNos = lookup(tasks.stream().map(WarehouseTask::getLpnId), "select id, lpn_no from lpns where id in (%s)", 1);
         Map<Long, Integer> batch = new HashMap<>();
         List<Long> ids = tasks.stream().map(WarehouseTask::getId).toList();
         if (!ids.isEmpty()) {
@@ -53,7 +54,8 @@ public class TaskViews {
                     locs.getOrDefault(t.getFromLocationId(), none)[0], t.getToLocationId(),
                     locs.getOrDefault(t.getToLocationId(), none)[0], t.getQty(), t.getDoneQty(), t.getRefType(),
                     t.getRefId(), t.getAssignedTo(), users.getOrDefault(t.getAssignedTo(), none)[0], t.getStartedAt(),
-                    t.getCompletedAt(), t.getVersion(), t.getParentTaskId(), batch.get(t.getId()));
+                    t.getCompletedAt(), t.getVersion(), t.getParentTaskId(), batch.get(t.getId()), t.getLpnId(),
+                    lpnNos.getOrDefault(t.getLpnId(), none)[0]);
         }).toList();
     }
 

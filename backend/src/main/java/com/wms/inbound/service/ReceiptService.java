@@ -27,6 +27,7 @@ import com.wms.inventory.domain.StockStatus;
 import com.wms.inventory.domain.TxnType;
 import com.wms.inventory.service.DocRef;
 import com.wms.inventory.service.InventoryService;
+import com.wms.inventory.service.LpnService;
 import com.wms.inventory.service.SerialService;
 import com.wms.inventory.service.StockKey;
 import com.wms.masterdata.domain.Location;
@@ -98,14 +99,16 @@ public class ReceiptService {
     private final JdbcTemplate jdbc;
     private final Messages messages;
     private final SerialService serials;
+    private final LpnService lpns;
 
     public ReceiptService(ReceiptRepository receipts, ReceiptLineRepository receiptLines,
                           InboundOrderLineRepository orderLines, InboundOrderService orders, ProductRepository products,
                           LocationRepository locations, ZoneRepository zones, LotRepository lots,
                           UomConversionService conversion, InventoryService inventory, TaskService tasks,
                           SettingsService settings, DocumentNumberService numbers, JdbcTemplate jdbc, Messages messages,
-            ApplicationEventPublisher events, SerialService serials) {
+            ApplicationEventPublisher events, SerialService serials, LpnService lpns) {
         this.events = events;
+        this.lpns = lpns;
         this.serials = serials;
         this.receipts = receipts;
         this.receiptLines = receiptLines;
@@ -243,6 +246,9 @@ public class ReceiptService {
         rl.setQty(qty);
         rl.setDamagedQty(damaged);
         rl.setQcStatus(needsQc ? QcStatus.PENDING : QcStatus.PASSED);
+        if (Specs.trimToNull(req.lpnCode()) != null) {
+            rl.setLpnId(lpns.receiveInto(req.lpnCode(), r.getWarehouseId(), r.getDockLocationId(), p.getId(), rl.getLotId(), qty));
+        }
         rl = receiptLines.saveAndFlush(rl);
         serials.receive(p, r.getWarehouseId(), rl.getLotId(), r.getId(), rl.getId(), r.getReceiptNo(), serialNos);
 
@@ -283,6 +289,9 @@ public class ReceiptService {
         InboundOrderLine line = orderLines.findById(rl.getInboundOrderLineId()).orElseThrow();
         line.setReceivedQty(line.getReceivedQty().subtract(rl.getQty()));
         serials.reverseReceipt(r.getId(), rl.getId(), r.getReceiptNo());
+        if (rl.getLpnId() != null) {
+            lpns.takeOut(rl.getLpnId(), rl.getProductId(), rl.getLotId(), rl.getQty());
+        }
         receiptLines.delete(rl);
         receiptLines.flush();
         // Back to CONFIRMED when nothing at all is left received on the order
@@ -329,13 +338,18 @@ public class ReceiptService {
         List<Long> taskIds = new ArrayList<>();
         for (ReceiptLine rl : lines(r.getId())) {
             BigDecimal good = rl.getQty().subtract(rl.getDamagedQty());
+            // Tasks of goods received into an LPN carry it: scanning the LPN puts them all away at once
             if (good.signum() > 0) {
-                taskIds.add(tasks.createPutaway(r.getWarehouseId(), rl.getProductId(), rl.getLotId(),
-                        goodStatus(rl.getQcStatus()), rl.getLocationId(), good, TASK_REF, rl.getId()).getId());
+                var t = tasks.createPutaway(r.getWarehouseId(), rl.getProductId(), rl.getLotId(),
+                        goodStatus(rl.getQcStatus()), rl.getLocationId(), good, TASK_REF, rl.getId());
+                t.setLpnId(rl.getLpnId());
+                taskIds.add(t.getId());
             }
             if (rl.getDamagedQty().signum() > 0) {
-                taskIds.add(tasks.createPutaway(r.getWarehouseId(), rl.getProductId(), rl.getLotId(),
-                        StockStatus.DAMAGED, rl.getLocationId(), rl.getDamagedQty(), TASK_REF, rl.getId()).getId());
+                var t = tasks.createPutaway(r.getWarehouseId(), rl.getProductId(), rl.getLotId(),
+                        StockStatus.DAMAGED, rl.getLocationId(), rl.getDamagedQty(), TASK_REF, rl.getId());
+                t.setLpnId(rl.getLpnId());
+                taskIds.add(t.getId());
             }
         }
         r.setStatus(ReceiptStatus.COMPLETED);
@@ -526,10 +540,12 @@ public class ReceiptService {
                 Long.class, orderId);
     }
 
-    private static ReceiptLineView lineView(ReceiptLine l, Product p, Lot lot, Location loc, String scannedBy, List<String> serialNos) {
+    private ReceiptLineView lineView(ReceiptLine l, Product p, Lot lot, Location loc, String scannedBy, List<String> serialNos) {
+        String lpnNo = l.getLpnId() == null ? null
+                : jdbc.queryForList("select lpn_no from lpns where id = ?", String.class, l.getLpnId()).stream().findFirst().orElse(null);
         return new ReceiptLineView(l.getId(), l.getInboundOrderLineId(), p.getId(), p.getSku(), p.getName(),
                 l.getLotId(), lot == null ? null : lot.getLotNo(), lot == null ? null : lot.getExpiryDate(),
                 loc.getId(), loc.getCode(), l.getQty(), l.getDamagedQty(), l.getQcStatus(), l.getCreatedAt(), scannedBy,
-                serialNos);
+                serialNos, l.getLpnId(), lpnNo);
     }
 }

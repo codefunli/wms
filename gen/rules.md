@@ -841,3 +841,30 @@ Sản phẩm bật `track_serial` (điện thoại, laptop, đồ điện máy c
 **Lịch sử:** mọi thay đổi ghi một dòng `serial_events` (sự kiện, trạng thái trước và sau, kho, chứng từ, người làm, thời điểm); bảng chỉ INSERT, trừ khi xóa dòng nhận một serial mới (serial đó coi như chưa từng có). Trang tra cứu serial (`/inventory/serials`) cho biết đơn vị đang ở đâu, đã giao theo đơn nào cho khách nào, phục vụ bảo hành và đổi trả.
 
 Chưa có: kiểm kê theo serial, quét serial khi soạn hàng, in serial trên phiếu giao hàng và gửi serial trong webhook `order.shipped`.
+
+### 8.26. Pallet và mã LPN
+
+LPN (license plate number) là mã dán trên một pallet hoặc thùng hàng. Nhờ LPN, nhân viên cất hoặc chuyển cả pallet bằng hai lần quét (nhãn LPN, vị trí đến) thay vì quét từng mã hàng, từng lô.
+
+**Mô hình:** `lpns` ghi pallet đang ở vị trí nào, `lpn_contents` ghi bên trong có gì (sản phẩm, lô, số lượng). Đây là **lớp theo dõi đặt trên tồn kho theo vị trí** (mục 8.1): tồn kho, giữ hàng, sổ giao dịch vẫn tính theo vị trí, sản phẩm, lô, trạng thái như cũ, nên mọi luồng hiện có chạy không đổi.
+
+| Trạng thái | Ý nghĩa |
+|---|---|
+| `NEW` | Đã tạo mã và in nhãn, chưa dùng |
+| `ACTIVE` | Đang chứa hàng, đặt tại `location_id` |
+| `EMPTY` | Hết hàng; không còn vị trí, nhãn dùng lại được cho lần nhận sau |
+
+**Nhận hàng vào pallet:** màn nhận hàng có thanh "Pallet": quét nhãn LPN in sẵn hoặc bấm "Pallet mới" (tạo mã và in nhãn). Mọi lần quét sau đó gửi `lpnCode` và cộng vào pallet. LPN phải có sẵn trong kho (`LPN_NOT_FOUND`). LPN `NEW` / `EMPTY` được đặt tại vị trí nhận; LPN đang `ACTIVE` ở vị trí khác thì không nhận thêm. Xóa dòng nhận thì số lượng rời khỏi pallet. Hoàn tất phiếu nhận: tác vụ cất hàng của các dòng trong pallet mang `tasks.lpn_id`.
+
+**Cất và chuyển nguyên pallet (`POST /lpns/{id}/move`):**
+
+| Trường hợp | Xử lý |
+|---|---|
+| Phiếu nhận của pallet chưa hoàn tất | Từ chối: hoàn tất nhận hàng trước |
+| Pallet có tác vụ cất hàng đang mở | Hoàn tất từng tác vụ tới vị trí quét, cùng kiểm tra như cất từng tác vụ (khu phù hợp trạng thái hàng, sức chứa; quản lý được bỏ qua sức chứa) |
+| Pallet không có tác vụ | Chuyển toàn bộ hàng bên trong (giao dịch `MOVE`, `ref_type` = `LPN`), giữ nguyên trạng thái tồn; vị trí đến phải nhận được trạng thái đó |
+| Có hàng trong pallet đang được giữ cho đơn xuất | Từ chối: soạn hoặc bỏ phân bổ trước, giữ hàng không đi theo pallet |
+
+**Hàng rời pallet bằng luồng khác:** soạn hàng, điều chỉnh, kiểm kê, cất từng tác vụ, chuyển lẻ… chỉ làm giảm tồn tại vị trí. Trước khi giao dịch commit, ở mỗi (vị trí, sản phẩm, lô) vừa giảm, nếu tổng trong các pallet tại đó lớn hơn tồn thực có thì phần chênh được trừ khỏi pallet, **pallet ít hàng nhất trước** (pallet đã mở). Pallet hết hàng chuyển `EMPTY`. Hàng tăng thêm tại vị trí (kiểm kê thừa, nhập lẻ) là hàng rời, không tự vào pallet.
+
+Chưa có: xuất nguyên pallet (thùng giao hàng đã có mã riêng ở mục 8.17), gộp hoặc tách pallet, LPN lồng nhau (thùng trong pallet), kiểm kê theo LPN, mã SSCC-18 cho LPN.

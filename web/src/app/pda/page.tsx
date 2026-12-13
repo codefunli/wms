@@ -96,6 +96,7 @@ export default function PdaHome() {
     { key: "count", href: "/pda/count", count: countTasks?.totalElements, ready: perms.includes("COUNT_EXECUTE") },
     { key: "return", href: "/pda/returns", count: returns, ready: perms.includes("RETURN_EDIT") },
     { key: "replenish", href: "/pda/replenish", count: replenish?.totalElements, ready: perms.includes("TASK_EXECUTE") },
+    { key: "lpn", href: "/pda/lpn", ready: perms.includes("TASK_EXECUTE") || perms.includes("INVENTORY_MOVE") },
     { key: "move", ready: false }, { key: "lookup", ready: false },
   ];
 

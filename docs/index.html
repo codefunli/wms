@@ -104,7 +104,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </tr>
 </thead><tbody><tr>
 <td><strong>Phiên bản</strong></td>
-<td>0.26</td>
+<td>0.27</td>
 </tr>
 <tr>
 <td><strong>Cập nhật</strong></td>
@@ -1128,6 +1128,11 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </tr>
 <tr>
 <td>422</td>
+<td><code>LPN_NOT_FOUND</code></td>
+<td>Mã LPN không có trong kho (chưa tạo hoặc thuộc kho khác)</td>
+</tr>
+<tr>
+<td>422</td>
 <td><code>LOT_EXPIRED</code></td>
 <td>Lô đã hết hạn, không được phân bổ</td>
 </tr>
@@ -1593,7 +1598,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <tr>
 <td>POST</td>
 <td><code>/receipts/{id}/scan</code></td>
-<td><strong>Quét nhận một mặt hàng</strong> (barcode, số lượng, lô, hạn dùng; <code>serials[]</code> một serial cho mỗi đơn vị nếu SKU quản lý serial, mục 8.25). Nhãn GS1-128 tự cung cấp lô, hạn dùng, số lượng nếu request không gửi</td>
+<td><strong>Quét nhận một mặt hàng</strong> (barcode, số lượng, lô, hạn dùng; <code>lpnCode</code> nhận vào pallet LPN, mục 8.26; <code>serials[]</code> một serial cho mỗi đơn vị nếu SKU quản lý serial, mục 8.25). Nhãn GS1-128 tự cung cấp lô, hạn dùng, số lượng nếu request không gửi</td>
 <td><code>INBOUND_RECEIVE</code></td>
 <td>IN-02, IN-03</td>
 </tr>
@@ -1752,6 +1757,41 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <td>Chi tiết một serial: phiếu nhận, thùng, phiếu trả gần nhất và toàn bộ lịch sử (<code>events[]</code>)</td>
 <td><code>INVENTORY_VIEW</code></td>
 <td>MD-03</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/lpns</code></td>
+<td>Danh sách LPN của kho: <code>warehouseId</code>, <code>q</code> (mã LPN, vị trí, SKU), <code>status</code> (mặc định bỏ LPN rỗng), <code>locationId</code>, <code>productId</code></td>
+<td><code>INVENTORY_VIEW</code></td>
+<td>INV-01</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/lpns</code></td>
+<td>Tạo <code>count</code> mã LPN mới (tối đa 200) để in nhãn trước hoặc nút &quot;Pallet mới&quot; khi nhận hàng</td>
+<td><code>INBOUND_RECEIVE</code> hoặc <code>INVENTORY_MOVE</code></td>
+<td>IN-03</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/lpns/{id}</code>, <code>/lpns/by-code?warehouseId=&amp;code=</code></td>
+<td>Một LPN: vị trí, trạng thái, hàng bên trong, tác vụ cất hàng đang chờ kèm vị trí gợi ý, cờ <code>receiving</code></td>
+<td><code>INVENTORY_VIEW</code> hoặc <code>TASK_EXECUTE</code></td>
+<td>INV-01</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/lpns/{id}/move</code></td>
+<td><strong>Cất hoặc chuyển nguyên pallet</strong> <code>{ toLocation, force }</code>: LPN có tác vụ cất hàng thì hoàn tất mọi tác vụ đó, ngược lại chuyển toàn bộ hàng bên trong</td>
+<td><code>INVENTORY_MOVE</code> hoặc <code>TASK_EXECUTE</code></td>
+<td>IN-05, INV-03</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/lpns/labels?ids=&amp;format=pdf|zpl</code></td>
+<td>In nhãn LPN (mã vạch Code 128, hàng bên trong)</td>
+<td><code>INVENTORY_VIEW</code> hoặc <code>INBOUND_RECEIVE</code></td>
+<td>IN-03</td>
 </tr>
 <tr>
 <td>POST</td>
@@ -4466,6 +4506,51 @@ RETURNING last_value;</code></pre>
 <p><strong>Kiểm tra hàng trả:</strong> dòng có serial chia thành nhiều phần (ví dụ 1 máy tốt nhập lại, 1 máy hỏng hủy) thì mỗi phần phải chỉ rõ serial của nó, số serial bằng số lượng của phần. Dòng chỉ có một phần thì mọi serial theo phần đó.</p>
 <p><strong>Lịch sử:</strong> mọi thay đổi ghi một dòng <code>serial_events</code> (sự kiện, trạng thái trước và sau, kho, chứng từ, người làm, thời điểm); bảng chỉ INSERT, trừ khi xóa dòng nhận một serial mới (serial đó coi như chưa từng có). Trang tra cứu serial (<code>/inventory/serials</code>) cho biết đơn vị đang ở đâu, đã giao theo đơn nào cho khách nào, phục vụ bảo hành và đổi trả.</p>
 <p>Chưa có: kiểm kê theo serial, quét serial khi soạn hàng, in serial trên phiếu giao hàng và gửi serial trong webhook <code>order.shipped</code>.</p>
+<h3 id="826-pallet-va-ma-lpn">8.26. Pallet và mã LPN</h3>
+<p>LPN (license plate number) là mã dán trên một pallet hoặc thùng hàng. Nhờ LPN, nhân viên cất hoặc chuyển cả pallet bằng hai lần quét (nhãn LPN, vị trí đến) thay vì quét từng mã hàng, từng lô.</p>
+<p><strong>Mô hình:</strong> <code>lpns</code> ghi pallet đang ở vị trí nào, <code>lpn_contents</code> ghi bên trong có gì (sản phẩm, lô, số lượng). Đây là <strong>lớp theo dõi đặt trên tồn kho theo vị trí</strong> (mục 8.1): tồn kho, giữ hàng, sổ giao dịch vẫn tính theo vị trí, sản phẩm, lô, trạng thái như cũ, nên mọi luồng hiện có chạy không đổi.</p>
+<div class="tw"><table class="stack"><thead><tr>
+<th>Trạng thái</th>
+<th>Ý nghĩa</th>
+</tr>
+</thead><tbody><tr>
+<td><code>NEW</code></td>
+<td>Đã tạo mã và in nhãn, chưa dùng</td>
+</tr>
+<tr>
+<td><code>ACTIVE</code></td>
+<td>Đang chứa hàng, đặt tại <code>location_id</code></td>
+</tr>
+<tr>
+<td><code>EMPTY</code></td>
+<td>Hết hàng; không còn vị trí, nhãn dùng lại được cho lần nhận sau</td>
+</tr>
+</tbody></table></div>
+<p><strong>Nhận hàng vào pallet:</strong> màn nhận hàng có thanh &quot;Pallet&quot;: quét nhãn LPN in sẵn hoặc bấm &quot;Pallet mới&quot; (tạo mã và in nhãn). Mọi lần quét sau đó gửi <code>lpnCode</code> và cộng vào pallet. LPN phải có sẵn trong kho (<code>LPN_NOT_FOUND</code>). LPN <code>NEW</code> / <code>EMPTY</code> được đặt tại vị trí nhận; LPN đang <code>ACTIVE</code> ở vị trí khác thì không nhận thêm. Xóa dòng nhận thì số lượng rời khỏi pallet. Hoàn tất phiếu nhận: tác vụ cất hàng của các dòng trong pallet mang <code>tasks.lpn_id</code>.</p>
+<p><strong>Cất và chuyển nguyên pallet (<code>POST /lpns/{id}/move</code>):</strong></p>
+<div class="tw"><table class="stack"><thead><tr>
+<th>Trường hợp</th>
+<th>Xử lý</th>
+</tr>
+</thead><tbody><tr>
+<td>Phiếu nhận của pallet chưa hoàn tất</td>
+<td>Từ chối: hoàn tất nhận hàng trước</td>
+</tr>
+<tr>
+<td>Pallet có tác vụ cất hàng đang mở</td>
+<td>Hoàn tất từng tác vụ tới vị trí quét, cùng kiểm tra như cất từng tác vụ (khu phù hợp trạng thái hàng, sức chứa; quản lý được bỏ qua sức chứa)</td>
+</tr>
+<tr>
+<td>Pallet không có tác vụ</td>
+<td>Chuyển toàn bộ hàng bên trong (giao dịch <code>MOVE</code>, <code>ref_type</code> = <code>LPN</code>), giữ nguyên trạng thái tồn; vị trí đến phải nhận được trạng thái đó</td>
+</tr>
+<tr>
+<td>Có hàng trong pallet đang được giữ cho đơn xuất</td>
+<td>Từ chối: soạn hoặc bỏ phân bổ trước, giữ hàng không đi theo pallet</td>
+</tr>
+</tbody></table></div>
+<p><strong>Hàng rời pallet bằng luồng khác:</strong> soạn hàng, điều chỉnh, kiểm kê, cất từng tác vụ, chuyển lẻ… chỉ làm giảm tồn tại vị trí. Trước khi giao dịch commit, ở mỗi (vị trí, sản phẩm, lô) vừa giảm, nếu tổng trong các pallet tại đó lớn hơn tồn thực có thì phần chênh được trừ khỏi pallet, <strong>pallet ít hàng nhất trước</strong> (pallet đã mở). Pallet hết hàng chuyển <code>EMPTY</code>. Hàng tăng thêm tại vị trí (kiểm kê thừa, nhập lẻ) là hàng rời, không tự vào pallet.</p>
+<p>Chưa có: xuất nguyên pallet (thùng giao hàng đã có mã riêng ở mục 8.17), gộp hoặc tách pallet, LPN lồng nhau (thùng trong pallet), kiểm kê theo LPN, mã SSCC-18 cho LPN.</p>
 
 <h2 id="9-thiet-ke-giao-dien">9. Thiết kế giao diện</h2>
 <h3 id="91-nguyen-tac">9.1. Nguyên tắc</h3>
@@ -4504,7 +4589,7 @@ RETURNING last_value;</code></pre>
   LOGIN -- "other roles" --&gt; DASH["/dashboard"]
   DASH --&gt; IN["Inbound&lt;br/&gt;/inbound/orders&lt;br/&gt;/inbound/receipts&lt;br/&gt;/inbound/returns"]
   DASH --&gt; OUT["Outbound&lt;br/&gt;/outbound/orders&lt;br/&gt;/outbound/waves&lt;br/&gt;/outbound/packing&lt;br/&gt;/outbound/shipments"]
-  DASH --&gt; INV["Inventory&lt;br/&gt;/inventory/stock&lt;br/&gt;/inventory/transactions&lt;br/&gt;/inventory/serials&lt;br/&gt;/inventory/counts&lt;br/&gt;/inventory/adjustments&lt;br/&gt;/inventory/transfers"]
+  DASH --&gt; INV["Inventory&lt;br/&gt;/inventory/stock&lt;br/&gt;/inventory/transactions&lt;br/&gt;/inventory/serials&lt;br/&gt;/inventory/lpns&lt;br/&gt;/inventory/counts&lt;br/&gt;/inventory/adjustments&lt;br/&gt;/inventory/transfers"]
   DASH --&gt; TSK["Tasks&lt;br/&gt;/tasks"]
   DASH --&gt; MD["Master data&lt;br/&gt;/master/products&lt;br/&gt;/master/locations&lt;br/&gt;/master/partners&lt;br/&gt;/master/warehouses"]
   DASH --&gt; SYS["System and reports&lt;br/&gt;/system/users, roles&lt;br/&gt;/system/settings&lt;br/&gt;/system/audit-logs&lt;br/&gt;/reports/*"]
@@ -4624,6 +4709,20 @@ RETURNING last_value;</code></pre>
 <td><code>INVENTORY_VIEW</code></td>
 <td><code>GET /serials</code>, <code>GET /serials/{id}</code></td>
 <td>MD-03</td>
+</tr>
+<tr>
+<td><code>/inventory/lpns</code></td>
+<td>Pallet (LPN): tìm theo mã LPN, vị trí, SKU, lọc trạng thái; in loạt nhãn LPN mới; bấm một dòng xem hàng bên trong, tác vụ cất hàng đang chờ, cất hoặc chuyển nguyên pallet, in lại nhãn</td>
+<td><code>INVENTORY_VIEW</code> (chuyển: <code>INVENTORY_MOVE</code>)</td>
+<td><code>/lpns</code></td>
+<td>INV-01, INV-03</td>
+</tr>
+<tr>
+<td><code>/pda/lpn</code></td>
+<td>PDA: quét nhãn LPN, xem hàng và vị trí gợi ý, quét vị trí đến để cất hoặc chuyển cả pallet. Màn nhận hàng có thanh &quot;Pallet&quot; (quét LPN hoặc tạo pallet mới và in nhãn); danh sách cất hàng gom tác vụ theo LPN</td>
+<td><code>TASK_EXECUTE</code> hoặc <code>INVENTORY_MOVE</code></td>
+<td><code>/lpns</code></td>
+<td>IN-05</td>
 </tr>
 <tr>
 <td><code>/inventory/counts</code>, <code>/[id]</code></td>
@@ -5145,8 +5244,8 @@ RETURNING last_value;</code></pre>
 </tr>
 <tr>
 <td>5</td>
-<td>Quản lý pallet / LPN</td>
-<td>Chưa có bảng riêng</td>
+<td><del>Quản lý pallet / LPN</del></td>
+<td><strong>Đã xong</strong> ở bản 0.27 (mục 8.26): nhận vào pallet, cất và chuyển nguyên pallet. Còn có thể làm thêm: gộp / tách pallet, kiểm kê theo LPN, SSCC-18</td>
 </tr>
 <tr>
 <td>6</td>
@@ -5279,6 +5378,11 @@ RETURNING last_value;</code></pre>
 <td>0.20</td>
 <td>12/12/2026</td>
 <td>Chuyển kho (INV-04): bảng <code>transfer_orders</code>, <code>transfer_order_lines</code>; xác nhận sinh đơn xuất <code>TRANSFER</code>, giao sinh phiếu nhập <code>TRANSFER</code> theo lô thực xuất; trạng thái đang vận chuyển, hao hụt khi đóng phiếu nhập thiếu; hủy theo đơn xuất; phiếu nhập chuyển kho không hủy được; nhận hàng tự lấy lô khi phiếu nhập chỉ báo một lô. Tiền tố <code>CK</code> (mục 8.14, 8.21, 7.4.4, 9.2)</td>
+</tr>
+<tr>
+<td>0.27</td>
+<td>13/12/2026</td>
+<td>Pallet và mã LPN: bảng <code>lpns</code>, <code>lpn_contents</code>, cột <code>receipt_lines.lpn_id</code>, <code>tasks.lpn_id</code>; tạo và in nhãn LPN; nhận hàng vào pallet; cất cả pallet (hoàn tất mọi tác vụ cất hàng của LPN) hoặc chuyển nguyên pallet bằng hai lần quét; nội dung pallet tự trừ khi hàng rời vị trí bằng luồng khác; màn PDA và trang quản lý LPN; mã lỗi <code>LPN_NOT_FOUND</code>. Flyway V17 (mục 7.4.4, 8.26, 9.2)</td>
 </tr>
 <tr>
 <td>0.26</td>
@@ -5542,6 +5646,17 @@ product_id|bigint|NN FK:products|
 uom_id|bigint|NN FK:uoms|
 qty|numeric(18,3)|NN|Số lượng theo đơn vị trên chứng từ|check (qty > 0)`,{u:[['transfer_order_id','line_no']]});
 
+t('lpns','inv','Pallet hoặc thùng có mã LPN (license plate): di chuyển cả khối bằng một lần quét.',`
+lpn_no|varchar(30)|NN UQ|Mã in trên nhãn, LP-yyyyMMdd-nnnn
+warehouse_id|bigint|NN FK:warehouses|
+location_id|bigint|FK:locations|Vị trí đang đặt; NULL khi chưa dùng hoặc đã rỗng
+status|varchar(20)|NN|NEW (đã in nhãn, chưa dùng), ACTIVE (đang chứa hàng), EMPTY
+version|bigint|NN|@Version (optimistic lock)|default 0`,{i:['warehouse_id, status','location_id']});
+t('lpn_contents','inv','Hàng trong một LPN theo sản phẩm, lô; là lớp theo dõi bên trên tồn theo vị trí.',`
+lpn_id|bigint|NN FK:lpns|
+product_id|bigint|NN FK:products|
+lot_id|bigint|FK:lots|
+qty|numeric(18,3)|NN|Theo đơn vị cơ sở|check (qty > 0)`,{u:[['lpn_id','product_id','lot_id']],i:['product_id']});
 t('serial_numbers','inv','Số serial của từng đơn vị hàng (sản phẩm bật track_serial): ghi nhận khi nhận, đóng gói, giao và trả.',`
 product_id|bigint|NN FK:products|
 serial_no|varchar(64)|NN|Viết hoa, bỏ khoảng trắng hai đầu
@@ -5602,7 +5717,8 @@ lot_id|bigint|FK:lots|Tạo hoặc tìm lô khi nhận
 location_id|bigint|NN FK:locations|Vị trí đặt hàng tạm
 qty|numeric(18,3)|NN|Theo đơn vị cơ sở|check (qty > 0)
 damaged_qty|numeric(18,3)|NN||default 0
-qc_status|varchar(20)|NN|PENDING, PASSED, FAILED, QUARANTINE|default 'PENDING'`,{i:['receipt_id']});
+qc_status|varchar(20)|NN|PENDING, PASSED, FAILED, QUARANTINE|default 'PENDING'
+lpn_id|bigint|FK:lpns|Pallet / thùng LPN nhận hàng vào`,{i:['receipt_id','lpn_id']});
 t('return_orders','in','Khách trả hàng (RMA).',`
 return_no|varchar(30)|NN UQ|
 warehouse_id|bigint|NN FK:warehouses|
@@ -5733,13 +5849,14 @@ qty|numeric(18,3)|NN|
 done_qty|numeric(18,3)|NN||default 0
 reservation_id|bigint|FK:reservations|Với task PICK
 parent_task_id|bigint|FK:tasks|Tác vụ soạn gộp chứa tác vụ này; tác vụ con không giao riêng
+lpn_id|bigint|FK:lpns|Tác vụ cất hàng của một LPN: quét LPN thì làm cùng lúc mọi tác vụ của nó
 ref_type|varchar(30)||RECEIPT, OUTBOUND, WAVE, COUNT
 ref_id|bigint||
 assigned_to|bigint|FK:users|
 started_at|timestamptz||
 completed_at|timestamptz||
 stock_status|varchar(20)||AVAILABLE, QUARANTINE, DAMAGED, HOLD — trạng thái tồn của hàng cần chuyển
-version|bigint|NN|@Version (optimistic lock)|default 0`,{i:['warehouse_id, status, task_type','assigned_to, status','ref_type, ref_id','reservation_id','parent_task_id']});
+version|bigint|NN|@Version (optimistic lock)|default 0`,{i:['warehouse_id, status, task_type','assigned_to, status','ref_type, ref_id','reservation_id','parent_task_id','lpn_id']});
 t('users','sys','Tài khoản người dùng.',`
 username|varchar(50)|NN UQ|
 password_hash|varchar(255)|NN|BCrypt
@@ -5851,7 +5968,7 @@ for(const x of T)for(const c of x.c){const d=fkOf(c);if(!d||d===x.n)continue;con
 const nFk=T.reduce((a,x)=>a+x.c.filter(c=>fkOf(c)).length,0);
 const esc=s=>String(s).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const aid=n=>'t-'+n.replace(/_/g,'-');
-document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.26</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>175</b>dòng endpoint</span>`;
+document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.27</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>180</b>dòng endpoint</span>`;
 
 /* ---------- diagram ---------- */
 const CW=240,BW=190,BH=30,GAP=12,X0=20,Y0=58;const pos={};

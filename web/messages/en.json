@@ -70,7 +70,8 @@
     "replenishment": "Replenishment",
     "transfers": "Transfers",
     "integrations": "Integration",
-    "serials": "Serial lookup"
+    "serials": "Serial lookup",
+    "lpns": "Pallets (LPN)"
   },
   "login": {
     "title": "Sign in",
@@ -367,7 +368,8 @@
       "move": "Move stock",
       "replenish": "Replenish",
       "lookup": "Lookup",
-      "return": "Returns"
+      "return": "Returns",
+      "lpn": "Pallets (LPN)"
     },
     "openReceipts": "Open receipts",
     "expectedOrders": "Expected orders",
@@ -470,7 +472,13 @@
     "replenishDone": "Replenished {code}.",
     "nextReplenish": "Next replenishment",
     "batchPick": "Batch pick for {n} orders: pick the total, sort at packing",
-    "returnSerialUnknown": "A serial the system has never seen (sold before tracking or through another channel); received anyway, check it carefully."
+    "returnSerialUnknown": "A serial the system has never seen (sold before tracking or through another channel); received anyway, check it carefully.",
+    "pallet": "Pallet",
+    "palletScan": "Scan LPN",
+    "palletNew": "New pallet",
+    "palletDone": "Pallet done",
+    "scanLpnToPutaway": "Scan an LPN to put the whole pallet away",
+    "palletItems": "{n, plural, one {# product} other {# products}}"
   },
   "strategy": {
     "title": "Warehouse strategies",
@@ -1170,5 +1178,39 @@
       "SCRAPPED": "Scrapped",
       "RETURNED_TO_VENDOR": "Returned to vendor"
     }
+  },
+  "lpn": {
+    "title": "Pallets (LPN)",
+    "pdaTitle": "Put away / move pallet (LPN)",
+    "scanLpn": "Scan LPN label",
+    "at": "At",
+    "other": "Scan another LPN",
+    "stillReceiving": "The pallet is on a receipt still in progress; complete the receipt before putting it away.",
+    "scanPutaway": "Scan putaway bin",
+    "scanDestination": "Scan destination",
+    "suggested": "Suggested",
+    "scanLocation": "Scan location",
+    "movedTo": "{lpn} placed at {location}.",
+    "printLabel": "Print LPN label",
+    "labelCount": "Labels",
+    "printNew": "Print new LPN labels",
+    "searchPlaceholder": "LPN, location or SKU",
+    "status": "Status",
+    "inUse": "In use (new + holding goods)",
+    "location": "Location",
+    "contents": "Contents",
+    "totalQty": "Total qty",
+    "updatedAt": "Updated",
+    "empty": "No LPNs.",
+    "products": "{n, plural, one {# product} other {# products}}",
+    "product": "Product",
+    "lot": "Lot",
+    "qty": "Quantity",
+    "noContents": "The pallet is empty.",
+    "putawayTasks": "Open putaway tasks",
+    "putawayTo": "Put away to",
+    "moveTo": "Move to",
+    "putaway": "Put whole pallet away",
+    "move": "Move whole pallet"
   }
 }

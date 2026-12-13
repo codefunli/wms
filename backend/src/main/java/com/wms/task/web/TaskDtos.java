@@ -21,7 +21,7 @@ public final class TaskDtos {
                            Long fromLocationId, String fromLocationCode, Long toLocationId, String toLocationCode,
                            BigDecimal qty, BigDecimal doneQty, String refType, Long refId, Long assignedTo,
                            String assignedToName, Instant startedAt, Instant completedAt, Long version,
-                           Long parentTaskId, Integer batchOrders) {
+                           Long parentTaskId, Integer batchOrders, Long lpnId, String lpnNo) {
     }
 
     /**

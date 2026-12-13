@@ -24,6 +24,7 @@ export function TaskTable({ tasks, actions }: { tasks: Task[]; actions?: (t: Tas
               <Td mono>
                 {k.taskNo}
                 {k.batchOrders ? <div className="font-sans text-xs text-violet-700">{t("batchOf", { n: k.batchOrders })}</div> : null}
+                {k.lpnNo ? <div className="font-mono text-xs text-sky-700">LPN {k.lpnNo}</div> : null}
               </Td>
               <Td className="max-w-64 truncate"><span className="font-mono">{k.sku}</span> · {k.productName}</Td>
               <Td>{k.lotNo ?? "—"}</Td>

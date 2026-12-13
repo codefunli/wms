@@ -39,6 +39,9 @@ public class ReceiptLine extends BaseEntity {
     @Column(name = "qc_status", nullable = false, length = 20)
     private QcStatus qcStatus;
 
+    @Column(name = "lpn_id")
+    private Long lpnId;
+
     public Long getReceiptId() {
         return receiptId;
     }
@@ -101,5 +104,13 @@ public class ReceiptLine extends BaseEntity {
 
     public void setQcStatus(QcStatus qcStatus) {
         this.qcStatus = qcStatus;
+    }
+
+    public Long getLpnId() {
+        return lpnId;
+    }
+
+    public void setLpnId(Long lpnId) {
+        this.lpnId = lpnId;
     }
 }

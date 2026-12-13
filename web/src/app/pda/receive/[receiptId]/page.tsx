@@ -3,11 +3,11 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useFormatter, useTranslations } from "next-intl";
 import Link from "next/link";
-import { use, useRef, useState } from "react";
+import { use, useEffect, useRef, useState } from "react";
 import { feedback, ScanInput, type ScanInputHandle } from "@/components/scan-input";
 import { SerialCapture } from "@/components/serial-capture";
 import { download, errorText, newIdempotencyKey, openPdf, api } from "@/lib/api";
-import type { InboundOrder, Receipt, Resolved, ScanResult } from "@/lib/types";
+import type { InboundOrder, Lpn, Receipt, Resolved, ScanResult } from "@/lib/types";
 
 type Pending = {
   resolved: Resolved; barcode: string; qty: string; damaged: string; lotNo: string; expiry: string; key: string; serials: string[];
@@ -30,6 +30,12 @@ export default function PdaReceive({ params }: { params: Promise<{ receiptId: st
   const [scanState, setScanState] = useState<"idle" | "ok" | "error">("idle");
   const [busy, setBusy] = useState(false);
   const [completed, setCompleted] = useState<number | null>(null);
+  // Pallet (LPN) the scans go into; kept until changed, per receipt, across reloads of the screen
+  const lpnKey = `wms.receive.lpn.${receiptId}`;
+  const [lpn, setLpnState] = useState("");
+  useEffect(() => { setLpnState(sessionStorage.getItem(lpnKey) ?? ""); }, [lpnKey]);
+  const [lpnInput, setLpnInput] = useState("");
+  const setLpn = (code: string) => { setLpnState(code); if (code) sessionStorage.setItem(lpnKey, code); else sessionStorage.removeItem(lpnKey); };
 
   const { data: receipt } = useQuery({ queryKey: ["receipt", Number(receiptId)], queryFn: () => api<Receipt>(`/receipts/${receiptId}`) });
   const { data: order } = useQuery({
@@ -81,6 +87,7 @@ export default function PdaReceive({ params }: { params: Promise<{ receiptId: st
           lotNo: pending.lotNo || null,
           expiryDate: pending.expiry || null,
           serials: pending.resolved.trackSerial ? pending.serials : undefined,
+          lpnCode: lpn || undefined,
         }),
       });
       feedback(true);
@@ -95,6 +102,18 @@ export default function PdaReceive({ params }: { params: Promise<{ receiptId: st
     } finally {
       setBusy(false);
       scanRef.current?.focus();
+    }
+  }
+
+  async function newPallet() {
+    if (!receipt) return;
+    try {
+      const [l] = await api<Lpn[]>("/lpns", { method: "POST", body: JSON.stringify({ warehouseId: receipt.warehouseId, count: 1 }) });
+      setLpn(l.lpnNo);
+      feedback(true);
+      openPdf(`/lpns/labels?ids=${l.id}&format=pdf`).catch(() => undefined);
+    } catch (e) {
+      fail(errorText(e, tc("error")));
     }
   }
 
@@ -147,6 +166,22 @@ export default function PdaReceive({ params }: { params: Promise<{ receiptId: st
         </div>
       ) : (
         <>
+          <div className="flex items-center gap-2 rounded-xl bg-white p-2 text-sm shadow-sm">
+            <span className="text-xs font-semibold uppercase text-slate-500">{t("pallet")}</span>
+            {lpn ? (
+              <>
+                <span className="font-mono font-semibold">{lpn}</span>
+                <button onClick={() => setLpn("")} className="ml-auto px-2 text-slate-500 underline">{t("palletDone")}</button>
+              </>
+            ) : (
+              <>
+                <form className="min-w-0 flex-1" onSubmit={(e) => { e.preventDefault(); if (lpnInput.trim()) { setLpn(lpnInput.trim().toUpperCase()); setLpnInput(""); scanRef.current?.focus(); } }}>
+                  <input value={lpnInput} onChange={(e) => setLpnInput(e.target.value)} placeholder={t("palletScan")} className="h-9 w-full rounded border border-slate-300 px-2 font-mono" />
+                </form>
+                <button onClick={newPallet} className="h-9 whitespace-nowrap rounded bg-slate-900 px-3 text-white">+ {t("palletNew")}</button>
+              </>
+            )}
+          </div>
           <ScanInput ref={scanRef} onScan={onScan} placeholder={`▮▮▮  ${t("scanBarcode")}`} disabled={busy} state={scanState} autoRefocus={!pending} />
           {message && <p className={`rounded-lg p-3 text-sm ${msgStyle[message.kind]}`}>{message.text}</p>}
 
@@ -205,6 +240,7 @@ export default function PdaReceive({ params }: { params: Promise<{ receiptId: st
                   {l.lotNo && <span className="text-slate-500"> · {l.lotNo}</span>}
                   {l.damagedQty > 0 && <span className="text-red-600"> · {t("damaged")} {format.number(l.damagedQty, "qty")}</span>}
                   {l.qcStatus === "PENDING" && <span className="ml-1 rounded bg-amber-100 px-1 text-xs text-amber-800">QC</span>}
+                  {l.lpnNo && <span className="ml-1 rounded bg-sky-100 px-1 font-mono text-xs text-sky-800">{l.lpnNo}</span>}
                   {l.serials.length > 0 && <span className="block font-mono text-xs text-slate-500">SN: {l.serials.join(", ")}</span>}
                 </span>
                 {!closed && <button onClick={() => undo(l.id)} className="px-2 text-slate-400">↶</button>}

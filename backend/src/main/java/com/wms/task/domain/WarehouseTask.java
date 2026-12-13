@@ -58,6 +58,9 @@ public class WarehouseTask extends BaseEntity {
     @Column(name = "parent_task_id")
     private Long parentTaskId;
 
+    @Column(name = "lpn_id")
+    private Long lpnId;
+
     @Column(name = "ref_type", length = 30)
     private String refType;
 
@@ -183,6 +186,14 @@ public class WarehouseTask extends BaseEntity {
 
     public void setParentTaskId(Long parentTaskId) {
         this.parentTaskId = parentTaskId;
+    }
+
+    public Long getLpnId() {
+        return lpnId;
+    }
+
+    public void setLpnId(Long lpnId) {
+        this.lpnId = lpnId;
     }
 
     public String getRefType() {

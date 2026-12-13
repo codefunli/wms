@@ -335,6 +335,17 @@ product_id|bigint|NN FK:products|
 uom_id|bigint|NN FK:uoms|
 qty|numeric(18,3)|NN|Số lượng theo đơn vị trên chứng từ|check (qty > 0)`,{u:[['transfer_order_id','line_no']]});
 
+t('lpns','inv','Pallet hoặc thùng có mã LPN (license plate): di chuyển cả khối bằng một lần quét.',`
+lpn_no|varchar(30)|NN UQ|Mã in trên nhãn, LP-yyyyMMdd-nnnn
+warehouse_id|bigint|NN FK:warehouses|
+location_id|bigint|FK:locations|Vị trí đang đặt; NULL khi chưa dùng hoặc đã rỗng
+status|varchar(20)|NN|NEW (đã in nhãn, chưa dùng), ACTIVE (đang chứa hàng), EMPTY
+version|bigint|NN|@Version (optimistic lock)|default 0`,{i:['warehouse_id, status','location_id']});
+t('lpn_contents','inv','Hàng trong một LPN theo sản phẩm, lô; là lớp theo dõi bên trên tồn theo vị trí.',`
+lpn_id|bigint|NN FK:lpns|
+product_id|bigint|NN FK:products|
+lot_id|bigint|FK:lots|
+qty|numeric(18,3)|NN|Theo đơn vị cơ sở|check (qty > 0)`,{u:[['lpn_id','product_id','lot_id']],i:['product_id']});
 t('serial_numbers','inv','Số serial của từng đơn vị hàng (sản phẩm bật track_serial): ghi nhận khi nhận, đóng gói, giao và trả.',`
 product_id|bigint|NN FK:products|
 serial_no|varchar(64)|NN|Viết hoa, bỏ khoảng trắng hai đầu
@@ -395,7 +406,8 @@ lot_id|bigint|FK:lots|Tạo hoặc tìm lô khi nhận
 location_id|bigint|NN FK:locations|Vị trí đặt hàng tạm
 qty|numeric(18,3)|NN|Theo đơn vị cơ sở|check (qty > 0)
 damaged_qty|numeric(18,3)|NN||default 0
-qc_status|varchar(20)|NN|PENDING, PASSED, FAILED, QUARANTINE|default 'PENDING'`,{i:['receipt_id']});
+qc_status|varchar(20)|NN|PENDING, PASSED, FAILED, QUARANTINE|default 'PENDING'
+lpn_id|bigint|FK:lpns|Pallet / thùng LPN nhận hàng vào`,{i:['receipt_id','lpn_id']});
 t('return_orders','in','Khách trả hàng (RMA).',`
 return_no|varchar(30)|NN UQ|
 warehouse_id|bigint|NN FK:warehouses|
@@ -526,13 +538,14 @@ qty|numeric(18,3)|NN|
 done_qty|numeric(18,3)|NN||default 0
 reservation_id|bigint|FK:reservations|Với task PICK
 parent_task_id|bigint|FK:tasks|Tác vụ soạn gộp chứa tác vụ này; tác vụ con không giao riêng
+lpn_id|bigint|FK:lpns|Tác vụ cất hàng của một LPN: quét LPN thì làm cùng lúc mọi tác vụ của nó
 ref_type|varchar(30)||RECEIPT, OUTBOUND, WAVE, COUNT
 ref_id|bigint||
 assigned_to|bigint|FK:users|
 started_at|timestamptz||
 completed_at|timestamptz||
 stock_status|varchar(20)||AVAILABLE, QUARANTINE, DAMAGED, HOLD — trạng thái tồn của hàng cần chuyển
-version|bigint|NN|@Version (optimistic lock)|default 0`,{i:['warehouse_id, status, task_type','assigned_to, status','ref_type, ref_id','reservation_id','parent_task_id']});
+version|bigint|NN|@Version (optimistic lock)|default 0`,{i:['warehouse_id, status, task_type','assigned_to, status','ref_type, ref_id','reservation_id','parent_task_id','lpn_id']});
 t('users','sys','Tài khoản người dùng.',`
 username|varchar(50)|NN UQ|
 password_hash|varchar(255)|NN|BCrypt

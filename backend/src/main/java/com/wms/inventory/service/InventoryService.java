@@ -51,12 +51,14 @@ public class InventoryService {
     private final DocumentNumberService numbers;
     private final Messages messages;
     private final StockChangeTracker changes;
+    private final LpnTracker lpns;
 
     public InventoryService(InventoryBalanceLocks locks, InventoryTransactionRepository ledger,
                             ProductRepository products, LocationRepository locations, LotRepository lots,
                             DocumentNumberService numbers, Messages messages,
-                            StockChangeTracker changes) {
+                            StockChangeTracker changes, LpnTracker lpns) {
         this.changes = changes;
+        this.lpns = lpns;
         this.locks = locks;
         this.ledger = ledger;
         this.products = products;
@@ -83,6 +85,7 @@ public class InventoryService {
         InventoryBalance row = lockExisting(key, product, qty);
         take(row, product, qty, consumeReservation);
         changes.touched(key.warehouseId(), key.productId());
+        lpns.decreased(key);
         return record(type, key, key, null, qty, ref);
     }
 
@@ -112,6 +115,9 @@ public class InventoryService {
             dst.setQtyReserved(dst.getQtyReserved().add(qty));
         }
         changes.touched(from.warehouseId(), from.productId());
+        if (!from.locationId().equals(to.locationId())) {
+            lpns.decreased(from);
+        }
         return record(type, from, from, to, qty, ref);
     }
 
