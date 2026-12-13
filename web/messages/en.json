@@ -305,7 +305,12 @@
     "scanSerialFor": "{sku}: scan serial {n}/{total}",
     "serialTwice": "Serial {serial} was already scanned.",
     "deliveryNote": "Delivery note",
-    "pickedSerials": "Picked serials to pack"
+    "pickedSerials": "Picked serials to pack",
+    "palletBadge": "Pallet {lpn}",
+    "unpackPallet": "Unpack pallet",
+    "palletsToPack": "Whole pallets to pack",
+    "packPallet": "Pack whole pallet",
+    "scanPallet": "Scan pallet label (LPN or SSCC)"
   },
   "qc": {
     "pass": "Pass",
@@ -492,7 +497,11 @@
     "palletDrop": "Drop pallet",
     "palletSaved": "Pallet {lpn} counted",
     "palletMoved": "Pallet {lpn} was booked at {from}; moved to this bin on the books.",
-    "serialCountHint": "Scan the serial of each unit; the quantity is the number of serials scanned."
+    "serialCountHint": "Scan the serial of each unit; the quantity is the number of serials scanned.",
+    "wholePallet": "Pick whole pallet",
+    "palletHint": "Scan the pallet label in this bin. A pallet is picked whole only when it holds just what the order needs here; split it first otherwise.",
+    "scanPallet": "Scan pallet label (LPN or SSCC)",
+    "palletPicked": "Pallet {lpn} picked whole ({n} tasks); take the whole pallet to packing."
   },
   "strategy": {
     "title": "Warehouse strategies",
@@ -1257,7 +1266,8 @@
     "transferMode": "Merge / split pallet",
     "moveMode": "Move whole pallet",
     "merged": "{from} merged into {to}.",
-    "split": "{n, plural, one {# item} other {# items}} split from {from} onto {to}."
+    "split": "{n, plural, one {# item} other {# items}} split from {from} onto {to}.",
+    "pickedForOrder": "Picked whole for order {order}"
   },
   "pin": {
     "title": "Unlock PIN",

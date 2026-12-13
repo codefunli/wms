@@ -104,7 +104,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </tr>
 </thead><tbody><tr>
 <td><strong>Phiên bản</strong></td>
-<td>0.33</td>
+<td>0.34</td>
 </tr>
 <tr>
 <td><strong>Cập nhật</strong></td>
@@ -1844,7 +1844,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <tr>
 <td>GET</td>
 <td><code>/lpns/labels?ids=&amp;format=pdf|zpl</code></td>
-<td>In nhãn LPN (mã vạch Code 128, hàng bên trong)</td>
+<td>In nhãn pallet: PDF khổ A6 có mã LPN (Code 128), hàng bên trong và SSCC dạng GS1-128 <code>(00)</code> khi cấu hình mã doanh nghiệp GS1 (SSCC được cấp lúc in nếu chưa có); ZPL 100 × 50 mm</td>
 <td><code>INVENTORY_VIEW</code> hoặc <code>INBOUND_RECEIVE</code></td>
 <td>IN-03</td>
 </tr>
@@ -2110,6 +2110,13 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <td>OUT-06</td>
 </tr>
 <tr>
+<td>POST</td>
+<td><code>/outbound-orders/{id}/pallets</code></td>
+<td><strong>Đóng nguyên pallet:</strong> <code>lpnCode</code> (LPN hoặc SSCC), <code>weightKg</code>; pallet đã lấy nguyên cho đơn thành một kiện đóng sẵn, số kiện = SSCC (mục 8.26)</td>
+<td><code>OUTBOUND_PACK</code></td>
+<td>OUT-06</td>
+</tr>
+<tr>
 <td>GET</td>
 <td><code>/outbound-orders/{id}/delivery-note</code></td>
 <td><strong>Phiếu giao hàng</strong> (PDF A4): hàng đã đóng thùng theo dòng và lô, kèm serial, thùng, chuyến và mã vận đơn, ô ký giao / nhận (mục 8.8)</td>
@@ -2203,7 +2210,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <tr>
 <td>DELETE</td>
 <td><code>/packages/{id}</code></td>
-<td>Bỏ thùng rỗng</td>
+<td>Bỏ thùng rỗng, hoặc bỏ kiện pallet chưa lên chuyến (pallet về chờ đóng)</td>
 <td><code>OUTBOUND_PACK</code></td>
 <td>OUT-06</td>
 </tr>
@@ -2313,6 +2320,13 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <td><strong>Xác nhận</strong> sau khi quét vị trí, sản phẩm, lô, số lượng; làm từng phần được. Tác vụ <code>PICK</code> có <code>serialsRequired</code>: kèm <code>serials[]</code> một serial mỗi đơn vị (mục 8.25)</td>
 <td><code>TASK_EXECUTE</code></td>
 <td>TSK-03, IN-06, OUT-04</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/tasks/{id}/pick-lpn</code></td>
+<td><strong>Lấy nguyên pallet</strong> trên tác vụ <code>PICK</code>: <code>version</code>, <code>scannedLocation</code>, <code>lpnCode</code>; soạn các tác vụ của đơn tại vị trí đó phủ đúng hàng trên pallet, pallet đi theo hàng tới khu đóng gói (mục 8.26)</td>
+<td><code>TASK_EXECUTE</code></td>
+<td>OUT-04</td>
 </tr>
 <tr>
 <td>POST</td>
@@ -4013,6 +4027,18 @@ HAVING b.qty_reserved &lt;&gt; COALESCE(SUM(r.qty), 0);</code></pre>
 <td>Bắt buộc nhập cân nặng khi đóng thùng</td>
 </tr>
 <tr>
+<td><code>outbound.fullPalletFirst</code></td>
+<td>boolean</td>
+<td>true</td>
+<td>Phân bổ giữ trọn pallet một mã hàng trước (trong các lô chiến lược vẫn dùng) để lấy và giao nguyên pallet (mục 8.26)</td>
+</tr>
+<tr>
+<td><code>outbound.gs1CompanyPrefix</code></td>
+<td>text</td>
+<td>(trống)</td>
+<td>Mã doanh nghiệp GS1 6–12 chữ số; có thì cấp SSCC-18 cho LPN (mục 8.26). Chỉ có giá trị chung</td>
+</tr>
+<tr>
 <td><code>outbound.serialAtPick</code></td>
 <td>boolean</td>
 <td>true</td>
@@ -4732,6 +4758,10 @@ RETURNING last_value;</code></pre>
 <td><code>EMPTY</code></td>
 <td>Hết hàng; không còn vị trí, nhãn dùng lại được cho lần nhận sau</td>
 </tr>
+<tr>
+<td><code>SHIPPED</code></td>
+<td>Đã giao nguyên pallet; nhãn đi theo hàng, không dùng lại (nhận vào, gộp vào: <code>INVALID_STATE</code>)</td>
+</tr>
 </tbody></table></div>
 <p><strong>Nhận hàng vào pallet:</strong> màn nhận hàng có thanh &quot;Pallet&quot;: quét nhãn LPN in sẵn hoặc bấm &quot;Pallet mới&quot; (tạo mã và in nhãn). Mọi lần quét sau đó gửi <code>lpnCode</code> và cộng vào pallet. LPN phải có sẵn trong kho (<code>LPN_NOT_FOUND</code>). LPN <code>NEW</code> / <code>EMPTY</code> được đặt tại vị trí nhận; LPN đang <code>ACTIVE</code> ở vị trí khác thì không nhận thêm. Xóa dòng nhận thì số lượng rời khỏi pallet. Hoàn tất phiếu nhận: tác vụ cất hàng của các dòng trong pallet mang <code>tasks.lpn_id</code>.</p>
 <p><strong>Cất và chuyển nguyên pallet (<code>POST /lpns/{id}/move</code>):</strong></p>
@@ -4788,7 +4818,39 @@ RETURNING last_value;</code></pre>
 </tbody></table></div>
 <p>Trên PDA, màn pallet có nút <em>Gộp / tách pallet</em>: quét pallet nguồn, nhập số lấy ra cho từng mã (để trống là chuyển hết), rồi quét LPN nhận. Trang quản lý LPN có cùng chức năng trong hộp chi tiết pallet. Muốn tách rồi chuyển phần tách đi nơi khác: tách sang nhãn mới, sau đó <em>Chuyển cả pallet</em> như trên.</p>
 <p><strong>Hàng rời pallet bằng luồng khác:</strong> soạn hàng, điều chỉnh, kiểm kê, cất từng tác vụ, chuyển lẻ… chỉ làm giảm tồn tại vị trí. Trước khi giao dịch commit, ở mỗi (vị trí, sản phẩm, lô) vừa giảm, nếu tổng trong các pallet tại đó lớn hơn tồn thực có thì phần chênh được trừ khỏi pallet, <strong>pallet ít hàng nhất trước</strong> (pallet đã mở). Pallet hết hàng chuyển <code>EMPTY</code>. Hàng tăng thêm tại vị trí (kiểm kê thừa, nhập lẻ) là hàng rời, không tự vào pallet.</p>
-<p>Chưa có: xuất nguyên pallet (thùng giao hàng đã có mã riêng ở mục 8.17), LPN lồng nhau (thùng trong pallet), mã SSCC-18 cho LPN. Kiểm kê theo pallet: mục 8.10.</p>
+<p><strong>Mã SSCC-18</strong> (từ bản 0.34): khi cấu hình <code>{outbound.gs1CompanyPrefix}</code> (mã doanh nghiệp GS1, 6–12 chữ số), mỗi LPN được cấp một SSCC lúc tạo mã hoặc lần in nhãn đầu: số mở rộng <code>0</code> + mã doanh nghiệp + số tham chiếu (lấy từ sequence <code>sscc_serial_seq</code>, đủ 16 chữ số) + số kiểm tra GS1. SSCC duy nhất, lưu ở <code>lpns.sscc</code>. Mọi ô quét pallet nhận cả mã LPN lẫn SSCC (18 chữ số, dạng <code>(00)…</code> hay nhãn GS1-128 máy quét gửi lên). Không cấu hình thì không dùng SSCC.</p>
+<p><strong>Nhãn pallet</strong> (<code>GET /lpns/labels?format=pdf</code>, khổ A6 105 × 148 mm, theo kiểu nhãn logistic GS1): kho, mã LPN chữ lớn và Code 128, danh sách hàng (SKU · lô · số lượng, tối đa 7 dòng), đơn đã lấy pallet (nếu có), và khi có SSCC thì mã vạch <strong>GS1-128 <code>(00)</code> + SSCC</strong> ở cuối nhãn. ZPL vẫn là nhãn 100 × 50 mm như trước.</p>
+<p><strong>Xuất nguyên pallet</strong> (từ bản 0.34):</p>
+<div class="tw"><table class="stack"><thead><tr>
+<th>Bước</th>
+<th>Quy tắc</th>
+</tr>
+</thead><tbody><tr>
+<td>Phân bổ (<code>{outbound.fullPalletFirst}</code>, mặc định bật)</td>
+<td>Trong các lô mà chiến lược FIFO / FEFO vẫn sẽ dùng cho số cần giữ (không phá thứ tự lô), pallet <strong>một mã hàng một lô</strong>, đang <code>ACTIVE</code>, không có tác vụ cất đang mở, chưa thuộc đơn nào và <strong>không lớn hơn số còn cần</strong> được giữ trọn trước, pallet lớn trước; phần còn lại giữ như cũ. Nhờ vậy tác vụ soạn rơi đúng vào vị trí có pallet</td>
+</tr>
+<tr>
+<td>Soạn (<code>POST /tasks/{id}/pick-lpn</code>)</td>
+<td>Trên PDA, sau khi quét vị trí, bấm <em>Lấy nguyên pallet</em> rồi quét nhãn pallet (LPN hoặc SSCC). Pallet phải ở đúng vị trí đó (<code>state.lpnPickNotHere</code>), không đang nhận / chờ cất, chưa lấy cho đơn khác. Các tác vụ <code>PICK</code> đang mở của <strong>cùng đơn tại vị trí đó</strong> (tác vụ đang làm trước, không lấy tác vụ người khác đã nhận) phải phủ đủ từng sản phẩm, lô trên pallet; pallet có nhiều hơn số đơn cần thì từ chối, hướng dẫn <strong>tách pallet</strong> trước. Mỗi tác vụ được soạn phần của nó như soạn thường (giao dịch <code>PICK</code>), pallet chuyển tới khu đóng gói và ghi <code>lpns.outbound_order_id</code>. Không áp dụng cho soạn gộp và hàng có serial (soạn từng chiếc)</td>
+</tr>
+<tr>
+<td>Pallet đã lấy cho đơn</td>
+<td>Không chuyển, gộp, tách được (<code>state.lpnPicked</code>) cho tới khi giao hoặc hủy đơn</td>
+</tr>
+<tr>
+<td>Đóng gói (<code>POST /outbound-orders/{id}/pallets</code>)</td>
+<td>Bàn đóng gói liệt kê pallet chờ đóng (<code>pallets</code> trong <code>GET …/packing</code>); quét nhãn pallet hoặc bấm <em>Đóng nguyên pallet</em>: tạo <strong>một kiện</strong> <code>packages</code> có <code>lpn_id</code>, số kiện = SSCC (không có thì mã LPN), chứa đúng hàng trong pallet, đóng ngay (cân nặng tùy chọn) và in nhãn giao hàng; nhãn giao hàng của kiện SSCC in mã vạch GS1-128 <code>(00)</code>. Kiện pallet không mở lại để sửa (<code>state.palletPackage</code>); <em>Bỏ pallet ra</em> (<code>DELETE /packages/{id}</code>, khi chưa lên chuyến) trả pallet về trạng thái chờ đóng</td>
+</tr>
+<tr>
+<td>Giao (<code>POST /shipments/{id}/ship</code>)</td>
+<td>Như kiện thường; pallet chuyển <code>SHIPPED</code>, xóa nội dung, bỏ vị trí. Phiếu giao hàng ghi số kiện (SSCC) ở cột thùng</td>
+</tr>
+<tr>
+<td>Hủy đơn</td>
+<td>Pallet ở lại khu đóng gói và được trả tự do (<code>outbound_order_id</code> = null); hàng về kệ theo tác vụ <code>MOVE</code> như hàng lẻ (mục 8.9)</td>
+</tr>
+</tbody></table></div>
+<p>Chưa có: LPN lồng nhau (thùng trong pallet), lấy nguyên pallet nhiều mã hàng cho nhiều dòng của nhiều đơn. Kiểm kê theo pallet: mục 8.10.</p>
 <h3 id="827-ma-pin-mo-khoa-pda">8.27. Mã PIN mở khóa PDA</h3>
 <p>PDA dùng chung trong ca, để trên xe nâng hoặc kệ. Sau một lúc không dùng, máy phải khóa để người khác không thao tác bằng tài khoản đang mở, nhưng người dùng quay lại không phải gõ cả mật khẩu trên bàn phím nhỏ: chỉ cần mã PIN.</p>
 <p><strong>Đặt PIN:</strong> trang <code>/pda/pin</code>, hỏi lại mật khẩu hiện tại (người mượn máy đang mở không đặt được PIN). PIN gồm 4–6 chữ số, không được là một số lặp (1111) hay dãy liên tiếp tăng hoặc giảm (1234, 4321), lỗi <code>PIN_WEAK</code>. Lưu BCrypt trong <code>users.pin_hash</code>. Quên PIN thì đăng nhập bằng mật khẩu rồi đặt lại.</p>
@@ -5567,7 +5629,7 @@ RETURNING last_value;</code></pre>
 <tr>
 <td>5</td>
 <td><del>Quản lý pallet / LPN</del></td>
-<td><strong>Đã xong</strong> ở bản 0.27 (mục 8.26): nhận vào pallet, cất và chuyển nguyên pallet. Kiểm kê theo LPN xong ở bản 0.30 (mục 8.10), gộp / tách pallet ở bản 0.31. Còn có thể làm thêm: SSCC-18</td>
+<td><strong>Đã xong</strong> ở bản 0.27 (mục 8.26): nhận vào pallet, cất và chuyển nguyên pallet. Kiểm kê theo LPN xong ở bản 0.30 (mục 8.10), gộp / tách pallet ở bản 0.31, xuất nguyên pallet và SSCC-18 ở bản 0.34. Còn có thể làm thêm: LPN lồng nhau</td>
 </tr>
 <tr>
 <td>6</td>
@@ -5700,6 +5762,11 @@ RETURNING last_value;</code></pre>
 <td>0.20</td>
 <td>12/12/2026</td>
 <td>Chuyển kho (INV-04): bảng <code>transfer_orders</code>, <code>transfer_order_lines</code>; xác nhận sinh đơn xuất <code>TRANSFER</code>, giao sinh phiếu nhập <code>TRANSFER</code> theo lô thực xuất; trạng thái đang vận chuyển, hao hụt khi đóng phiếu nhập thiếu; hủy theo đơn xuất; phiếu nhập chuyển kho không hủy được; nhận hàng tự lấy lô khi phiếu nhập chỉ báo một lô. Tiền tố <code>CK</code> (mục 8.14, 8.21, 7.4.4, 9.2)</td>
+</tr>
+<tr>
+<td>0.34</td>
+<td>13/12/2026</td>
+<td>Xuất nguyên pallet: phân bổ ưu tiên giữ trọn pallet một mã hàng (<code>{outbound.fullPalletFirst}</code>), PDA <em>Lấy nguyên pallet</em> (<code>POST /tasks/{id}/pick-lpn</code>), bàn đóng gói <em>Đóng nguyên pallet</em> thành một kiện (<code>POST /outbound-orders/{id}/pallets</code>), pallet <code>SHIPPED</code> khi giao. Mã SSCC-18 cho LPN theo <code>{outbound.gs1CompanyPrefix}</code>, quét được ở mọi ô quét pallet; nhãn pallet A6 có GS1-128 <code>(00)</code>, nhãn giao hàng của kiện SSCC cũng vậy. Thêm <code>lpns.sscc</code>, <code>lpns.outbound_order_id</code>, <code>packages.lpn_id</code> (V21) (mục 8.13, 8.26)</td>
 </tr>
 <tr>
 <td>0.33</td>
@@ -6023,7 +6090,9 @@ t('lpns','inv','Pallet hoặc thùng có mã LPN (license plate): di chuyển c�
 lpn_no|varchar(30)|NN UQ|Mã in trên nhãn, LP-yyyyMMdd-nnnn
 warehouse_id|bigint|NN FK:warehouses|
 location_id|bigint|FK:locations|Vị trí đang đặt; NULL khi chưa dùng hoặc đã rỗng
-status|varchar(20)|NN|NEW (đã in nhãn, chưa dùng), ACTIVE (đang chứa hàng), EMPTY
+sscc|varchar(18)||Mã SSCC-18 (GS1), sinh khi cấu hình có mã doanh nghiệp GS1; duy nhất
+status|varchar(20)|NN|NEW (đã in nhãn, chưa dùng), ACTIVE (đang chứa hàng), EMPTY, SHIPPED (đã giao nguyên pallet)
+outbound_order_id|bigint|FK:outbound_orders|Đơn xuất đã lấy nguyên pallet này (mục 8.26)
 version|bigint|NN|@Version (optimistic lock)|default 0`,{i:['warehouse_id, status','location_id']});
 t('lpn_contents','inv','Hàng trong một LPN theo sản phẩm, lô; là lớp theo dõi bên trên tồn theo vị trí.',`
 lpn_id|bigint|NN FK:lpns|
@@ -6197,6 +6266,7 @@ t('packages','out','Thùng đã đóng gói.',`
 package_no|varchar(40)|NN UQ|Mã thùng / SSCC
 shipment_id|bigint|FK:shipments|Gán khi xếp lên chuyến
 outbound_order_id|bigint|NN FK:outbound_orders|
+lpn_id|bigint|FK:lpns|Kiện là một pallet giao nguyên (mục 8.26)
 weight_kg|numeric(10,3)||
 packed_by|bigint|FK:users|
 packed_at|timestamptz||`,{i:['outbound_order_id','shipment_id']});
@@ -6357,7 +6427,7 @@ for(const x of T)for(const c of x.c){const d=fkOf(c);if(!d||d===x.n)continue;con
 const nFk=T.reduce((a,x)=>a+x.c.filter(c=>fkOf(c)).length,0);
 const esc=s=>String(s).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const aid=n=>'t-'+n.replace(/_/g,'-');
-document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.33</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>192</b>dòng endpoint</span>`;
+document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.34</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>194</b>dòng endpoint</span>`;
 
 /* ---------- diagram ---------- */
 const CW=240,BW=190,BH=30,GAP=12,X0=20,Y0=58;const pos={};

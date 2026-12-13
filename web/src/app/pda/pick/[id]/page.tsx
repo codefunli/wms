@@ -15,6 +15,8 @@ import type { Resolved, ShortResult, Task } from "@/lib/types";
  * or the case quantity / GS1 count), 3 confirm. The server repeats every check: bin, product, lot (FEFO), qty.
  * "Short" reports that the bin holds less than expected; the system holds the rest and re-allocates elsewhere.
  * Serial-tracked goods (task.serialsRequired) need one serial scanned per unit picked (design doc 8.25).
+ * "Whole pallet" picks a pallet in the bin with one scan of its label when it holds only what the order needs
+ * here (design doc 8.26); the pallet goes to the packing area as it is.
  */
 export default function PdaPick({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -33,6 +35,8 @@ export default function PdaPick({ params }: { params: Promise<{ id: string }> })
   const [key, setKey] = useState(newIdempotencyKey);
   const [shortOpen, setShortOpen] = useState(false);
   const [shortResult, setShortResult] = useState<ShortResult | null>(null);
+  const [palletMode, setPalletMode] = useState(false);
+  const [palletDone, setPalletDone] = useState<string | null>(null);
 
   const { data: task } = useQuery({ queryKey: ["task", Number(id)], queryFn: () => api<Task>(`/tasks/${id}`) });
   const remaining = task ? task.qty - task.doneQty : 0;
@@ -124,6 +128,27 @@ export default function PdaPick({ params }: { params: Promise<{ id: string }> })
     }
   }
 
+  async function pickPallet(code: string) {
+    if (!task || !location) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const fresh = await ensureMine();
+      const r = await api<{ lpnNo: string; qty: number; taskIds: number[] }>(`/tasks/${id}/pick-lpn`, {
+        method: "POST", body: JSON.stringify({ version: fresh.version, scannedLocation: location, lpnCode: code }),
+      });
+      feedback(true);
+      setPalletMode(false);
+      setPalletDone(t("palletPicked", { lpn: r.lpnNo, n: r.taskIds.length }));
+      qc.setQueryData(["task", task.id], await api<Task>(`/tasks/${id}`));
+      await qc.invalidateQueries({ queryKey: ["tasks"] });
+    } catch (e) {
+      bad(errorText(e, tc("error")));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function nextTask() {
     try {
       const n = await api<Task | undefined>(`/tasks/next?warehouseId=${task?.warehouseId}&taskType=PICK`, { method: "POST" });
@@ -174,12 +199,25 @@ export default function PdaPick({ params }: { params: Promise<{ id: string }> })
         {lotNo && lotNo !== task.lotNo && !done && <p className="text-center text-sm text-amber-700">{t("otherLot", { lot: lotNo })}</p>}
         {step === 2 && (
           <div className="mt-2 space-y-2">
-            <ScanInput onScan={scanGoods} placeholder={`▮▮▮  ${t("scanGoods")}`} state={error ? "error" : "idle"} />
+            {palletMode ? (
+              <div className="space-y-2 rounded-lg border border-violet-300 bg-violet-50 p-2">
+                <p className="text-sm text-violet-900">{t("palletHint")}</p>
+                <ScanInput onScan={pickPallet} placeholder={`▮▮▮  ${t("scanPallet")}`} disabled={busy} state={error ? "error" : "idle"} />
+                <button onClick={() => setPalletMode(false)} className="h-10 w-full rounded-lg border border-slate-300 bg-white text-sm">{tc("cancel")}</button>
+              </div>
+            ) : (
+              <ScanInput onScan={scanGoods} placeholder={`▮▮▮  ${t("scanGoods")}`} state={error ? "error" : "idle"} />
+            )}
             <div className="flex items-center gap-2">
               <button onClick={() => setCount((c) => Math.max(0, c - 1))} className="h-12 w-12 rounded-lg border border-slate-300 bg-white text-2xl">−</button>
               <input inputMode="decimal" value={count} onChange={(e) => setCount(Number(e.target.value) || 0)} className="pda-input text-center text-2xl font-bold" />
               <button onClick={() => setCount((c) => c + 1)} className="h-12 w-12 rounded-lg border border-slate-300 bg-white text-2xl">+</button>
             </div>
+            {!palletMode && !task.batchOrders && count === 0 && (
+              <button onClick={() => { setError(null); setPalletMode(true); }} className="h-11 w-full rounded-lg border-2 border-violet-400 bg-white font-medium text-violet-800">
+                ▦ {t("wholePallet")}
+              </button>
+            )}
             {task.serialsRequired && <SerialCapture serials={serials} needed={count} onChange={setSerials} disabled={busy} />}
             <div className="grid grid-cols-3 gap-2">
               <button onClick={() => setShortOpen(true)} className="h-14 rounded-lg border-2 border-amber-500 bg-amber-50 font-medium text-amber-900">{t("short")}</button>
@@ -211,6 +249,7 @@ export default function PdaPick({ params }: { params: Promise<{ id: string }> })
       {done && (
         <div className="space-y-2 rounded-xl bg-emerald-50 p-4">
           <p className="font-semibold text-emerald-800">✓ {t("pickDone", { code: task.toLocationCode ?? "" })}</p>
+          {palletDone && <p className="text-sm text-emerald-800">{palletDone}</p>}
           <button onClick={nextTask} className="h-14 w-full rounded-xl bg-emerald-600 text-lg font-semibold text-white">{t("nextPick")}</button>
           <Link href="/pda" className="flex h-12 w-full items-center justify-center rounded-xl border border-slate-300 bg-white font-medium">{t("home")}</Link>
         </div>

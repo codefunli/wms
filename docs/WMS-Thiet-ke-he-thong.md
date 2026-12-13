@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Phiên bản** | 0.33 |
+| **Phiên bản** | 0.34 |
 | **Cập nhật** | 12/12/2026 |
 | **Công nghệ** | Backend Spring Boot 3 (Java 21) · Frontend Next.js 15 · PostgreSQL 15+ |
 | **Trạng thái** | Đang triển khai. Đã xong: thiết kế, khung dự án, dữ liệu gốc, InventoryService, nhập kho (API và giao diện web + PDA), phân loại ABC, in nhãn GS1-128, chống gửi trùng, xuất kho (phân bổ, đợt soạn, soạn hàng, đóng gói, giao hàng; giao diện web + PDA). Tiếp theo: tồn kho, kiểm kê và điều chỉnh |
@@ -1051,7 +1051,9 @@ Pallet hoặc thùng có mã LPN (license plate): di chuyển cả khối bằng
 | `lpn_no` | varchar(30) | NOT NULL, UNIQUE | Mã in trên nhãn, LP-yyyyMMdd-nnnn |
 | `warehouse_id` | bigint | NOT NULL, FK → `warehouses` |  |
 | `location_id` | bigint | FK → `locations` | Vị trí đang đặt; NULL khi chưa dùng hoặc đã rỗng |
-| `status` | varchar(20) | NOT NULL | NEW (đã in nhãn, chưa dùng), ACTIVE (đang chứa hàng), EMPTY |
+| `sscc` | varchar(18) |  | Mã SSCC-18 (GS1), sinh khi cấu hình có mã doanh nghiệp GS1; duy nhất |
+| `status` | varchar(20) | NOT NULL | NEW (đã in nhãn, chưa dùng), ACTIVE (đang chứa hàng), EMPTY, SHIPPED (đã giao nguyên pallet) |
+| `outbound_order_id` | bigint | FK → `outbound_orders` | Đơn xuất đã lấy nguyên pallet này (mục 8.26) |
 | `version` | bigint | NOT NULL; `default 0` | @Version (optimistic lock) |
 
 Index: `(warehouse_id, status)` · Index: `(location_id)`
@@ -1241,6 +1243,7 @@ Thùng đã đóng gói.
 | `package_no` | varchar(40) | NOT NULL, UNIQUE | Mã thùng / SSCC |
 | `shipment_id` | bigint | FK → `shipments` | Gán khi xếp lên chuyến |
 | `outbound_order_id` | bigint | NOT NULL, FK → `outbound_orders` |  |
+| `lpn_id` | bigint | FK → `lpns` | Kiện là một pallet giao nguyên (mục 8.26) |
 | `weight_kg` | numeric(10,3) |  |  |
 | `packed_by` | bigint | FK → `users` |  |
 | `packed_at` | timestamptz |  |  |
@@ -1737,7 +1740,7 @@ Quy tắc phân quyền, khóa tài khoản và thu hồi phiên ở mục 8.19.
 | GET | `/lpns/{id}`, `/lpns/by-code?warehouseId=&code=` | Một LPN: vị trí, trạng thái, hàng bên trong, tác vụ cất hàng đang chờ kèm vị trí gợi ý, cờ `receiving` | `INVENTORY_VIEW` hoặc `TASK_EXECUTE` | INV-01 |
 | POST | `/lpns/{id}/move` | **Cất hoặc chuyển nguyên pallet** `{ toLocation, force }`: LPN có tác vụ cất hàng thì hoàn tất mọi tác vụ đó, ngược lại chuyển toàn bộ hàng bên trong | `INVENTORY_MOVE` hoặc `TASK_EXECUTE` | IN-05, INV-03 |
 | POST | `/lpns/{id}/transfer` | **Gộp / tách pallet:** `toLpn`, `items[]` (`productId`, `lotId`, `qty`; bỏ trống = chuyển hết). Pallet nhận cùng vị trí hoặc nhãn chưa dùng; tồn kho không đổi (mục 8.26) | `INVENTORY_MOVE` hoặc `TASK_EXECUTE` | INV-03 |
-| GET | `/lpns/labels?ids=&format=pdf\|zpl` | In nhãn LPN (mã vạch Code 128, hàng bên trong) | `INVENTORY_VIEW` hoặc `INBOUND_RECEIVE` | IN-03 |
+| GET | `/lpns/labels?ids=&format=pdf\|zpl` | In nhãn pallet: PDF khổ A6 có mã LPN (Code 128), hàng bên trong và SSCC dạng GS1-128 `(00)` khi cấu hình mã doanh nghiệp GS1 (SSCC được cấp lúc in nếu chưa có); ZPL 100 × 50 mm | `INVENTORY_VIEW` hoặc `INBOUND_RECEIVE` | IN-03 |
 | POST | `/inventory/moves` | Chuyển vị trí (từ, đến, sản phẩm, lô, số lượng) | `INVENTORY_MOVE` | INV-03 |
 | POST | `/inventory/status-changes` | Đổi trạng thái tồn (ví dụ `AVAILABLE` → `QUARANTINE`) | `INVENTORY_ADJUST` | INV-05 |
 | GET | `/inventory/alerts?warehouseId=&type=&days=` | Cảnh báo; `type=LOW_STOCK\|EXPIRING\|SLOW_MOVING`, `days` (mục 8.10) | `INVENTORY_VIEW` | INV-08 |
@@ -1779,6 +1782,7 @@ Quy tắc phân quyền, khóa tài khoản và thu hồi phiên ở mục 8.19.
 | GET | `/outbound-orders/by-code?warehouseId=&code=` | Tìm đơn theo số đơn hoặc mã tham chiếu sàn TMĐT (bàn đóng gói quét từ danh sách soạn) | `OUTBOUND_VIEW` | OUT-06 |
 | GET | `/outbound-orders/{id}/packing` | Màn hình đóng gói: đã soạn / đã đóng / còn phải đóng theo dòng, serial đã soạn chờ đóng (`pickedSerials`), các thùng | `OUTBOUND_VIEW` | OUT-06 |
 | GET | `/outbound-orders/{id}/labels?format=pdf\|zpl` | Nhãn giao hàng mọi thùng của đơn | `OUTBOUND_VIEW` | OUT-06 |
+| POST | `/outbound-orders/{id}/pallets` | **Đóng nguyên pallet:** `lpnCode` (LPN hoặc SSCC), `weightKg`; pallet đã lấy nguyên cho đơn thành một kiện đóng sẵn, số kiện = SSCC (mục 8.26) | `OUTBOUND_PACK` | OUT-06 |
 | GET | `/outbound-orders/{id}/delivery-note` | **Phiếu giao hàng** (PDF A4): hàng đã đóng thùng theo dòng và lô, kèm serial, thùng, chuyến và mã vận đơn, ô ký giao / nhận (mục 8.8) | `OUTBOUND_VIEW` | OUT-06 |
 | POST | `/outbound-orders/{id}/cancel` | Hủy đơn: giải phóng giữ tồn, hủy tác vụ, sinh tác vụ trả hàng đã soạn về kệ | `OUTBOUND_EDIT` | OUT-08 |
 | GET / POST | `/waves` | Danh sách (`warehouseId`, `status`) / tạo đợt soạn từ `orderIds[]`, `pickMethod` = `DISCRETE` (mặc định) hoặc `BATCH` | `OUTBOUND_VIEW` / `WAVE_MANAGE` | OUT-03 |
@@ -1792,7 +1796,7 @@ Quy tắc phân quyền, khóa tài khoản và thu hồi phiên ở mục 8.19.
 | DELETE | `/packages/{id}/items/{itemId}` | Bỏ hàng khỏi thùng (khi thùng chưa đóng) | `OUTBOUND_PACK` | OUT-06 |
 | POST | `/packages/{id}/close` | Đóng thùng, nhập cân nặng | `OUTBOUND_PACK` | OUT-06 |
 | POST | `/packages/{id}/reopen` | Mở lại thùng đã đóng (khi chưa lên chuyến) | `OUTBOUND_PACK` | OUT-06 |
-| DELETE | `/packages/{id}` | Bỏ thùng rỗng | `OUTBOUND_PACK` | OUT-06 |
+| DELETE | `/packages/{id}` | Bỏ thùng rỗng, hoặc bỏ kiện pallet chưa lên chuyến (pallet về chờ đóng) | `OUTBOUND_PACK` | OUT-06 |
 | GET | `/packages/{id}/label?format=pdf\|zpl` | In nhãn giao hàng của thùng (100 × 150 mm) | `OUTBOUND_VIEW` | OUT-06 |
 | GET / POST | `/shipments` | Danh sách / tạo chuyến giao (đơn vị vận chuyển) | `SHIPMENT_VIEW` / `SHIPMENT_MANAGE` | OUT-07 |
 | GET | `/shipments/{id}` | Chi tiết chuyến: đơn, thùng, tổng cân nặng | `SHIPMENT_VIEW` | OUT-07 |
@@ -1812,6 +1816,7 @@ Quy tắc phân quyền, khóa tài khoản và thu hồi phiên ở mục 8.19.
 | POST | `/tasks/{id}/assign` | Quản lý giao cho nhân viên (`userId`) | `TASK_ASSIGN` | TSK-02 |
 | POST | `/tasks/{id}/start` | Bắt đầu làm | `TASK_EXECUTE` | TSK-03 |
 | POST | `/tasks/{id}/confirm` | **Xác nhận** sau khi quét vị trí, sản phẩm, lô, số lượng; làm từng phần được. Tác vụ `PICK` có `serialsRequired`: kèm `serials[]` một serial mỗi đơn vị (mục 8.25) | `TASK_EXECUTE` | TSK-03, IN-06, OUT-04 |
+| POST | `/tasks/{id}/pick-lpn` | **Lấy nguyên pallet** trên tác vụ `PICK`: `version`, `scannedLocation`, `lpnCode`; soạn các tác vụ của đơn tại vị trí đó phủ đúng hàng trên pallet, pallet đi theo hàng tới khu đóng gói (mục 8.26) | `TASK_EXECUTE` | OUT-04 |
 | POST | `/tasks/{id}/short` | Báo thiếu hàng ở vị trí (tác vụ `PICK`): hệ thống phân bổ lại hoặc báo quản lý; phần tìm thấy kèm `serials[]` như khi xác nhận | `TASK_EXECUTE` | OUT-05 |
 | POST | `/tasks/{id}/release` | Trả tác vụ về hàng đợi | `TASK_EXECUTE` | TSK-02 |
 | POST | `/tasks/{id}/cancel` | Hủy tác vụ (chưa làm phần nào); tác vụ `REPLENISH` trả lại hàng đã giữ ở nguồn; tác vụ soạn gộp thì **tách** ra các tác vụ của từng đơn (mục 8.24) | `TASK_ASSIGN` | TSK-01 |
@@ -2662,6 +2667,8 @@ Giá trị chung có `warehouse_id = NULL`; dòng có `warehouse_id` ghi đè ch
 | `outbound.allowLotSubstitution` | boolean | true | Cho đổi lô khi soạn (mục 8.7) |
 | `outbound.allowPartialShipment` | boolean | false | Cho giao đơn khi còn thiếu hàng |
 | `outbound.requirePackageWeight` | boolean | false | Bắt buộc nhập cân nặng khi đóng thùng |
+| `outbound.fullPalletFirst` | boolean | true | Phân bổ giữ trọn pallet một mã hàng trước (trong các lô chiến lược vẫn dùng) để lấy và giao nguyên pallet (mục 8.26) |
+| `outbound.gs1CompanyPrefix` | text | (trống) | Mã doanh nghiệp GS1 6–12 chữ số; có thì cấp SSCC-18 cho LPN (mục 8.26). Chỉ có giá trị chung |
 | `outbound.serialAtPick` | boolean | true | Hàng có serial phải quét serial từng chiếc khi soạn; đóng gói chỉ nhận serial đã soạn cho đơn (mục 8.25) |
 | `outbound.packingLocationCode` | string | `PACK-01` | Vị trí đóng gói mặc định |
 | `wave.maxOrders` | number | 30 | Số đơn tối đa trong một đợt |
@@ -3039,6 +3046,7 @@ LPN (license plate number) là mã dán trên một pallet hoặc thùng hàng. 
 | `NEW` | Đã tạo mã và in nhãn, chưa dùng |
 | `ACTIVE` | Đang chứa hàng, đặt tại `location_id` |
 | `EMPTY` | Hết hàng; không còn vị trí, nhãn dùng lại được cho lần nhận sau |
+| `SHIPPED` | Đã giao nguyên pallet; nhãn đi theo hàng, không dùng lại (nhận vào, gộp vào: `INVALID_STATE`) |
 
 **Nhận hàng vào pallet:** màn nhận hàng có thanh "Pallet": quét nhãn LPN in sẵn hoặc bấm "Pallet mới" (tạo mã và in nhãn). Mọi lần quét sau đó gửi `lpnCode` và cộng vào pallet. LPN phải có sẵn trong kho (`LPN_NOT_FOUND`). LPN `NEW` / `EMPTY` được đặt tại vị trí nhận; LPN đang `ACTIVE` ở vị trí khác thì không nhận thêm. Xóa dòng nhận thì số lượng rời khỏi pallet. Hoàn tất phiếu nhận: tác vụ cất hàng của các dòng trong pallet mang `tasks.lpn_id`.
 
@@ -3066,7 +3074,22 @@ Trên PDA, màn pallet có nút *Gộp / tách pallet*: quét pallet nguồn, nh
 
 **Hàng rời pallet bằng luồng khác:** soạn hàng, điều chỉnh, kiểm kê, cất từng tác vụ, chuyển lẻ… chỉ làm giảm tồn tại vị trí. Trước khi giao dịch commit, ở mỗi (vị trí, sản phẩm, lô) vừa giảm, nếu tổng trong các pallet tại đó lớn hơn tồn thực có thì phần chênh được trừ khỏi pallet, **pallet ít hàng nhất trước** (pallet đã mở). Pallet hết hàng chuyển `EMPTY`. Hàng tăng thêm tại vị trí (kiểm kê thừa, nhập lẻ) là hàng rời, không tự vào pallet.
 
-Chưa có: xuất nguyên pallet (thùng giao hàng đã có mã riêng ở mục 8.17), LPN lồng nhau (thùng trong pallet), mã SSCC-18 cho LPN. Kiểm kê theo pallet: mục 8.10.
+**Mã SSCC-18** (từ bản 0.34): khi cấu hình `{outbound.gs1CompanyPrefix}` (mã doanh nghiệp GS1, 6–12 chữ số), mỗi LPN được cấp một SSCC lúc tạo mã hoặc lần in nhãn đầu: số mở rộng `0` + mã doanh nghiệp + số tham chiếu (lấy từ sequence `sscc_serial_seq`, đủ 16 chữ số) + số kiểm tra GS1. SSCC duy nhất, lưu ở `lpns.sscc`. Mọi ô quét pallet nhận cả mã LPN lẫn SSCC (18 chữ số, dạng `(00)…` hay nhãn GS1-128 máy quét gửi lên). Không cấu hình thì không dùng SSCC.
+
+**Nhãn pallet** (`GET /lpns/labels?format=pdf`, khổ A6 105 × 148 mm, theo kiểu nhãn logistic GS1): kho, mã LPN chữ lớn và Code 128, danh sách hàng (SKU · lô · số lượng, tối đa 7 dòng), đơn đã lấy pallet (nếu có), và khi có SSCC thì mã vạch **GS1-128 `(00)` + SSCC** ở cuối nhãn. ZPL vẫn là nhãn 100 × 50 mm như trước.
+
+**Xuất nguyên pallet** (từ bản 0.34):
+
+| Bước | Quy tắc |
+|---|---|
+| Phân bổ (`{outbound.fullPalletFirst}`, mặc định bật) | Trong các lô mà chiến lược FIFO / FEFO vẫn sẽ dùng cho số cần giữ (không phá thứ tự lô), pallet **một mã hàng một lô**, đang `ACTIVE`, không có tác vụ cất đang mở, chưa thuộc đơn nào và **không lớn hơn số còn cần** được giữ trọn trước, pallet lớn trước; phần còn lại giữ như cũ. Nhờ vậy tác vụ soạn rơi đúng vào vị trí có pallet |
+| Soạn (`POST /tasks/{id}/pick-lpn`) | Trên PDA, sau khi quét vị trí, bấm *Lấy nguyên pallet* rồi quét nhãn pallet (LPN hoặc SSCC). Pallet phải ở đúng vị trí đó (`state.lpnPickNotHere`), không đang nhận / chờ cất, chưa lấy cho đơn khác. Các tác vụ `PICK` đang mở của **cùng đơn tại vị trí đó** (tác vụ đang làm trước, không lấy tác vụ người khác đã nhận) phải phủ đủ từng sản phẩm, lô trên pallet; pallet có nhiều hơn số đơn cần thì từ chối, hướng dẫn **tách pallet** trước. Mỗi tác vụ được soạn phần của nó như soạn thường (giao dịch `PICK`), pallet chuyển tới khu đóng gói và ghi `lpns.outbound_order_id`. Không áp dụng cho soạn gộp và hàng có serial (soạn từng chiếc) |
+| Pallet đã lấy cho đơn | Không chuyển, gộp, tách được (`state.lpnPicked`) cho tới khi giao hoặc hủy đơn |
+| Đóng gói (`POST /outbound-orders/{id}/pallets`) | Bàn đóng gói liệt kê pallet chờ đóng (`pallets` trong `GET …/packing`); quét nhãn pallet hoặc bấm *Đóng nguyên pallet*: tạo **một kiện** `packages` có `lpn_id`, số kiện = SSCC (không có thì mã LPN), chứa đúng hàng trong pallet, đóng ngay (cân nặng tùy chọn) và in nhãn giao hàng; nhãn giao hàng của kiện SSCC in mã vạch GS1-128 `(00)`. Kiện pallet không mở lại để sửa (`state.palletPackage`); *Bỏ pallet ra* (`DELETE /packages/{id}`, khi chưa lên chuyến) trả pallet về trạng thái chờ đóng |
+| Giao (`POST /shipments/{id}/ship`) | Như kiện thường; pallet chuyển `SHIPPED`, xóa nội dung, bỏ vị trí. Phiếu giao hàng ghi số kiện (SSCC) ở cột thùng |
+| Hủy đơn | Pallet ở lại khu đóng gói và được trả tự do (`outbound_order_id` = null); hàng về kệ theo tác vụ `MOVE` như hàng lẻ (mục 8.9) |
+
+Chưa có: LPN lồng nhau (thùng trong pallet), lấy nguyên pallet nhiều mã hàng cho nhiều dòng của nhiều đơn. Kiểm kê theo pallet: mục 8.10.
 
 ### 8.27. Mã PIN mở khóa PDA
 
@@ -3469,6 +3492,7 @@ erDiagram
   uoms ||--o{ transfer_order_lines : "uom_id"
   warehouses ||--o{ lpns : "warehouse_id"
   locations ||--o{ lpns : "location_id"
+  outbound_orders ||--o{ lpns : "outbound_order_id"
   lpns ||--o{ lpn_contents : "lpn_id"
   products ||--o{ lpn_contents : "product_id"
   lots ||--o{ lpn_contents : "lot_id"
@@ -3533,6 +3557,7 @@ erDiagram
   users ||--o{ shipments : "shipped_by"
   shipments ||--o{ packages : "shipment_id"
   outbound_orders ||--o{ packages : "outbound_order_id"
+  lpns ||--o{ packages : "lpn_id"
   users ||--o{ packages : "packed_by"
   packages ||--o{ package_items : "package_id"
   outbound_order_lines ||--o{ package_items : "outbound_order_line_id"
@@ -3955,13 +3980,57 @@ create table inbound_order_lines (
   constraint uq_inbound_order_lines_inbound_order_line_no unique (inbound_order_id, line_no)
 );
 
+-- Pick waves
+create table waves (
+  id bigint generated always as identity primary key,
+  wave_no varchar(30) not null unique,
+  warehouse_id bigint not null references warehouses(id),
+  status varchar(20) not null default 'PLANNED',
+  pick_method varchar(20) not null default 'DISCRETE',
+  released_at timestamptz,
+  version bigint not null default 0,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+
+-- Outbound orders (SO)
+create table outbound_orders (
+  id bigint generated always as identity primary key,
+  order_no varchar(30) not null unique,
+  warehouse_id bigint not null references warehouses(id),
+  customer_id bigint references partners(id),
+  carrier_id bigint references partners(id),
+  wave_id bigint references waves(id),
+  sort_slot integer,
+  order_type varchar(20) not null default 'SALES',
+  external_ref varchar(64),
+  priority smallint not null default 5,
+  required_date date,
+  ship_to_name varchar(150),
+  ship_to_phone varchar(20),
+  ship_to_address text,
+  note text,
+  status varchar(20) not null default 'DRAFT',
+  version bigint not null default 0,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_outbound_orders_status_required_date on outbound_orders (status, required_date);
+create index ix_outbound_orders_wave_id on outbound_orders (wave_id);
+
 -- lpns
 create table lpns (
   id bigint generated always as identity primary key,
   lpn_no varchar(30) not null unique,
   warehouse_id bigint not null references warehouses(id),
   location_id bigint references locations(id),
+  sscc varchar(18),
   status varchar(20) not null,
+  outbound_order_id bigint references outbound_orders(id),
   version bigint not null default 0,
   created_at timestamptz not null default now(),
   created_by bigint,
@@ -4008,54 +4077,13 @@ create table shipments (
   updated_by bigint
 );
 
--- Pick waves
-create table waves (
-  id bigint generated always as identity primary key,
-  wave_no varchar(30) not null unique,
-  warehouse_id bigint not null references warehouses(id),
-  status varchar(20) not null default 'PLANNED',
-  pick_method varchar(20) not null default 'DISCRETE',
-  released_at timestamptz,
-  version bigint not null default 0,
-  created_at timestamptz not null default now(),
-  created_by bigint,
-  updated_at timestamptz,
-  updated_by bigint
-);
-
--- Outbound orders (SO)
-create table outbound_orders (
-  id bigint generated always as identity primary key,
-  order_no varchar(30) not null unique,
-  warehouse_id bigint not null references warehouses(id),
-  customer_id bigint references partners(id),
-  carrier_id bigint references partners(id),
-  wave_id bigint references waves(id),
-  sort_slot integer,
-  order_type varchar(20) not null default 'SALES',
-  external_ref varchar(64),
-  priority smallint not null default 5,
-  required_date date,
-  ship_to_name varchar(150),
-  ship_to_phone varchar(20),
-  ship_to_address text,
-  note text,
-  status varchar(20) not null default 'DRAFT',
-  version bigint not null default 0,
-  created_at timestamptz not null default now(),
-  created_by bigint,
-  updated_at timestamptz,
-  updated_by bigint
-);
-create index ix_outbound_orders_status_required_date on outbound_orders (status, required_date);
-create index ix_outbound_orders_wave_id on outbound_orders (wave_id);
-
 -- Packed cartons
 create table packages (
   id bigint generated always as identity primary key,
   package_no varchar(40) not null unique,
   shipment_id bigint references shipments(id),
   outbound_order_id bigint not null references outbound_orders(id),
+  lpn_id bigint references lpns(id),
   weight_kg numeric(10,3),
   packed_by bigint references users(id),
   packed_at timestamptz,
@@ -4640,7 +4668,7 @@ create index ix_audit_logs_created_at_desc on audit_logs (created_at desc);
 | 2 | ~~API key tích hợp~~ | **Đã xong**: refresh token ở 0.21 (mục 8.19); `api_clients`, `webhooks`, `webhook_deliveries` ở 0.23; giới hạn tần suất gọi cho mỗi client ở 0.24 (mục 8.23) |
 | 3 | ~~Cấu hình vị trí soạn hàng cố định~~ | Đã làm ở 0.13: bảng `pick_faces`, dùng cho luật cất hàng `FIXED_LOCATION` (mục 8.4, 8.11) |
 | 4 | ~~Quản lý serial từng sản phẩm~~ | **Đã xong** ở bản 0.26 (mục 8.25). Kiểm kê theo serial xong ở bản 0.30 (mục 8.10). Serial trên phiếu giao và webhook xong ở bản 0.32, quét serial khi soạn hàng ở bản 0.33 |
-| 5 | ~~Quản lý pallet / LPN~~ | **Đã xong** ở bản 0.27 (mục 8.26): nhận vào pallet, cất và chuyển nguyên pallet. Kiểm kê theo LPN xong ở bản 0.30 (mục 8.10), gộp / tách pallet ở bản 0.31. Còn có thể làm thêm: SSCC-18 |
+| 5 | ~~Quản lý pallet / LPN~~ | **Đã xong** ở bản 0.27 (mục 8.26): nhận vào pallet, cất và chuyển nguyên pallet. Kiểm kê theo LPN xong ở bản 0.30 (mục 8.10), gộp / tách pallet ở bản 0.31, xuất nguyên pallet và SSCC-18 ở bản 0.34. Còn có thể làm thêm: LPN lồng nhau |
 | 6 | Phân loại ABC dùng cho gợi ý vị trí | **Đã xong** ở bản 0.11: bảng `product_abc`, job đêm, ghi đè (mục 8.4) |
 | 7 | Chạy thử script DDL trên PostgreSQL 15+ | **Đã xong**: Flyway chạy V1 trên PostgreSQL 16.4, Hibernate kiểm tra khớp 38 bảng |
 | 8 | Wireframe các màn hình còn lại | Mục 9 có 4 màn hình web theo 3 mẫu trang và 3 màn hình PDA; các màn hình khác dựng theo mẫu khi code |
@@ -4671,6 +4699,7 @@ create index ix_audit_logs_created_at_desc on audit_logs (created_at desc);
 | 0.18 | 12/12/2026 | Dữ liệu gốc: màn hình danh mục và đơn vị tính, đối tác, kho và khu, vị trí (sinh hàng loạt, khóa, in nhãn), lô hàng (tạm giữ, sửa ngày); sản phẩm thêm kích thước, ảnh, tồn tối đa, đơn vị quy đổi trên cùng hộp sửa; barcode không trùng giữa sản phẩm và đơn vị quy đổi. Nhập sản phẩm và vị trí từ Excel có chạy thử và báo lỗi từng dòng (mục 8.20, 7.4.2, 9.2) |
 | 0.19 | 12/12/2026 | Bổ sung hàng (TSK-04): kiểm tra định kỳ, sau phát hành đợt / đơn, sau mỗi lần soạn từ vị trí cố định và bấm tay; tính cả hàng đang mang tới; làm tròn theo thùng; nguồn FEFO ở khu lưu trữ; giữ hàng nguồn khi sinh tác vụ, trả lại khi hủy; báo thiếu khi kho không đủ; màn hình mức tồn và PDA 4 bước. Khóa cấu hình `replenish.intervalMinutes`, `replenish.roundToCase` (mục 8.11, 8.12, 8.13, 7.4.6, 9.2) |
 | 0.20 | 12/12/2026 | Chuyển kho (INV-04): bảng `transfer_orders`, `transfer_order_lines`; xác nhận sinh đơn xuất `TRANSFER`, giao sinh phiếu nhập `TRANSFER` theo lô thực xuất; trạng thái đang vận chuyển, hao hụt khi đóng phiếu nhập thiếu; hủy theo đơn xuất; phiếu nhập chuyển kho không hủy được; nhận hàng tự lấy lô khi phiếu nhập chỉ báo một lô. Tiền tố `CK` (mục 8.14, 8.21, 7.4.4, 9.2) |
+| 0.34 | 13/12/2026 | Xuất nguyên pallet: phân bổ ưu tiên giữ trọn pallet một mã hàng (`{outbound.fullPalletFirst}`), PDA *Lấy nguyên pallet* (`POST /tasks/{id}/pick-lpn`), bàn đóng gói *Đóng nguyên pallet* thành một kiện (`POST /outbound-orders/{id}/pallets`), pallet `SHIPPED` khi giao. Mã SSCC-18 cho LPN theo `{outbound.gs1CompanyPrefix}`, quét được ở mọi ô quét pallet; nhãn pallet A6 có GS1-128 `(00)`, nhãn giao hàng của kiện SSCC cũng vậy. Thêm `lpns.sscc`, `lpns.outbound_order_id`, `packages.lpn_id` (V21) (mục 8.13, 8.26) |
 | 0.33 | 13/12/2026 | Quét serial khi soạn hàng (`{outbound.serialAtPick}`, mặc định bật): xác nhận và báo thiếu tác vụ `PICK` nhận `serials[]`, serial chuyển `PICKED` theo dòng đơn; đóng gói chỉ nhận serial đã soạn (`SERIAL_NOT_PICKED`), đổi chỗ serial giữa các đơn cùng đợt; bỏ khỏi thùng trả về `PICKED`, hủy đơn nhả về `IN_STOCK` (`UNPICKED`). PDA soạn hàng có ô quét serial, bàn đóng gói hiện serial đã soạn (mục 8.13, 8.25) |
 | 0.32 | 13/12/2026 | Phiếu giao hàng PDF (`GET /outbound-orders/{id}/delivery-note`): người gửi / nhận, chuyến và mã vận đơn, hàng đã đóng thùng theo dòng và lô kèm serial, ô ký; nút trên màn đơn xuất. API tích hợp và webhook `outbound.shipped` có thêm `serials[]` (mục 7.4.9, 8.8, 8.25) |
 | 0.31 | 13/12/2026 | Gộp và tách pallet: API `POST /lpns/{id}/transfer` chuyển hết hoặc một phần hàng sang pallet cùng vị trí (hoặc nhãn chưa dùng), tồn kho không đổi, ghi nhật ký kiểm toán `LPN_TRANSFER`; chế độ *Gộp / tách pallet* trên PDA và trong trang quản lý LPN (mục 8.26) |

@@ -382,13 +382,57 @@ create table inbound_order_lines (
   constraint uq_inbound_order_lines_inbound_order_line_no unique (inbound_order_id, line_no)
 );
 
+-- Pick waves
+create table waves (
+  id bigint generated always as identity primary key,
+  wave_no varchar(30) not null unique,
+  warehouse_id bigint not null references warehouses(id),
+  status varchar(20) not null default 'PLANNED',
+  pick_method varchar(20) not null default 'DISCRETE',
+  released_at timestamptz,
+  version bigint not null default 0,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+
+-- Outbound orders (SO)
+create table outbound_orders (
+  id bigint generated always as identity primary key,
+  order_no varchar(30) not null unique,
+  warehouse_id bigint not null references warehouses(id),
+  customer_id bigint references partners(id),
+  carrier_id bigint references partners(id),
+  wave_id bigint references waves(id),
+  sort_slot integer,
+  order_type varchar(20) not null default 'SALES',
+  external_ref varchar(64),
+  priority smallint not null default 5,
+  required_date date,
+  ship_to_name varchar(150),
+  ship_to_phone varchar(20),
+  ship_to_address text,
+  note text,
+  status varchar(20) not null default 'DRAFT',
+  version bigint not null default 0,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_outbound_orders_status_required_date on outbound_orders (status, required_date);
+create index ix_outbound_orders_wave_id on outbound_orders (wave_id);
+
 -- lpns
 create table lpns (
   id bigint generated always as identity primary key,
   lpn_no varchar(30) not null unique,
   warehouse_id bigint not null references warehouses(id),
   location_id bigint references locations(id),
+  sscc varchar(18),
   status varchar(20) not null,
+  outbound_order_id bigint references outbound_orders(id),
   version bigint not null default 0,
   created_at timestamptz not null default now(),
   created_by bigint,
@@ -435,54 +479,13 @@ create table shipments (
   updated_by bigint
 );
 
--- Pick waves
-create table waves (
-  id bigint generated always as identity primary key,
-  wave_no varchar(30) not null unique,
-  warehouse_id bigint not null references warehouses(id),
-  status varchar(20) not null default 'PLANNED',
-  pick_method varchar(20) not null default 'DISCRETE',
-  released_at timestamptz,
-  version bigint not null default 0,
-  created_at timestamptz not null default now(),
-  created_by bigint,
-  updated_at timestamptz,
-  updated_by bigint
-);
-
--- Outbound orders (SO)
-create table outbound_orders (
-  id bigint generated always as identity primary key,
-  order_no varchar(30) not null unique,
-  warehouse_id bigint not null references warehouses(id),
-  customer_id bigint references partners(id),
-  carrier_id bigint references partners(id),
-  wave_id bigint references waves(id),
-  sort_slot integer,
-  order_type varchar(20) not null default 'SALES',
-  external_ref varchar(64),
-  priority smallint not null default 5,
-  required_date date,
-  ship_to_name varchar(150),
-  ship_to_phone varchar(20),
-  ship_to_address text,
-  note text,
-  status varchar(20) not null default 'DRAFT',
-  version bigint not null default 0,
-  created_at timestamptz not null default now(),
-  created_by bigint,
-  updated_at timestamptz,
-  updated_by bigint
-);
-create index ix_outbound_orders_status_required_date on outbound_orders (status, required_date);
-create index ix_outbound_orders_wave_id on outbound_orders (wave_id);
-
 -- Packed cartons
 create table packages (
   id bigint generated always as identity primary key,
   package_no varchar(40) not null unique,
   shipment_id bigint references shipments(id),
   outbound_order_id bigint not null references outbound_orders(id),
+  lpn_id bigint references lpns(id),
   weight_kg numeric(10,3),
   packed_by bigint references users(id),
   packed_at timestamptz,

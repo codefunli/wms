@@ -114,6 +114,18 @@ function PackingStation() {
     setSerialFor({ ...serialFor, serials });
   }
 
+  /** A pallet picked whole becomes one closed package (weight from the field, if any). */
+  async function packPallet(code: string) {
+    const ok = await run(async () => {
+      const p = await api<ShippingPackage>(`/outbound-orders/${orderId}/pallets`, {
+        method: "POST", body: JSON.stringify({ lpnCode: code, weightKg: weight ? Number(weight) : null }),
+      });
+      setLast(`${p.lpnNo} → ${p.packageNo}`);
+      openPdf(`/packages/${p.id}/label?format=pdf`).catch(() => undefined);
+    });
+    if (ok) { feedback(true); setWeight(""); }
+  }
+
   async function close(p: ShippingPackage) {
     const ok = await run(() => api(`/packages/${p.id}/close`, { method: "POST", body: JSON.stringify({ weightKg: weight ? Number(weight) : null }) }));
     if (ok) {
@@ -184,7 +196,10 @@ function PackingStation() {
               {view.packages.filter((p) => p.closed).map((p) => (
                 <Card key={p.id} className="p-3 text-sm">
                   <div className="mb-1 flex items-center justify-between">
-                    <span className="font-mono font-medium">{p.packageNo}</span>
+                    <span className="font-mono font-medium">
+                      {p.packageNo}
+                      {p.lpnNo && <span className="ml-2 rounded bg-violet-50 px-1.5 py-0.5 font-sans text-xs text-violet-700">{t("palletBadge", { lpn: p.lpnNo })}</span>}
+                    </span>
                     <span className="text-slate-500">{p.weightKg != null ? `${p.weightKg} kg` : ""}</span>
                   </div>
                   <ul className="mb-2 space-y-0.5 text-slate-600">
@@ -197,7 +212,8 @@ function PackingStation() {
                   </ul>
                   <div className="flex gap-2">
                     <ShippingLabelMenu path={`/packages/${p.id}/label`} name={p.packageNo} />
-                    {!p.shipmentId && <Button disabled={busy} onClick={() => run(() => api(`/packages/${p.id}/reopen`, { method: "POST" }).then(() => setBoxId(p.id)))}>{t("reopen")}</Button>}
+                    {!p.shipmentId && !p.lpnId && <Button disabled={busy} onClick={() => run(() => api(`/packages/${p.id}/reopen`, { method: "POST" }).then(() => setBoxId(p.id)))}>{t("reopen")}</Button>}
+                    {!p.shipmentId && p.lpnId && <Button disabled={busy} onClick={() => run(() => api(`/packages/${p.id}`, { method: "DELETE" }))}>{t("unpackPallet")}</Button>}
                   </div>
                 </Card>
               ))}
@@ -205,6 +221,23 @@ function PackingStation() {
           </div>
 
           <Card className="h-fit p-4">
+            {view.pallets.length > 0 && (
+              <div className="mb-4 space-y-2 rounded-md border border-violet-200 bg-violet-50 p-3">
+                <div className="text-xs font-semibold uppercase text-violet-800">{t("palletsToPack")}</div>
+                <ul className="space-y-1 text-sm">
+                  {view.pallets.map((x) => (
+                    <li key={x.lpnId} className="flex items-center justify-between gap-2">
+                      <span>
+                        <span className="font-mono font-medium">{x.lpnNo}</span>
+                        <span className="text-slate-500"> · {format.number(x.totalQty, "qty")}{x.sscc ? ` · SSCC ${x.sscc}` : ""}</span>
+                      </span>
+                      <Button disabled={busy} onClick={() => packPallet(x.lpnNo)}>{t("packPallet")}</Button>
+                    </li>
+                  ))}
+                </ul>
+                <ScanInput onScan={packPallet} placeholder={`▮▮▮  ${t("scanPallet")}`} disabled={busy} />
+              </div>
+            )}
             <div className="mb-2 text-xs font-semibold uppercase text-slate-500">2 · {t("carton")}</div>
             {!openBox ? (
               <Button variant="primary" className="h-14 w-full text-lg" disabled={busy || view.complete || !["PICKED", "PICKING", "PACKED"].includes(view.status)} onClick={newBox}>

@@ -4,6 +4,7 @@ import com.wms.auth.service.CurrentUser;
 import com.wms.common.error.ApiException;
 import com.wms.common.error.ErrorCode;
 import com.wms.common.i18n.Messages;
+import com.wms.common.label.Gs1;
 import com.wms.common.sequence.DocumentNumberService;
 import com.wms.common.web.PageResponse;
 import com.wms.inventory.domain.LpnStatus;
@@ -11,10 +12,12 @@ import com.wms.inventory.domain.StockStatus;
 import com.wms.inventory.domain.TxnType;
 import com.wms.masterdata.domain.ZoneType;
 import com.wms.system.service.AuditService;
+import com.wms.system.service.SettingsService;
 import com.wms.task.web.TaskDtos.ConfirmRequest;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Locale;
@@ -47,7 +50,8 @@ public class LpnService {
 
     public record LpnView(Long id, String lpnNo, Long warehouseId, String warehouseCode, Long locationId, String locationCode,
                           LpnStatus status, BigDecimal totalQty, List<ContentView> contents, List<PutawayView> putaway,
-                          boolean receiving, Instant createdAt, Instant updatedAt, Long version) {
+                          boolean receiving, Instant createdAt, Instant updatedAt, Long version, String sscc,
+                          Long outboundOrderId, String orderNo) {
     }
 
     public record LpnRow(Long id, String lpnNo, String locationCode, LpnStatus status, long productCount, BigDecimal totalQty,
@@ -64,6 +68,7 @@ public class LpnService {
     private final LpnTracker tracker;
     private final Messages messages;
     private final AuditService audit;
+    private final SettingsService settings;
 
     /** Part of a pallet to take: one product / lot and its quantity. */
     public record TransferItem(Long productId, Long lotId, BigDecimal qty) {
@@ -74,8 +79,9 @@ public class LpnService {
 
     public LpnService(JdbcTemplate jdbc, DocumentNumberService numbers, InventoryService inventory,
                       @Lazy com.wms.task.service.TaskService tasks, LpnTracker tracker, Messages messages,
-                      AuditService audit) {
+                      AuditService audit, SettingsService settings) {
         this.audit = audit;
+        this.settings = settings;
         this.jdbc = jdbc;
         this.numbers = numbers;
         this.inventory = inventory;
@@ -95,6 +101,7 @@ public class LpnService {
             Long id = jdbc.queryForObject("""
                     insert into lpns (lpn_no, warehouse_id, status, created_by) values (?, ?, 'NEW', ?) returning id""",
                     Long.class, numbers.next("LP"), warehouseId, CurrentUser.idOrNull());
+            sscc(id);
             out.add(view(id));
         }
         return out;
@@ -108,6 +115,7 @@ public class LpnService {
      */
     public Long receiveInto(String code, Long warehouseId, Long locationId, Long productId, Long lotId, BigDecimal qty) {
         Lpn l = byNo(warehouseId, code, true);
+        notShipped(l);
         if (l.status() == LpnStatus.ACTIVE && !locationId.equals(l.locationId())) {
             throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.lpnElsewhere", l.lpnNo(), locationCode(l.locationId())));
         }
@@ -152,6 +160,7 @@ public class LpnService {
         if (l.status() != LpnStatus.ACTIVE) {
             throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.lpnEmpty", l.lpnNo()));
         }
+        notPicked(l);
         if (Boolean.TRUE.equals(jdbc.queryForObject("""
                 select exists (select 1 from receipt_lines rl join receipts r on r.id = rl.receipt_id
                 where rl.lpn_id = ? and r.status = 'IN_PROGRESS')""", Boolean.class, l.id()))) {
@@ -203,6 +212,7 @@ public class LpnService {
         if (from.status() != LpnStatus.ACTIVE) {
             throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.lpnEmpty", from.lpnNo()));
         }
+        notShipped(to);
         if (to.status() == LpnStatus.ACTIVE && !to.locationId().equals(from.locationId())) {
             throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.lpnOtherLocation", to.lpnNo(), locationCode(to.locationId()),
                     locationCode(from.locationId())));
@@ -257,8 +267,12 @@ public class LpnService {
         return new TransferResult(view(from.id()), view(to.id()));
     }
 
-    /** A pallet still being received or with open putaway tasks is handled as a whole until it is put away. */
+    /**
+     * A pallet still being received or with open putaway tasks is handled as a whole until it is put away; a pallet
+     * picked whole for an order stays as it is until it is packed and shipped.
+     */
     private void busy(Lpn l) {
+        notPicked(l);
         if (Boolean.TRUE.equals(jdbc.queryForObject("""
                 select exists (select 1 from receipt_lines rl join receipts r on r.id = rl.receipt_id
                 where rl.lpn_id = ? and r.status = 'IN_PROGRESS')""", Boolean.class, l.id()))) {
@@ -296,13 +310,138 @@ public class LpnService {
         }
     }
 
+    // ---------- shipping whole pallets (design doc 8.26)
+
+    /**
+     * The SSCC-18 of an LPN, created when missing and a GS1 company prefix is configured (outbound.gs1CompanyPrefix):
+     * extension digit 0, company prefix, serial reference from a sequence (filling 16 digits), check digit.
+     * Null without a prefix.
+     */
+    public String sscc(Long lpnId) {
+        String have = jdbc.queryForObject("select sscc from lpns where id = ?", String.class, lpnId);
+        if (have != null) {
+            return have;
+        }
+        String prefix = settings.text(SettingsService.GS1_COMPANY_PREFIX, null, "").trim();
+        if (!prefix.matches("\\d{6,12}")) {
+            return null;
+        }
+        int refLength = 16 - prefix.length();
+        long next = jdbc.queryForObject("select nextval('sscc_serial_seq')", Long.class);
+        String ref = String.valueOf(next % (long) Math.pow(10, refLength));
+        String body = "0" + prefix + "0".repeat(refLength - ref.length()) + ref;
+        String sscc = body + Gs1.checkDigit(body);
+        jdbc.update("update lpns set sscc = ? where id = ?", sscc, lpnId);
+        return sscc;
+    }
+
+    /** Pallet labels (A6) of these LPNs, with their SSCC (created where missing and a GS1 prefix is set). */
+    public List<com.wms.common.label.LabelRenderer.LpnLabel> labels(List<Long> ids) {
+        List<com.wms.common.label.LabelRenderer.LpnLabel> out = new ArrayList<>();
+        for (Long id : ids) {
+            locked(id);
+            String sscc = sscc(id);
+            LpnView v = view(id);
+            List<String> lines = new ArrayList<>();
+            for (ContentView c : v.contents()) {
+                if (lines.size() == 7) {
+                    lines.add("… " + messages.get("label.lpnProducts", v.contents().size(), v.totalQty().stripTrailingZeros().toPlainString()));
+                    break;
+                }
+                lines.add(c.sku() + (c.lotNo() != null ? " · " + c.lotNo() : "") + " · " + c.qty().stripTrailingZeros().toPlainString()
+                        + (c.uomCode() != null ? " " + c.uomCode() : ""));
+            }
+            String wh = jdbc.queryForObject("select name from warehouses where id = ?", String.class, v.warehouseId());
+            out.add(new com.wms.common.label.LabelRenderer.LpnLabel(v.lpnNo(), sscc, wh, lines,
+                    v.orderNo() != null ? messages.get("label.order") + " " + v.orderNo() : v.lpnNo()));
+        }
+        return out;
+    }
+
+    /**
+     * A pallet scanned to be picked whole from a bin: active, at that bin, not being received or put away and not
+     * picked for an order already. Locked; returns its view.
+     */
+    public LpnView forPick(Long warehouseId, String code, Long locationId) {
+        Lpn l = byNo(warehouseId, code, true);
+        notShipped(l);
+        if (l.status() != LpnStatus.ACTIVE) {
+            throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.lpnEmpty", l.lpnNo()));
+        }
+        if (!locationId.equals(l.locationId())) {
+            throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.lpnPickNotHere", l.lpnNo(), locationCode(l.locationId()),
+                    locationCode(locationId)));
+        }
+        busy(l);
+        return view(l.id());
+    }
+
+    /**
+     * The pallet now travels with the picked goods: placed at the packing location and kept for the order. Called
+     * before the stock moves, so the tracker does not take the goods out of the pallet at the bin they leave.
+     */
+    public void pickedFor(Long lpnId, Long toLocationId, Long orderId) {
+        jdbc.update("update lpns set location_id = ?, outbound_order_id = ?, version = version + 1, updated_at = now(), updated_by = ? where id = ?",
+                toLocationId, orderId, CurrentUser.idOrNull(), lpnId);
+    }
+
+    /** Pallets picked whole for the order and still at the packing location. */
+    @Transactional(readOnly = true)
+    public List<LpnView> pickedFor(Long orderId) {
+        return jdbc.queryForList("select id from lpns where outbound_order_id = ? and status = 'ACTIVE' order by id", Long.class, orderId)
+                .stream().map(this::view).toList();
+    }
+
+    /** A pallet scanned at the packing station: must have been picked whole for this order. Locked. */
+    public LpnView forPacking(Long warehouseId, String code, Long orderId, String orderNo) {
+        Lpn l = byNo(warehouseId, code, true);
+        notShipped(l);
+        Long picked = jdbc.queryForObject("select outbound_order_id from lpns where id = ?", Long.class, l.id());
+        if (l.status() != LpnStatus.ACTIVE || !orderId.equals(picked)) {
+            throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.lpnNotForOrder", l.lpnNo(), orderNo));
+        }
+        return view(l.id());
+    }
+
+    /** Pallets shipped whole: they left with their label, which is not used again. */
+    public void shipped(Collection<Long> lpnIds) {
+        for (Long id : lpnIds) {
+            jdbc.update("delete from lpn_contents where lpn_id = ?", id);
+            jdbc.update("update lpns set status = 'SHIPPED', location_id = null, version = version + 1, updated_at = now(), updated_by = ? where id = ?",
+                    CurrentUser.idOrNull(), id);
+        }
+    }
+
+    /** Order cancelled: its pallets stay where they are (packing location) and are free again. */
+    public void releaseOrder(Long orderId) {
+        jdbc.update("update lpns set outbound_order_id = null, version = version + 1, updated_at = now(), updated_by = ? "
+                + "where outbound_order_id = ? and status = 'ACTIVE'", CurrentUser.idOrNull(), orderId);
+    }
+
+    private void notShipped(Lpn l) {
+        if (l.status() == LpnStatus.SHIPPED) {
+            throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.lpnShipped", l.lpnNo()));
+        }
+    }
+
+    private void notPicked(Lpn l) {
+        List<String> order = jdbc.queryForList("""
+                select o.order_no from lpns l join outbound_orders o on o.id = l.outbound_order_id where l.id = ? and l.status = 'ACTIVE'""",
+                String.class, l.id());
+        if (!order.isEmpty()) {
+            throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.lpnPicked", l.lpnNo(), order.get(0)));
+        }
+    }
+
     // ---------- queries
 
     @Transactional(readOnly = true)
     public LpnView view(Long id) {
         List<Map<String, Object>> r = jdbc.queryForList("""
-                select l.id, l.lpn_no, l.warehouse_id, w.code wh, l.location_id, loc.code loc, l.status, l.created_at, l.updated_at, l.version
-                from lpns l join warehouses w on w.id = l.warehouse_id left join locations loc on loc.id = l.location_id where l.id = ?""", id);
+                select l.id, l.lpn_no, l.warehouse_id, w.code wh, l.location_id, loc.code loc, l.status, l.created_at, l.updated_at, l.version,
+                       l.sscc, l.outbound_order_id, o.order_no
+                from lpns l join warehouses w on w.id = l.warehouse_id left join locations loc on loc.id = l.location_id
+                left join outbound_orders o on o.id = l.outbound_order_id where l.id = ?""", id);
         if (r.isEmpty()) {
             throw ApiException.notFound("lpn", id);
         }
@@ -325,7 +464,8 @@ public class LpnService {
         return new LpnView(id, (String) m.get("lpn_no"), (Long) m.get("warehouse_id"), (String) m.get("wh"), (Long) m.get("location_id"),
                 (String) m.get("loc"), LpnStatus.valueOf((String) m.get("status")), total, contents, putaway, receiving,
                 ((java.sql.Timestamp) m.get("created_at")).toInstant(),
-                m.get("updated_at") == null ? null : ((java.sql.Timestamp) m.get("updated_at")).toInstant(), (Long) m.get("version"));
+                m.get("updated_at") == null ? null : ((java.sql.Timestamp) m.get("updated_at")).toInstant(), (Long) m.get("version"),
+                (String) m.get("sscc"), (Long) m.get("outbound_order_id"), (String) m.get("order_no"));
     }
 
     @Transactional(readOnly = true)
@@ -340,15 +480,15 @@ public class LpnService {
         List<Object> args = new ArrayList<>(List.of(warehouseId));
         if (q != null && !q.isBlank()) {
             String term = "%" + q.trim().toUpperCase(Locale.ROOT).replace("%", "") + "%";
-            where.append(" and (l.lpn_no like ? or loc.code like ? or exists (select 1 from lpn_contents c join products p on p.id = c.product_id"
+            where.append(" and (l.lpn_no like ? or l.sscc like ? or loc.code like ? or exists (select 1 from lpn_contents c join products p on p.id = c.product_id"
                     + " where c.lpn_id = l.id and upper(p.sku) like ?))");
-            args.addAll(List.of(term, term, term));
+            args.addAll(List.of(term, term, term, term));
         }
         if (status != null) {
             where.append(" and l.status = ?");
             args.add(status.name());
         } else {
-            where.append(" and l.status <> 'EMPTY'");
+            where.append(" and l.status not in ('EMPTY', 'SHIPPED')");
         }
         if (locationId != null) {
             where.append(" and l.location_id = ?");
@@ -392,8 +532,16 @@ public class LpnService {
 
     private Lpn byNo(Long warehouseId, String code, boolean lock) {
         String no = code == null ? "" : code.trim().toUpperCase(Locale.ROOT);
-        List<Lpn> r = jdbc.query("select id, lpn_no, warehouse_id, location_id, status from lpns where lpn_no = ?" + (lock ? " for update" : ""),
-                (rs, i) -> new Lpn(rs.getLong(1), rs.getString(2), rs.getLong(3), (Long) rs.getObject(4), LpnStatus.valueOf(rs.getString(5))), no);
+        // The label carries the LPN code and, with a GS1 prefix, the SSCC as GS1-128 (00): either finds the pallet
+        Gs1.Parsed gs1 = Gs1.parse(code == null ? "" : code.trim());
+        String sscc = gs1 != null && gs1.sscc() != null ? gs1.sscc() : no.matches("\\d{18}") ? no : null;
+        if (sscc != null) {
+            no = sscc;
+        }
+        List<Lpn> r = jdbc.query("select id, lpn_no, warehouse_id, location_id, status from lpns where lpn_no = ? or sscc = ?"
+                        + (lock ? " for update" : ""),
+                (rs, i) -> new Lpn(rs.getLong(1), rs.getString(2), rs.getLong(3), (Long) rs.getObject(4), LpnStatus.valueOf(rs.getString(5))),
+                no, no);
         if (r.isEmpty() || !r.get(0).warehouseId().equals(warehouseId)) {
             String wh = jdbc.queryForList("select code from warehouses where id = ?", String.class, warehouseId).stream().findFirst().orElse("?");
             throw new ApiException(ErrorCode.LPN_NOT_FOUND, no, wh);

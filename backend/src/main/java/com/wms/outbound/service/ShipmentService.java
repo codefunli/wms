@@ -221,6 +221,8 @@ public class ShipmentService {
             events.publishEvent(new OutboundOrderEvent(o.getId(), OutboundOrderEvent.Kind.SHIPPED));
         }
         serials.ship(packageIds, s.getId(), s.getShipmentNo());
+        // Pallets shipped whole leave with their label (design doc 8.26)
+        packing.palletsShipped(loaded.stream().map(ShippingPackage::getLpnId).filter(java.util.Objects::nonNull).toList());
         s.setStatus(ShipmentStatus.SHIPPED);
         s.setShippedAt(Instant.now());
         s.setShippedBy(CurrentUser.require().id());

@@ -22,6 +22,9 @@ public class ShippingPackage extends BaseEntity {
     @Column(name = "outbound_order_id", nullable = false)
     private Long outboundOrderId;
 
+    @Column(name = "lpn_id")
+    private Long lpnId;
+
     @Column(name = "weight_kg", precision = 10, scale = 3)
     private BigDecimal weightKg;
 
@@ -53,6 +56,14 @@ public class ShippingPackage extends BaseEntity {
 
     public void setOutboundOrderId(Long outboundOrderId) {
         this.outboundOrderId = outboundOrderId;
+    }
+
+    public Long getLpnId() {
+        return lpnId;
+    }
+
+    public void setLpnId(Long lpnId) {
+        this.lpnId = lpnId;
     }
 
     public BigDecimal getWeightKg() {

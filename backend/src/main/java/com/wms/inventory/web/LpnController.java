@@ -57,7 +57,12 @@ public class LpnController {
     private final LpnService lpns;
     private final LabelRenderer renderer;
 
-    public LpnController(LpnService lpns, LabelRenderer renderer) {
+    private final com.wms.common.tx.TxRetry tx;
+    private final com.wms.common.i18n.Messages messages;
+
+    public LpnController(LpnService lpns, LabelRenderer renderer, com.wms.common.tx.TxRetry tx, com.wms.common.i18n.Messages messages) {
+        this.tx = tx;
+        this.messages = messages;
         this.lpns = lpns;
         this.renderer = renderer;
     }
@@ -113,6 +118,11 @@ public class LpnController {
         LabelFormat f = LabelFormat.of(format);
         if (ids.isEmpty() || ids.size() > MAX_LABELS) {
             throw new ApiException(ErrorCode.BULK_LIMIT_EXCEEDED, ids.size(), MAX_LABELS);
+        }
+        if (f == LabelFormat.PDF) {
+            // A6 pallet label with contents and SSCC (written when created, hence its own transaction)
+            var labels = tx.run(() -> lpns.labels(ids));
+            return f.respond("lpns", () -> renderer.lpnPdf(labels, messages.get("label.pallet"), messages.get("label.contents")), null);
         }
         List<LocationLabel> labels = ids.stream().map(lpns::view).map(v -> new LocationLabel(v.lpnNo(), lpns.labelSubtitle(v))).toList();
         return f.respond("lpns", () -> renderer.locationsPdf(labels), () -> renderer.locationsZpl(labels));

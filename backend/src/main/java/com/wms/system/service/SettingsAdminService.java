@@ -56,6 +56,8 @@ public class SettingsAdminService {
             flag(OUT_ALLOW_PARTIAL_SHIPMENT, "outbound", false),
             flag(OUT_REQUIRE_PACKAGE_WEIGHT, "outbound", false),
             flag(OUT_SERIAL_AT_PICK, "outbound", true),
+            flag(OUT_FULL_PALLET_FIRST, "outbound", true),
+            new Definition(GS1_COMPANY_PREFIX, "outbound", Type.TEXT, "", null, null, null, false),
             new Definition(OUT_PACKING_LOCATION_CODE, "outbound", Type.TEXT, "PACK-01", null, null, null, true),
             num(WAVE_MAX_ORDERS, "outbound", 30, BigDecimal.ONE, new BigDecimal("500")),
             flag(COUNT_BLIND_DEFAULT, "count", true),
@@ -187,6 +189,10 @@ public class SettingsAdminService {
             }
             case TEXT -> {
                 if (!v.isTextual() || v.textValue().isBlank() || v.textValue().length() > 100) {
+                    throw new ApiException(ErrorCode.VALIDATION_ERROR, label);
+                }
+                // A GS1 company prefix has 6 to 12 digits (the SSCC adds the serial reference to 16 digits)
+                if (GS1_COMPANY_PREFIX.equals(d.key()) && !v.textValue().trim().matches("\\d{6,12}")) {
                     throw new ApiException(ErrorCode.VALIDATION_ERROR, label);
                 }
                 return JsonNodeFactory.instance.textNode(v.textValue().trim());

@@ -35,6 +35,13 @@ public class LabelRenderer {
     }
 
     /**
+     * Pallet label (A6, design doc 8.26): LPN code as Code 128, what the pallet holds, and with a GS1 company
+     * prefix its SSCC-18 as GS1-128 (00), the logistic label receivers scan.
+     */
+    public record LpnLabel(String lpnNo, String sscc, String warehouse, List<String> lines, String footer) {
+    }
+
+    /**
      * Carton shipping label: ship-from and ship-to blocks, carrier, order and carton number as Code 128,
      * "carton n of m" and weight, like the labels carriers accept at pickup.
      */
@@ -165,6 +172,47 @@ public class LabelRenderer {
         });
     }
 
+    public byte[] lpnPdf(List<LpnLabel> labels, String palletCaption, String contentsCaption) {
+        float w = 105 * MM, h = 148 * MM;
+        return pdf(new Rectangle(w, h), labels.size(), (cb, i) -> {
+            LpnLabel l = labels.get(i);
+            float x = 6 * MM, right = w - 6 * MM;
+            text(cb, regular(), 8, x, h - 9 * MM, palletCaption.toUpperCase() + " · " + nz(l.warehouse()));
+            textCentered(cb, bold(), fit(l.lpnNo(), bold(), 26, right - x), w / 2, h - 20 * MM, l.lpnNo());
+            Barcode128 code = new Barcode128();
+            code.setCode(l.lpnNo());
+            code.setBarHeight(16 * MM);
+            code.setFont(null);
+            float natural = code.getBarcodeSize().getWidth();
+            code.setX(Math.min(1.6f, code.getX() * (right - x) / natural));
+            var tpl = code.createTemplateWithBarcode(cb, Color.BLACK, Color.BLACK);
+            cb.addTemplate(tpl, (w - tpl.getWidth()) / 2, h - 40 * MM);
+            line(cb, x, h - 44 * MM, right);
+            text(cb, regular(), 7, x, h - 49 * MM, contentsCaption.toUpperCase());
+            float y = h - 55 * MM;
+            for (String s : l.lines()) {
+                text(cb, regular(), 10, x, y, s);
+                y -= 5.5f * MM;
+            }
+            if (l.sscc() != null) {
+                line(cb, x, 44 * MM, right);
+                text(cb, regular(), 7, x, 40 * MM, "SSCC");
+                Barcode128 bc = new Barcode128();
+                bc.setCodeType(Barcode128.CODE128_UCC);
+                bc.setCode("(00)" + l.sscc());
+                bc.setBarHeight(22 * MM);
+                bc.setFont(regular());
+                bc.setSize(9);
+                bc.setBaseline(10);
+                float n2 = bc.getBarcodeSize().getWidth();
+                bc.setX(Math.min(1.4f, bc.getX() * (right - x) / n2));
+                var t2 = bc.createTemplateWithBarcode(cb, Color.BLACK, Color.BLACK);
+                cb.addTemplate(t2, (w - t2.getWidth()) / 2, 10 * MM);
+            }
+            text(cb, regular(), 7, x, 5 * MM, nz(l.footer()));
+        });
+    }
+
     public byte[] shippingPdf(List<ShippingLabel> labels, ShippingCaptions c) {
         float w = 100 * MM, h = 150 * MM;
         return pdf(new Rectangle(w, h), labels.size(), (cb, i) -> {
@@ -199,15 +247,22 @@ public class LabelRenderer {
                 box -= 4 * MM;
                 text(cb, regular(), 8, x, box - 25 * MM, part);
             }
+            // A pallet shipped whole is numbered with its SSCC: printed as GS1-128 (00) so receivers can scan it
+            boolean sscc = l.packageNo() != null && l.packageNo().matches("\\d{18}");
             Barcode128 bc = new Barcode128();
-            bc.setCode(l.packageNo());
+            if (sscc) {
+                bc.setCodeType(Barcode128.CODE128_UCC);
+                bc.setCode("(00)" + l.packageNo());
+            } else {
+                bc.setCode(l.packageNo());
+            }
             bc.setBarHeight(22 * MM);
             bc.setFont(null);
             float natural = bc.getBarcodeSize().getWidth();
             bc.setX(Math.min(2.2f, bc.getX() * (w - 14 * MM) / natural));
             var tpl = bc.createTemplateWithBarcode(cb, Color.BLACK, Color.BLACK);
             cb.addTemplate(tpl, (w - tpl.getWidth()) / 2, 14 * MM);
-            textCentered(cb, bold(), 12, w / 2, 9 * MM, l.packageNo());
+            textCentered(cb, bold(), 12, w / 2, 9 * MM, sscc ? "(00) " + l.packageNo() : l.packageNo());
             textCentered(cb, regular(), 7, w / 2, 4 * MM, nz(l.footer()));
         });
     }

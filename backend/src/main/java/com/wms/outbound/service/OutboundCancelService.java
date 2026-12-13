@@ -92,6 +92,8 @@ public class OutboundCancelService {
                 packages.delete(p);
             }
             serials.releasePicked(ls.stream().map(OutboundOrderLine::getId).toList(), o.getId(), o.getOrderNo());
+            // Pallets picked whole stay at the packing location, free again (design doc 8.26)
+            packing.releasePallets(o.getId());
         }
         o.setStatus(OutboundOrderStatus.CANCELLED);
         events.publishEvent(new OutboundOrderEvent(o.getId(), OutboundOrderEvent.Kind.CANCELLED));

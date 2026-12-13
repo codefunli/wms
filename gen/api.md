@@ -200,7 +200,7 @@ Quy tắc phân quyền, khóa tài khoản và thu hồi phiên ở mục 8.19.
 | GET | `/lpns/{id}`, `/lpns/by-code?warehouseId=&code=` | Một LPN: vị trí, trạng thái, hàng bên trong, tác vụ cất hàng đang chờ kèm vị trí gợi ý, cờ `receiving` | `INVENTORY_VIEW` hoặc `TASK_EXECUTE` | INV-01 |
 | POST | `/lpns/{id}/move` | **Cất hoặc chuyển nguyên pallet** `{ toLocation, force }`: LPN có tác vụ cất hàng thì hoàn tất mọi tác vụ đó, ngược lại chuyển toàn bộ hàng bên trong | `INVENTORY_MOVE` hoặc `TASK_EXECUTE` | IN-05, INV-03 |
 | POST | `/lpns/{id}/transfer` | **Gộp / tách pallet:** `toLpn`, `items[]` (`productId`, `lotId`, `qty`; bỏ trống = chuyển hết). Pallet nhận cùng vị trí hoặc nhãn chưa dùng; tồn kho không đổi (mục 8.26) | `INVENTORY_MOVE` hoặc `TASK_EXECUTE` | INV-03 |
-| GET | `/lpns/labels?ids=&format=pdf\|zpl` | In nhãn LPN (mã vạch Code 128, hàng bên trong) | `INVENTORY_VIEW` hoặc `INBOUND_RECEIVE` | IN-03 |
+| GET | `/lpns/labels?ids=&format=pdf\|zpl` | In nhãn pallet: PDF khổ A6 có mã LPN (Code 128), hàng bên trong và SSCC dạng GS1-128 `(00)` khi cấu hình mã doanh nghiệp GS1 (SSCC được cấp lúc in nếu chưa có); ZPL 100 × 50 mm | `INVENTORY_VIEW` hoặc `INBOUND_RECEIVE` | IN-03 |
 | POST | `/inventory/moves` | Chuyển vị trí (từ, đến, sản phẩm, lô, số lượng) | `INVENTORY_MOVE` | INV-03 |
 | POST | `/inventory/status-changes` | Đổi trạng thái tồn (ví dụ `AVAILABLE` → `QUARANTINE`) | `INVENTORY_ADJUST` | INV-05 |
 | GET | `/inventory/alerts?warehouseId=&type=&days=` | Cảnh báo; `type=LOW_STOCK\|EXPIRING\|SLOW_MOVING`, `days` (mục 8.10) | `INVENTORY_VIEW` | INV-08 |
@@ -242,6 +242,7 @@ Quy tắc phân quyền, khóa tài khoản và thu hồi phiên ở mục 8.19.
 | GET | `/outbound-orders/by-code?warehouseId=&code=` | Tìm đơn theo số đơn hoặc mã tham chiếu sàn TMĐT (bàn đóng gói quét từ danh sách soạn) | `OUTBOUND_VIEW` | OUT-06 |
 | GET | `/outbound-orders/{id}/packing` | Màn hình đóng gói: đã soạn / đã đóng / còn phải đóng theo dòng, serial đã soạn chờ đóng (`pickedSerials`), các thùng | `OUTBOUND_VIEW` | OUT-06 |
 | GET | `/outbound-orders/{id}/labels?format=pdf\|zpl` | Nhãn giao hàng mọi thùng của đơn | `OUTBOUND_VIEW` | OUT-06 |
+| POST | `/outbound-orders/{id}/pallets` | **Đóng nguyên pallet:** `lpnCode` (LPN hoặc SSCC), `weightKg`; pallet đã lấy nguyên cho đơn thành một kiện đóng sẵn, số kiện = SSCC (mục 8.26) | `OUTBOUND_PACK` | OUT-06 |
 | GET | `/outbound-orders/{id}/delivery-note` | **Phiếu giao hàng** (PDF A4): hàng đã đóng thùng theo dòng và lô, kèm serial, thùng, chuyến và mã vận đơn, ô ký giao / nhận (mục 8.8) | `OUTBOUND_VIEW` | OUT-06 |
 | POST | `/outbound-orders/{id}/cancel` | Hủy đơn: giải phóng giữ tồn, hủy tác vụ, sinh tác vụ trả hàng đã soạn về kệ | `OUTBOUND_EDIT` | OUT-08 |
 | GET / POST | `/waves` | Danh sách (`warehouseId`, `status`) / tạo đợt soạn từ `orderIds[]`, `pickMethod` = `DISCRETE` (mặc định) hoặc `BATCH` | `OUTBOUND_VIEW` / `WAVE_MANAGE` | OUT-03 |
@@ -255,7 +256,7 @@ Quy tắc phân quyền, khóa tài khoản và thu hồi phiên ở mục 8.19.
 | DELETE | `/packages/{id}/items/{itemId}` | Bỏ hàng khỏi thùng (khi thùng chưa đóng) | `OUTBOUND_PACK` | OUT-06 |
 | POST | `/packages/{id}/close` | Đóng thùng, nhập cân nặng | `OUTBOUND_PACK` | OUT-06 |
 | POST | `/packages/{id}/reopen` | Mở lại thùng đã đóng (khi chưa lên chuyến) | `OUTBOUND_PACK` | OUT-06 |
-| DELETE | `/packages/{id}` | Bỏ thùng rỗng | `OUTBOUND_PACK` | OUT-06 |
+| DELETE | `/packages/{id}` | Bỏ thùng rỗng, hoặc bỏ kiện pallet chưa lên chuyến (pallet về chờ đóng) | `OUTBOUND_PACK` | OUT-06 |
 | GET | `/packages/{id}/label?format=pdf\|zpl` | In nhãn giao hàng của thùng (100 × 150 mm) | `OUTBOUND_VIEW` | OUT-06 |
 | GET / POST | `/shipments` | Danh sách / tạo chuyến giao (đơn vị vận chuyển) | `SHIPMENT_VIEW` / `SHIPMENT_MANAGE` | OUT-07 |
 | GET | `/shipments/{id}` | Chi tiết chuyến: đơn, thùng, tổng cân nặng | `SHIPMENT_VIEW` | OUT-07 |
@@ -275,6 +276,7 @@ Quy tắc phân quyền, khóa tài khoản và thu hồi phiên ở mục 8.19.
 | POST | `/tasks/{id}/assign` | Quản lý giao cho nhân viên (`userId`) | `TASK_ASSIGN` | TSK-02 |
 | POST | `/tasks/{id}/start` | Bắt đầu làm | `TASK_EXECUTE` | TSK-03 |
 | POST | `/tasks/{id}/confirm` | **Xác nhận** sau khi quét vị trí, sản phẩm, lô, số lượng; làm từng phần được. Tác vụ `PICK` có `serialsRequired`: kèm `serials[]` một serial mỗi đơn vị (mục 8.25) | `TASK_EXECUTE` | TSK-03, IN-06, OUT-04 |
+| POST | `/tasks/{id}/pick-lpn` | **Lấy nguyên pallet** trên tác vụ `PICK`: `version`, `scannedLocation`, `lpnCode`; soạn các tác vụ của đơn tại vị trí đó phủ đúng hàng trên pallet, pallet đi theo hàng tới khu đóng gói (mục 8.26) | `TASK_EXECUTE` | OUT-04 |
 | POST | `/tasks/{id}/short` | Báo thiếu hàng ở vị trí (tác vụ `PICK`): hệ thống phân bổ lại hoặc báo quản lý; phần tìm thấy kèm `serials[]` như khi xác nhận | `TASK_EXECUTE` | OUT-05 |
 | POST | `/tasks/{id}/release` | Trả tác vụ về hàng đợi | `TASK_EXECUTE` | TSK-02 |
 | POST | `/tasks/{id}/cancel` | Hủy tác vụ (chưa làm phần nào); tác vụ `REPLENISH` trả lại hàng đã giữ ở nguồn; tác vụ soạn gộp thì **tách** ra các tác vụ của từng đơn (mục 8.24) | `TASK_ASSIGN` | TSK-01 |

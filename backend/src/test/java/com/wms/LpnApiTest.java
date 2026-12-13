@@ -9,6 +9,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.lowagie.text.pdf.PdfReader;
+import com.lowagie.text.pdf.parser.PdfTextExtractor;
+import com.wms.common.label.Gs1;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
@@ -192,6 +195,92 @@ class LpnApiTest {
         assertThat(onHand(s1, a)).isEqualByComparingTo("10");
         assertThat(jdbc.queryForObject("select count(*) from inventory_transactions", Long.class)).isEqualTo(txns);
         assertThat(jdbc.queryForObject("select count(*) from audit_logs where action = 'LPN_TRANSFER' and entity_id = ?", Long.class, p2)).isEqualTo(1);
+    }
+
+    @Test
+    void palletIsPickedPackedAndShippedWhole() throws Exception {
+        jdbc.update("insert into settings (setting_key, warehouse_id, value) values ('outbound.gs1CompanyPrefix', null, '\"8930001\"'::jsonb)");
+        try {
+            jdbc.update("insert into inventory_balances (warehouse_id, location_id, product_id, status, qty_on_hand) values (?, ?, ?, 'AVAILABLE', 10)", wh, s1, a);
+            long p = pallet(s1, Map.of(a, 10));
+            String no = lpnNo(p);
+
+            // ---- SSCC-18: extension 0 + company prefix + serial reference + check digit, created with the label
+            byte[] label = call(get("/api/v1/lpns/labels?ids=" + p), null).andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
+            String sscc = jdbc.queryForObject("select sscc from lpns where id = ?", String.class, p);
+            assertThat(sscc).hasSize(18).startsWith("08930001");
+            assertThat(Gs1.checkDigit(sscc.substring(0, 17))).isEqualTo(sscc.charAt(17) - '0');
+            assertThat(new PdfTextExtractor(new PdfReader(label)).getTextFromPage(1)).contains(no, "(00)" + sscc);
+            // The SSCC finds the pallet like its LPN code
+            call(get("/api/v1/lpns/by-code?warehouseId=" + wh + "&code=(00)" + sscc), null).andExpect(jsonPath("$.id").value(p));
+
+            // ---- picking: the pallet holds more than this order needs, so it is not picked whole
+            long small = allocatedOrder(a, 4);
+            long smallTask = body(call(post("/api/v1/outbound-orders/" + small + "/release"), null).andExpect(status().isOk())).get("taskIds").get(0).asLong();
+            call(post("/api/v1/tasks/" + smallTask + "/pick-lpn"), Map.of("scannedLocation", "S1-" + n, "lpnCode", no))
+                    .andExpect(jsonPath("$.code").value("INVALID_STATE"));
+            long v = jdbc.queryForObject("select version from outbound_orders where id = ?", Long.class, small);
+            call(post("/api/v1/outbound-orders/" + small + "/cancel"), Map.of("version", v)).andExpect(status().isOk());
+
+            long order = allocatedOrder(a, 10);
+            long task = body(call(post("/api/v1/outbound-orders/" + order + "/release"), null).andExpect(status().isOk())).get("taskIds").get(0).asLong();
+            call(post("/api/v1/tasks/" + task + "/pick-lpn"), Map.of("scannedLocation", "S2-" + n, "lpnCode", no))
+                    .andExpect(jsonPath("$.code").value("WRONG_LOCATION"));
+            call(post("/api/v1/tasks/" + task + "/pick-lpn"), Map.of("scannedLocation", "S1-" + n, "lpnCode", sscc))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.taskIds[0]").value(task));
+            assertThat(jdbc.queryForObject("select status from tasks where id = ?", String.class, task)).isEqualTo("DONE");
+            assertThat(jdbc.queryForObject("select status from outbound_orders where id = ?", String.class, order)).isEqualTo("PICKED");
+            JsonNode picked = body(call(get("/api/v1/lpns/" + p), null));
+            assertThat(picked.get("locationCode").asText()).isEqualTo("PACK-" + n);
+            assertThat(picked.get("orderNo").asText()).isNotBlank();
+            assertThat(content(p, a)).isEqualByComparingTo("10");
+            assertThat(onHand(s1, a)).isEqualByComparingTo("0");
+            // Kept for the order: not moved elsewhere
+            call(post("/api/v1/lpns/" + p + "/move"), Map.of("toLocation", "S2-" + n)).andExpect(jsonPath("$.code").value("INVALID_STATE"));
+
+            // ---- packing: one package numbered with the SSCC, closed at once
+            JsonNode view = body(call(get("/api/v1/outbound-orders/" + order + "/packing"), null));
+            assertThat(view.get("pallets").get(0).get("lpnNo").asText()).isEqualTo(no);
+            JsonNode pkg = body(call(post("/api/v1/outbound-orders/" + order + "/pallets"), Map.of("lpnCode", "(00)" + sscc, "weightKg", 180))
+                    .andExpect(status().isCreated()));
+            assertThat(pkg.get("packageNo").asText()).isEqualTo(sscc);
+            assertThat(pkg.get("closed").asBoolean()).isTrue();
+            assertThat(pkg.get("lpnNo").asText()).isEqualTo(no);
+            assertThat(jdbc.queryForObject("select status from outbound_orders where id = ?", String.class, order)).isEqualTo("PACKED");
+            call(post("/api/v1/outbound-orders/" + order + "/pallets"), Map.of("lpnCode", no)).andExpect(jsonPath("$.code").value("INVALID_STATE"));
+            call(post("/api/v1/packages/" + pkg.get("id").asLong() + "/reopen"), null).andExpect(jsonPath("$.code").value("INVALID_STATE"));
+
+            // ---- shipping: the pallet leaves with its label
+            long ship = body(call(post("/api/v1/shipments"), Map.of("warehouseId", wh)).andExpect(status().isCreated())).get("id").asLong();
+            call(post("/api/v1/shipments/" + ship + "/packages"), Map.of("packageNos", List.of(sscc))).andExpect(status().isOk());
+            call(post("/api/v1/shipments/" + ship + "/ship"), Map.of()).andExpect(status().isOk());
+            assertThat(jdbc.queryForObject("select status from lpns where id = ?", String.class, p)).isEqualTo("SHIPPED");
+            assertThat(content(p, a)).isEqualByComparingTo("0");
+            assertThat(jdbc.queryForObject("select status from outbound_orders where id = ?", String.class, order)).isEqualTo("SHIPPED");
+            // A shipped label is not used again
+            long fresh = pallet(s1, Map.of(a, 1));
+            call(post("/api/v1/lpns/" + fresh + "/transfer"), Map.of("toLpn", no)).andExpect(jsonPath("$.code").value("INVALID_STATE"));
+        } finally {
+            jdbc.update("delete from settings where setting_key = 'outbound.gs1CompanyPrefix' and warehouse_id is null");
+        }
+    }
+
+    @Test
+    void allocationReservesAWholePalletFirst() throws Exception {
+        // Loose goods in the first bin of the walk, a pallet of the same lot further on
+        jdbc.update("insert into inventory_balances (warehouse_id, location_id, product_id, status, qty_on_hand) values (?, ?, ?, 'AVAILABLE', 6)", wh, s1, b);
+        jdbc.update("insert into inventory_balances (warehouse_id, location_id, product_id, status, qty_on_hand) values (?, ?, ?, 'AVAILABLE', 8)", wh, s2, b);
+        long p = pallet(s2, Map.of(b, 8));
+        long order = allocatedOrder(b, 8);
+        assertThat(jdbc.queryForList("""
+                select r.location_id from reservations r join outbound_order_lines l on l.id = r.outbound_order_line_id
+                where l.outbound_order_id = ? and r.status = 'ACTIVE'""", Long.class, order)).containsExactly(s2);
+        // More than the pallet: the pallet whole, the rest loose
+        long more = allocatedOrder(b, 2);
+        assertThat(jdbc.queryForList("""
+                select r.location_id from reservations r join outbound_order_lines l on l.id = r.outbound_order_line_id
+                where l.outbound_order_id = ? and r.status = 'ACTIVE'""", Long.class, more)).containsExactly(s1);
+        assertThat(content(p, b)).isEqualByComparingTo("8");
     }
 
     long pallet(Long location, Map<Long, Integer> contents) {

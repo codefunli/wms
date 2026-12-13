@@ -360,7 +360,9 @@ t('lpns','inv','Pallet hoặc thùng có mã LPN (license plate): di chuyển c�
 lpn_no|varchar(30)|NN UQ|Mã in trên nhãn, LP-yyyyMMdd-nnnn
 warehouse_id|bigint|NN FK:warehouses|
 location_id|bigint|FK:locations|Vị trí đang đặt; NULL khi chưa dùng hoặc đã rỗng
-status|varchar(20)|NN|NEW (đã in nhãn, chưa dùng), ACTIVE (đang chứa hàng), EMPTY
+sscc|varchar(18)||Mã SSCC-18 (GS1), sinh khi cấu hình có mã doanh nghiệp GS1; duy nhất
+status|varchar(20)|NN|NEW (đã in nhãn, chưa dùng), ACTIVE (đang chứa hàng), EMPTY, SHIPPED (đã giao nguyên pallet)
+outbound_order_id|bigint|FK:outbound_orders|Đơn xuất đã lấy nguyên pallet này (mục 8.26)
 version|bigint|NN|@Version (optimistic lock)|default 0`,{i:['warehouse_id, status','location_id']});
 t('lpn_contents','inv','Hàng trong một LPN theo sản phẩm, lô; là lớp theo dõi bên trên tồn theo vị trí.',`
 lpn_id|bigint|NN FK:lpns|
@@ -534,6 +536,7 @@ t('packages','out','Thùng đã đóng gói.',`
 package_no|varchar(40)|NN UQ|Mã thùng / SSCC
 shipment_id|bigint|FK:shipments|Gán khi xếp lên chuyến
 outbound_order_id|bigint|NN FK:outbound_orders|
+lpn_id|bigint|FK:lpns|Kiện là một pallet giao nguyên (mục 8.26)
 weight_kg|numeric(10,3)||
 packed_by|bigint|FK:users|
 packed_at|timestamptz||`,{i:['outbound_order_id','shipment_id']});

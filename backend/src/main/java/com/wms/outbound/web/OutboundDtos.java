@@ -159,14 +159,31 @@ public final class OutboundDtos {
                                   String lotNo, BigDecimal qty, List<String> serials) {
     }
 
+    /** lpnNo: set when the package is a pallet shipped whole (design doc 8.26); packageNo is then its SSCC or LPN code. */
     public record PackageView(Long id, String packageNo, Long orderId, String orderNo, Long shipmentId, String shipmentNo,
                               boolean closed, BigDecimal weightKg, Instant packedAt, String packedByName,
-                              List<PackageItemView> items) {
+                              List<PackageItemView> items, Long lpnId, String lpnNo) {
+    }
+
+    /** A pallet picked whole for the order, waiting at the packing location to be packed as one package. */
+    public record PalletView(Long lpnId, String lpnNo, String sscc, String locationCode, BigDecimal totalQty, int productCount) {
+    }
+
+    /** Pick a whole pallet on a PICK task: the bin scanned, then the pallet label (LPN code or SSCC). */
+    public record LpnPickRequest(Long version, @NotBlank @Size(max = 40) String scannedLocation,
+                                 @NotBlank @Size(max = 64) String lpnCode) {
+    }
+
+    public record LpnPickResult(Long lpnId, String lpnNo, BigDecimal qty, List<Long> taskIds) {
+    }
+
+    /** Pack a pallet picked whole for the order as one package (closed at once). */
+    public record PalletPackRequest(@NotBlank @Size(max = 64) String lpnCode, @Positive BigDecimal weightKg) {
     }
 
     public record PackingView(Long orderId, String orderNo, OutboundOrderStatus status, Long version, String customerName,
                               String carrierName, String shipToName, String shipToAddress, boolean complete,
-                              List<PackingLine> lines, List<PackageView> packages) {
+                              List<PackingLine> lines, List<PackageView> packages, List<PalletView> pallets) {
     }
 
     /** serials: one per unit, required for products with track_serial (design doc 8.25). */

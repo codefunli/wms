@@ -132,15 +132,24 @@ public class AllocationService {
                 Long only = lot;
                 cs = cs.stream().filter(c -> java.util.Objects.equals(c.lotId(), only)).toList();
             }
-            for (Candidate c : cs) {
+            Map<Long, BigDecimal> taken = new HashMap<>();
+            for (Object[] e : palletsFirst(o.getWarehouseId(), p.getId(), cs, remaining)) {
+                Candidate c = (Candidate) e[0];
+                BigDecimal cap = (BigDecimal) e[1];
                 if (remaining.signum() == 0) {
                     break;
                 }
-                used.add(c.balanceId());
-                BigDecimal take = remaining.min(c.available());
+                if (!used.contains(c.balanceId())) {
+                    used.add(c.balanceId());
+                }
+                BigDecimal take = remaining.min(c.available().subtract(taken.getOrDefault(c.balanceId(), BigDecimal.ZERO)));
+                if (cap != null) {
+                    take = take.min(cap);
+                }
                 if (take.signum() <= 0) {
                     continue;
                 }
+                taken.merge(c.balanceId(), take, BigDecimal::add);
                 inventory.reserve(c.balanceId(), take);
                 Reservation r = new Reservation();
                 r.setOutboundOrderLineId(line.getId());
@@ -306,6 +315,56 @@ public class AllocationService {
                     r.getLocationId(), loc.get(r.getId())[0], r.getLotId(), (String) lot.get(r.getId())[0],
                     (LocalDate) lot.get(r.getId())[1], r.getQty(), r.getStatus().name());
         }).toList();
+    }
+
+    /**
+     * Whole pallets first (design doc 8.26, setting outbound.fullPalletFirst): among the lots the strategy would
+     * use for this need anyway (so FIFO / FEFO is kept), a single-product pallet free to pick and holding no more
+     * than what is still needed is reserved as a whole, largest first, so it can be picked and shipped as it is.
+     * Returns the candidates to take in order, each with a cap (the pallets' total) or null (as much as needed).
+     */
+    private List<Object[]> palletsFirst(Long warehouseId, Long productId, List<Candidate> cs, BigDecimal need) {
+        List<Object[]> plain = new ArrayList<>();
+        cs.forEach(c -> plain.add(new Object[] {c, null}));
+        if (!settings.flag(SettingsService.OUT_FULL_PALLET_FIRST, warehouseId, true)) {
+            return plain;
+        }
+        java.util.Set<String> lots = new java.util.HashSet<>();
+        BigDecimal acc = BigDecimal.ZERO;
+        for (Candidate c : cs) {
+            if (acc.compareTo(need) >= 0) {
+                break;
+            }
+            lots.add(String.valueOf(c.lotId()));
+            acc = acc.add(c.available());
+        }
+        List<Object[]> out = new ArrayList<>();
+        BigDecimal left = need;
+        for (Candidate c : cs) {
+            if (left.signum() == 0 || !lots.contains(String.valueOf(c.lotId()))) {
+                continue;
+            }
+            List<BigDecimal> pallets = jdbc.queryForList("""
+                    select c.qty from lpns l join lpn_contents c on c.lpn_id = l.id
+                    where l.location_id = ? and l.status = 'ACTIVE' and l.outbound_order_id is null
+                      and c.product_id = ? and c.lot_id is not distinct from ?
+                      and not exists (select 1 from lpn_contents x where x.lpn_id = l.id and x.id <> c.id)
+                      and not exists (select 1 from tasks t where t.lpn_id = l.id and t.task_type = 'PUTAWAY'
+                                      and t.status in ('PENDING', 'ASSIGNED', 'IN_PROGRESS'))
+                    order by c.qty desc, l.id""", BigDecimal.class, c.locationId(), productId, c.lotId());
+            BigDecimal cap = BigDecimal.ZERO;
+            for (BigDecimal q : pallets) {
+                if (cap.add(q).compareTo(left) <= 0 && cap.add(q).compareTo(c.available()) <= 0) {
+                    cap = cap.add(q);
+                }
+            }
+            if (cap.signum() > 0) {
+                out.add(new Object[] {c, cap});
+                left = left.subtract(cap);
+            }
+        }
+        out.addAll(plain);
+        return out;
     }
 
     record Candidate(long balanceId, long locationId, String locationCode, String zoneType, Long lotId, String lotNo,

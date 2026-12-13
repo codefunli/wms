@@ -305,7 +305,12 @@
     "scanSerialFor": "{sku}: quét serial {n}/{total}",
     "serialTwice": "Serial {serial} đã quét rồi.",
     "deliveryNote": "Phiếu giao hàng",
-    "pickedSerials": "Serial đã soạn, chờ đóng gói"
+    "pickedSerials": "Serial đã soạn, chờ đóng gói",
+    "palletBadge": "Pallet {lpn}",
+    "unpackPallet": "Bỏ pallet ra",
+    "palletsToPack": "Pallet lấy nguyên, chờ đóng",
+    "packPallet": "Đóng nguyên pallet",
+    "scanPallet": "Quét nhãn pallet (LPN hoặc SSCC)"
   },
   "qc": {
     "pass": "Đạt",
@@ -492,7 +497,11 @@
     "palletDrop": "Bỏ pallet",
     "palletSaved": "Đã đếm pallet {lpn}",
     "palletMoved": "Pallet {lpn} ghi ở {from}; đã chuyển về vị trí này trên sổ.",
-    "serialCountHint": "Quét serial từng đơn vị; số lượng là số serial đã quét."
+    "serialCountHint": "Quét serial từng đơn vị; số lượng là số serial đã quét.",
+    "wholePallet": "Lấy nguyên pallet",
+    "palletHint": "Quét nhãn pallet ở vị trí này. Pallet chỉ được lấy nguyên khi chứa đúng hàng đơn cần ở đây; thừa thì tách pallet trước.",
+    "scanPallet": "Quét nhãn pallet (LPN hoặc SSCC)",
+    "palletPicked": "Đã lấy nguyên pallet {lpn} ({n} tác vụ); đưa cả pallet tới khu đóng gói."
   },
   "strategy": {
     "title": "Chiến lược kho",
@@ -1257,7 +1266,8 @@
     "transferMode": "Gộp / tách pallet",
     "moveMode": "Chuyển cả pallet",
     "merged": "Đã gộp {from} vào {to}.",
-    "split": "Đã tách {n, plural, other {# mã}} từ {from} sang {to}."
+    "split": "Đã tách {n, plural, other {# mã}} từ {from} sang {to}.",
+    "pickedForOrder": "Đã lấy nguyên cho đơn {order}"
   },
   "pin": {
     "title": "Mã PIN mở khóa",

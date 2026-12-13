@@ -2,6 +2,8 @@ package com.wms.outbound.web;
 
 import com.wms.common.tx.TxRetry;
 import com.wms.outbound.service.PickService;
+import com.wms.outbound.web.OutboundDtos.LpnPickRequest;
+import com.wms.outbound.web.OutboundDtos.LpnPickResult;
 import com.wms.outbound.web.OutboundDtos.ShortRequest;
 import com.wms.outbound.web.OutboundDtos.ShortResult;
 import jakarta.validation.Valid;
@@ -21,6 +23,13 @@ public class PickController {
     public PickController(PickService picks, TxRetry tx) {
         this.picks = picks;
         this.tx = tx;
+    }
+
+    /** Picks a whole pallet on a PICK task (design doc 8.26). */
+    @PostMapping("/api/v1/tasks/{id}/pick-lpn")
+    @PreAuthorize("hasAuthority('TASK_EXECUTE')")
+    public LpnPickResult pickLpn(@PathVariable Long id, @Valid @RequestBody LpnPickRequest body) {
+        return tx.run(() -> picks.pickLpn(id, body));
     }
 
     @PostMapping("/api/v1/tasks/{id}/short")

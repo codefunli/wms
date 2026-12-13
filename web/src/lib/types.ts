@@ -129,6 +129,8 @@ export type PackageItem = { id: number; lineId: number; productId: number; sku: 
 export type ShippingPackage = {
   id: number; packageNo: string; orderId: number; orderNo: string; shipmentId?: number; shipmentNo?: string; closed: boolean;
   weightKg?: number; packedAt?: string; packedByName?: string; items: PackageItem[];
+  /** Set when the package is a pallet shipped whole (packageNo is then its SSCC or LPN code). */
+  lpnId?: number | null; lpnNo?: string | null;
 };
 
 export type PackingView = {
@@ -136,6 +138,8 @@ export type PackingView = {
   shipToName?: string; shipToAddress?: string; complete: boolean;
   lines: { lineId: number; lineNo: number; productId: number; sku: string; productName: string; baseUomCode: string; orderedQty: number; pickedQty: number; packedQty: number; toPackQty: number; trackSerial: boolean; pickedSerials: string[] }[];
   packages: ShippingPackage[];
+  /** Pallets picked whole for the order, waiting to be packed as one package each. */
+  pallets: { lpnId: number; lpnNo: string; sscc?: string | null; locationCode?: string | null; totalQty: number; productCount: number }[];
 };
 
 export type Shipment = {
@@ -358,9 +362,11 @@ export type LpnContent = {
 };
 export type Lpn = {
   id: number; lpnNo: string; warehouseId: number; warehouseCode: string; locationId?: number | null; locationCode?: string | null;
-  status: "NEW" | "ACTIVE" | "EMPTY"; totalQty: number; contents: LpnContent[];
+  status: "NEW" | "ACTIVE" | "EMPTY" | "SHIPPED"; totalQty: number; contents: LpnContent[];
   putaway: { taskId: number; taskNo: string; status: string; qty: number; suggestedLocationCode?: string | null }[];
   receiving: boolean; createdAt: string; updatedAt?: string | null; version: number;
+  /** SSCC-18 when a GS1 company prefix is configured; the order it was picked whole for. */
+  sscc?: string | null; outboundOrderId?: number | null; orderNo?: string | null;
 };
 export type LpnRow = {
   id: number; lpnNo: string; locationCode?: string | null; status: string; productCount: number; totalQty: number;

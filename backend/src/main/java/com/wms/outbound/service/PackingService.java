@@ -28,6 +28,7 @@ import com.wms.outbound.web.OutboundDtos.PackageItemView;
 import com.wms.outbound.web.OutboundDtos.PackageView;
 import com.wms.outbound.web.OutboundDtos.PackingLine;
 import com.wms.outbound.web.OutboundDtos.PackingView;
+import com.wms.outbound.web.OutboundDtos.PalletView;
 import com.wms.system.service.SettingsService;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -65,12 +66,14 @@ public class PackingService {
     private final Messages messages;
     private final SortService sorting;
     private final SerialService serials;
+    private final com.wms.inventory.service.LpnService lpns;
 
     public PackingService(OutboundOrderService orders, AllocationService allocation, ShippingPackageRepository packages,
                           ShippingPackageItemRepository items, ShipmentRepository shipments, ProductRepository products,
                           UomRepository uoms, LotRepository lots, UomConversionService conversion, SettingsService settings,
                           DocumentNumberService numbers, JdbcTemplate jdbc, Messages messages, SortService sorting,
-                          SerialService serials) {
+                          SerialService serials, com.wms.inventory.service.LpnService lpns) {
+        this.lpns = lpns;
         this.sorting = sorting;
         this.serials = serials;
         this.orders = orders;
@@ -128,12 +131,21 @@ public class PackingService {
         if (lotNo == null && m.gs1() != null) {
             lotNo = m.gs1().lot();
         }
+        return packGoods(p, o, product, qty, lotNo, null, req.serials());
+    }
+
+    /**
+     * Puts qty of a product into a carton from what is picked and not packed yet. The lot to pack may be given (the
+     * content of a pallet, onlyLot); otherwise lotNo (lot-tracked products) narrows the picked lots.
+     */
+    private ShippingPackage packGoods(ShippingPackage p, OutboundOrder o, Product product, BigDecimal qty, String lotNo, Long onlyLot,
+                                      List<String> scannedSerials) {
         List<OutboundOrderLine> ls = orders.lines(o.getId()).stream().filter(l -> l.getProductId().equals(product.getId())).toList();
         if (ls.isEmpty()) {
             throw new ApiException(ErrorCode.WRONG_PRODUCT, product.getSku(), o.getOrderNo());
         }
-        Long lotFilter = null;
-        if (lotNo != null && Boolean.TRUE.equals(product.getTrackLot())) {
+        Long lotFilter = onlyLot;
+        if (lotFilter == null && lotNo != null && Boolean.TRUE.equals(product.getTrackLot())) {
             String wanted = lotNo;
             lotFilter = lots.findOne(Specs.<Lot>eq("productId", product.getId()).and(Specs.eq("lotNo", wanted)))
                     .map(Lot::getId).orElseThrow(() -> new ApiException(ErrorCode.WRONG_LOT, wanted, "—"));
@@ -173,7 +185,7 @@ public class PackingService {
         // Serial-tracked products: one serial per unit, checked before anything is written
         List<SerialService.Serial> sx = Boolean.TRUE.equals(product.getTrackSerial())
                 ? serials.forPacking(product, o.getWarehouseId(), ls.stream().map(OutboundOrderLine::getId).toList(), o.getWaveId(),
-                        SerialService.parse(product, req.serials(), qty))
+                        SerialService.parse(product, scannedSerials, qty))
                 : List.of();
         if (!sx.isEmpty() && sx.get(0).status() == com.wms.inventory.domain.SerialStatus.PICKED) {
             // Units scanned at picking go to the order line and lot they were picked for
@@ -241,6 +253,46 @@ public class PackingService {
         }
     }
 
+    /**
+     * Packs a pallet picked whole for the order as one package (design doc 8.26): numbered with the pallet's SSCC
+     * (or its LPN code without a GS1 prefix), holding the pallet's contents, closed at once.
+     */
+    public ShippingPackage packPallet(Long orderId, String lpnCode, BigDecimal weightKg) {
+        OutboundOrder o = orders.lock(orderId);
+        var pallet = lpns.forPacking(o.getWarehouseId(), lpnCode, o.getId(), o.getOrderNo());
+        packages.findOne(Specs.<ShippingPackage>eq("lpnId", pallet.id())).ifPresent(x -> {
+            throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.lpnPacked", pallet.lpnNo(), x.getPackageNo()));
+        });
+        ShippingPackage p = open(o.getId());
+        String sscc = lpns.sscc(pallet.id());
+        p.setPackageNo(sscc != null ? sscc : pallet.lpnNo());
+        p.setLpnId(pallet.id());
+        for (var c : pallet.contents()) {
+            Product product = products.findById(c.productId()).orElseThrow();
+            if (Boolean.TRUE.equals(product.getTrackSerial())) {
+                throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.lpnPickSerial", pallet.lpnNo(), product.getSku()));
+            }
+            packGoods(p, o, product, c.qty(), c.lotNo(), c.lotId(), null);
+        }
+        return close(p.getId(), weightKg);
+    }
+
+    public void releasePallets(Long orderId) {
+        lpns.releaseOrder(orderId);
+    }
+
+    /** Called when the shipment carrying pallet packages leaves. */
+    public void palletsShipped(List<Long> lpnIds) {
+        lpns.shipped(lpnIds);
+    }
+
+    /** A pallet package keeps exactly the pallet: it is not opened to change its content, only removed whole. */
+    private void notPallet(ShippingPackage p) {
+        if (p.getLpnId() != null) {
+            throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.palletPackage", p.getPackageNo()));
+        }
+    }
+
     public ShippingPackage removeItem(Long packageId, Long itemId) {
         ShippingPackage p = openPackage(packageId);
         orders.lock(p.getOutboundOrderId());
@@ -273,6 +325,7 @@ public class PackingService {
     public ShippingPackage reopen(Long packageId) {
         ShippingPackage p = get(packageId);
         OutboundOrder o = orders.lock(p.getOutboundOrderId());
+        notPallet(p);
         if (p.getPackedAt() == null || p.getShipmentId() != null) {
             throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.packageOnShipment", p.getPackageNo()));
         }
@@ -284,8 +337,25 @@ public class PackingService {
         return p;
     }
 
-    /** Deletes an empty open carton (opened by mistake). */
+    /**
+     * Deletes an empty open carton (opened by mistake), or a pallet package not on a shipment yet: the pallet is
+     * unpacked whole and waits at the packing location again.
+     */
     public void discard(Long packageId) {
+        ShippingPackage pp = get(packageId);
+        if (pp.getLpnId() != null) {
+            OutboundOrder o = orders.lock(pp.getOutboundOrderId());
+            if (pp.getShipmentId() != null) {
+                throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.packageOnShipment", pp.getPackageNo()));
+            }
+            items.deleteAll(items.findAll(Specs.<ShippingPackageItem>eq("packageId", pp.getId())));
+            packages.delete(pp);
+            packages.flush();
+            if (o.getStatus() == OutboundOrderStatus.PACKED) {
+                o.setStatus(OutboundOrderStatus.PICKED);
+            }
+            return;
+        }
         ShippingPackage p = openPackage(packageId);
         OutboundOrder o = orders.lock(p.getOutboundOrderId());
         if (items.exists(Specs.<ShippingPackageItem>eq("packageId", p.getId()))) {
@@ -343,9 +413,19 @@ public class PackingService {
                     uoms.findById(p.getBaseUomId()).map(u -> u.getCode()).orElse(null), orders.orderedBase(l),
                     l.getPickedQty(), pk, toPack, Boolean.TRUE.equals(p.getTrackSerial()), picked.getOrDefault(l.getId(), List.of())));
         }
-        List<PackageView> pv = packagesOf(o.getId()).stream().map(this::packageView).toList();
+        List<ShippingPackage> ps = packagesOf(o.getId());
+        List<PackageView> pv = ps.stream().map(this::packageView).toList();
+        // Pallets picked whole and not packed yet
+        java.util.Set<Long> packedPallets = new java.util.HashSet<>();
+        ps.forEach(x -> {
+            if (x.getLpnId() != null) {
+                packedPallets.add(x.getLpnId());
+            }
+        });
+        List<PalletView> pallets = lpns.pickedFor(o.getId()).stream().filter(v -> !packedPallets.contains(v.id()))
+                .map(v -> new PalletView(v.id(), v.lpnNo(), v.sscc(), v.locationCode(), v.totalQty(), v.contents().size())).toList();
         return new PackingView(o.getId(), o.getOrderNo(), o.getStatus(), o.getVersion(), orders.partnerName(o.getCustomerId()),
-                orders.partnerName(o.getCarrierId()), o.getShipToName(), o.getShipToAddress(), complete, out, pv);
+                orders.partnerName(o.getCarrierId()), o.getShipToName(), o.getShipToAddress(), complete, out, pv, pallets);
     }
 
     @Transactional(readOnly = true)
@@ -363,7 +443,8 @@ public class PackingService {
                     lotNo, i.getQty(), sn.getOrDefault(i.getOutboundOrderLineId() + ":" + i.getLotId(), List.of())));
         }
         return new PackageView(p.getId(), p.getPackageNo(), p.getOutboundOrderId(), orderNo, p.getShipmentId(), shipmentNo,
-                p.getPackedAt() != null, p.getWeightKg(), p.getPackedAt(), packedBy, iv);
+                p.getPackedAt() != null, p.getWeightKg(), p.getPackedAt(), packedBy, iv, p.getLpnId(),
+                p.getLpnId() == null ? null : jdbc.queryForObject("select lpn_no from lpns where id = ?", String.class, p.getLpnId()));
     }
 
     private ShippingPackage openPackage(Long id) {

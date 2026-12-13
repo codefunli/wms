@@ -518,6 +518,8 @@ Giá trị chung có `warehouse_id = NULL`; dòng có `warehouse_id` ghi đè ch
 | `outbound.allowLotSubstitution` | boolean | true | Cho đổi lô khi soạn (mục 8.7) |
 | `outbound.allowPartialShipment` | boolean | false | Cho giao đơn khi còn thiếu hàng |
 | `outbound.requirePackageWeight` | boolean | false | Bắt buộc nhập cân nặng khi đóng thùng |
+| `outbound.fullPalletFirst` | boolean | true | Phân bổ giữ trọn pallet một mã hàng trước (trong các lô chiến lược vẫn dùng) để lấy và giao nguyên pallet (mục 8.26) |
+| `outbound.gs1CompanyPrefix` | text | (trống) | Mã doanh nghiệp GS1 6–12 chữ số; có thì cấp SSCC-18 cho LPN (mục 8.26). Chỉ có giá trị chung |
 | `outbound.serialAtPick` | boolean | true | Hàng có serial phải quét serial từng chiếc khi soạn; đóng gói chỉ nhận serial đã soạn cho đơn (mục 8.25) |
 | `outbound.packingLocationCode` | string | `PACK-01` | Vị trí đóng gói mặc định |
 | `wave.maxOrders` | number | 30 | Số đơn tối đa trong một đợt |
@@ -895,6 +897,7 @@ LPN (license plate number) là mã dán trên một pallet hoặc thùng hàng. 
 | `NEW` | Đã tạo mã và in nhãn, chưa dùng |
 | `ACTIVE` | Đang chứa hàng, đặt tại `location_id` |
 | `EMPTY` | Hết hàng; không còn vị trí, nhãn dùng lại được cho lần nhận sau |
+| `SHIPPED` | Đã giao nguyên pallet; nhãn đi theo hàng, không dùng lại (nhận vào, gộp vào: `INVALID_STATE`) |
 
 **Nhận hàng vào pallet:** màn nhận hàng có thanh "Pallet": quét nhãn LPN in sẵn hoặc bấm "Pallet mới" (tạo mã và in nhãn). Mọi lần quét sau đó gửi `lpnCode` và cộng vào pallet. LPN phải có sẵn trong kho (`LPN_NOT_FOUND`). LPN `NEW` / `EMPTY` được đặt tại vị trí nhận; LPN đang `ACTIVE` ở vị trí khác thì không nhận thêm. Xóa dòng nhận thì số lượng rời khỏi pallet. Hoàn tất phiếu nhận: tác vụ cất hàng của các dòng trong pallet mang `tasks.lpn_id`.
 
@@ -922,7 +925,22 @@ Trên PDA, màn pallet có nút *Gộp / tách pallet*: quét pallet nguồn, nh
 
 **Hàng rời pallet bằng luồng khác:** soạn hàng, điều chỉnh, kiểm kê, cất từng tác vụ, chuyển lẻ… chỉ làm giảm tồn tại vị trí. Trước khi giao dịch commit, ở mỗi (vị trí, sản phẩm, lô) vừa giảm, nếu tổng trong các pallet tại đó lớn hơn tồn thực có thì phần chênh được trừ khỏi pallet, **pallet ít hàng nhất trước** (pallet đã mở). Pallet hết hàng chuyển `EMPTY`. Hàng tăng thêm tại vị trí (kiểm kê thừa, nhập lẻ) là hàng rời, không tự vào pallet.
 
-Chưa có: xuất nguyên pallet (thùng giao hàng đã có mã riêng ở mục 8.17), LPN lồng nhau (thùng trong pallet), mã SSCC-18 cho LPN. Kiểm kê theo pallet: mục 8.10.
+**Mã SSCC-18** (từ bản 0.34): khi cấu hình `{outbound.gs1CompanyPrefix}` (mã doanh nghiệp GS1, 6–12 chữ số), mỗi LPN được cấp một SSCC lúc tạo mã hoặc lần in nhãn đầu: số mở rộng `0` + mã doanh nghiệp + số tham chiếu (lấy từ sequence `sscc_serial_seq`, đủ 16 chữ số) + số kiểm tra GS1. SSCC duy nhất, lưu ở `lpns.sscc`. Mọi ô quét pallet nhận cả mã LPN lẫn SSCC (18 chữ số, dạng `(00)…` hay nhãn GS1-128 máy quét gửi lên). Không cấu hình thì không dùng SSCC.
+
+**Nhãn pallet** (`GET /lpns/labels?format=pdf`, khổ A6 105 × 148 mm, theo kiểu nhãn logistic GS1): kho, mã LPN chữ lớn và Code 128, danh sách hàng (SKU · lô · số lượng, tối đa 7 dòng), đơn đã lấy pallet (nếu có), và khi có SSCC thì mã vạch **GS1-128 `(00)` + SSCC** ở cuối nhãn. ZPL vẫn là nhãn 100 × 50 mm như trước.
+
+**Xuất nguyên pallet** (từ bản 0.34):
+
+| Bước | Quy tắc |
+|---|---|
+| Phân bổ (`{outbound.fullPalletFirst}`, mặc định bật) | Trong các lô mà chiến lược FIFO / FEFO vẫn sẽ dùng cho số cần giữ (không phá thứ tự lô), pallet **một mã hàng một lô**, đang `ACTIVE`, không có tác vụ cất đang mở, chưa thuộc đơn nào và **không lớn hơn số còn cần** được giữ trọn trước, pallet lớn trước; phần còn lại giữ như cũ. Nhờ vậy tác vụ soạn rơi đúng vào vị trí có pallet |
+| Soạn (`POST /tasks/{id}/pick-lpn`) | Trên PDA, sau khi quét vị trí, bấm *Lấy nguyên pallet* rồi quét nhãn pallet (LPN hoặc SSCC). Pallet phải ở đúng vị trí đó (`state.lpnPickNotHere`), không đang nhận / chờ cất, chưa lấy cho đơn khác. Các tác vụ `PICK` đang mở của **cùng đơn tại vị trí đó** (tác vụ đang làm trước, không lấy tác vụ người khác đã nhận) phải phủ đủ từng sản phẩm, lô trên pallet; pallet có nhiều hơn số đơn cần thì từ chối, hướng dẫn **tách pallet** trước. Mỗi tác vụ được soạn phần của nó như soạn thường (giao dịch `PICK`), pallet chuyển tới khu đóng gói và ghi `lpns.outbound_order_id`. Không áp dụng cho soạn gộp và hàng có serial (soạn từng chiếc) |
+| Pallet đã lấy cho đơn | Không chuyển, gộp, tách được (`state.lpnPicked`) cho tới khi giao hoặc hủy đơn |
+| Đóng gói (`POST /outbound-orders/{id}/pallets`) | Bàn đóng gói liệt kê pallet chờ đóng (`pallets` trong `GET …/packing`); quét nhãn pallet hoặc bấm *Đóng nguyên pallet*: tạo **một kiện** `packages` có `lpn_id`, số kiện = SSCC (không có thì mã LPN), chứa đúng hàng trong pallet, đóng ngay (cân nặng tùy chọn) và in nhãn giao hàng; nhãn giao hàng của kiện SSCC in mã vạch GS1-128 `(00)`. Kiện pallet không mở lại để sửa (`state.palletPackage`); *Bỏ pallet ra* (`DELETE /packages/{id}`, khi chưa lên chuyến) trả pallet về trạng thái chờ đóng |
+| Giao (`POST /shipments/{id}/ship`) | Như kiện thường; pallet chuyển `SHIPPED`, xóa nội dung, bỏ vị trí. Phiếu giao hàng ghi số kiện (SSCC) ở cột thùng |
+| Hủy đơn | Pallet ở lại khu đóng gói và được trả tự do (`outbound_order_id` = null); hàng về kệ theo tác vụ `MOVE` như hàng lẻ (mục 8.9) |
+
+Chưa có: LPN lồng nhau (thùng trong pallet), lấy nguyên pallet nhiều mã hàng cho nhiều dòng của nhiều đơn. Kiểm kê theo pallet: mục 8.10.
 
 ### 8.27. Mã PIN mở khóa PDA
 

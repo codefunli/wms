@@ -227,6 +227,14 @@ public class OutboundController {
         return ResponseEntity.created(URI.create("/api/v1/packages/" + v.id())).body(v);
     }
 
+    /** Packs a pallet picked whole for the order as one closed package (design doc 8.26). */
+    @PostMapping("/{id}/pallets")
+    @PreAuthorize("hasAuthority('OUTBOUND_PACK')")
+    public ResponseEntity<PackageView> packPallet(@PathVariable Long id, @Valid @RequestBody OutboundDtos.PalletPackRequest body) {
+        PackageView v = tx.run(() -> packing.packageView(packing.packPallet(id, body.lpnCode(), body.weightKg())));
+        return ResponseEntity.created(URI.create("/api/v1/packages/" + v.id())).body(v);
+    }
+
     /** Shipping labels of every carton of the order. */
     @GetMapping("/{id}/labels")
     @PreAuthorize("hasAuthority('OUTBOUND_VIEW')")

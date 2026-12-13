@@ -9,6 +9,7 @@ import com.wms.inventory.domain.StockStatus;
 import com.wms.inventory.domain.TxnType;
 import com.wms.inventory.service.DocRef;
 import com.wms.inventory.service.InventoryService;
+import com.wms.inventory.service.LpnService;
 import com.wms.inventory.service.SerialService;
 import com.wms.inventory.service.StockKey;
 import com.wms.masterdata.domain.Location;
@@ -26,6 +27,8 @@ import com.wms.outbound.domain.Reservation;
 import com.wms.outbound.domain.ReservationStatus;
 import com.wms.outbound.repository.OutboundOrderLineRepository;
 import com.wms.outbound.repository.ReservationRepository;
+import com.wms.outbound.web.OutboundDtos.LpnPickRequest;
+import com.wms.outbound.web.OutboundDtos.LpnPickResult;
 import com.wms.outbound.web.OutboundDtos.ShortRequest;
 import com.wms.outbound.web.OutboundDtos.ShortResult;
 import com.wms.system.service.SettingsService;
@@ -72,12 +75,15 @@ public class PickService implements TaskConfirmHandler {
 
     private final com.wms.inventory.service.CycleCountService counts;
     private final SerialService serials;
+    private final LpnService lpns;
 
     public PickService(jakarta.persistence.EntityManager em, OutboundOrderService orders, OutboundOrderLineRepository lines, ReservationRepository reservations,
                        AllocationService allocation, WaveService waves, TaskService taskService, WarehouseTaskRepository tasks,
                        InventoryService inventory, LocationRepository locations, LotRepository lots, ProductRepository products,
                        UomConversionService conversion, SettingsService settings, JdbcTemplate jdbc, Messages messages,
-                       com.wms.inventory.service.CycleCountService counts, SerialService serials) {
+                       com.wms.inventory.service.CycleCountService counts, SerialService serials,
+                       LpnService lpns) {
+        this.lpns = lpns;
         this.counts = counts;
         this.serials = serials;
         this.orders = orders;
@@ -208,6 +214,79 @@ public class PickService implements TaskConfirmHandler {
         line.setShortQty(line.getShortQty().add(shortQty));
         afterPick(o);
         return new ShortResult(t.getId(), found, missing, held, again, shortQty, newTasks);
+    }
+
+    // ---------- whole pallets (design doc 8.26)
+
+    /**
+     * Picks a whole pallet instead of scanning goods: the pallet is at the task's bin, and the order's open pick tasks
+     * at that bin (this one first, others not claimed by someone else) cover every product and lot on it. Each task
+     * is picked for its share, the pallet goes to the packing location with the goods and is kept for the order, to
+     * be packed and shipped as one package. A pallet holding more than the order needs is split first (LPN transfer);
+     * batch picks and serial-tracked goods are picked unit by unit.
+     */
+    public LpnPickResult pickLpn(Long taskId, LpnPickRequest req) {
+        WarehouseTask t = taskService.openForAction(taskId, req.version());
+        if (t.getTaskType() != TaskType.PICK) {
+            throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.taskStatus", t.getTaskNo(), t.getTaskType()));
+        }
+        if (WaveService.BATCH_REF_TYPE.equals(t.getRefType())) {
+            throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.lpnPickBatch", t.getTaskNo()));
+        }
+        OutboundOrder o = orders.lock(t.getRefId());
+        Location from = locations.findById(t.getFromLocationId()).orElseThrow();
+        String code = req.scannedLocation().trim().toUpperCase();
+        if (!code.equals(from.getCode())) {
+            throw new ApiException(ErrorCode.WRONG_LOCATION, code, from.getCode());
+        }
+        LpnService.LpnView pallet = lpns.forPick(t.getWarehouseId(), req.lpnCode(), from.getId());
+        Long me = CurrentUser.require().id();
+        List<WarehouseTask> open = new ArrayList<>(tasks.findAll(Specs.<WarehouseTask>eq("refType", WaveService.REF_TYPE)
+                        .and(Specs.eq("refId", o.getId())).and(Specs.eq("taskType", TaskType.PICK))
+                        .and(Specs.eq("fromLocationId", from.getId()))
+                        .and((r, q, cb) -> r.get("status").in(WarehouseTaskStatus.PENDING, WarehouseTaskStatus.ASSIGNED,
+                                WarehouseTaskStatus.IN_PROGRESS)),
+                org.springframework.data.domain.Sort.by("id")).stream()
+                .filter(x -> x.getParentTaskId() == null && (x.getAssignedTo() == null || x.getAssignedTo().equals(me)))
+                .toList());
+        open.sort(java.util.Comparator.comparing((WarehouseTask x) -> !x.getId().equals(t.getId())));
+        for (LpnService.ContentView c : pallet.contents()) {
+            Product p = products.findById(c.productId()).orElseThrow();
+            if (Boolean.TRUE.equals(p.getTrackSerial())) {
+                throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.lpnPickSerial", pallet.lpnNo(), p.getSku()));
+            }
+            BigDecimal need = open.stream().filter(x -> covers(x, c)).map(x -> x.getQty().subtract(x.getDoneQty()))
+                    .reduce(BigDecimal.ZERO, BigDecimal::add);
+            if (need.compareTo(c.qty()) < 0) {
+                throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.lpnPickTooMuch", pallet.lpnNo(), p.getSku(),
+                        c.lotNo() == null ? "—" : c.lotNo(), c.qty().stripTrailingZeros().toPlainString(),
+                        need.stripTrailingZeros().toPlainString(), o.getOrderNo()));
+            }
+        }
+        lpns.pickedFor(pallet.id(), t.getToLocationId(), o.getId());
+        List<Long> touched = new ArrayList<>();
+        for (LpnService.ContentView c : pallet.contents()) {
+            BigDecimal left = c.qty();
+            for (WarehouseTask x : open) {
+                if (left.signum() == 0) {
+                    break;
+                }
+                BigDecimal take = left.min(x.getQty().subtract(x.getDoneQty()));
+                if (!covers(x, c) || take.signum() <= 0) {
+                    continue;
+                }
+                pick(o, x, reservations.findById(x.getReservationId()).orElseThrow(), take, List.of());
+                if (!touched.contains(x.getId())) {
+                    touched.add(x.getId());
+                }
+                left = left.subtract(take);
+            }
+        }
+        return new LpnPickResult(pallet.id(), pallet.lpnNo(), pallet.totalQty(), touched);
+    }
+
+    private static boolean covers(WarehouseTask x, LpnService.ContentView c) {
+        return x.getProductId().equals(c.productId()) && java.util.Objects.equals(x.getLotId(), c.lotId());
     }
 
     // ---------- batch picks (design doc 8.24)

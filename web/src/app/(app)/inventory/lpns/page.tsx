@@ -12,7 +12,7 @@ import { getUser } from "@/lib/session";
 import type { Lpn, LpnRow } from "@/lib/types";
 import { useWarehouseId } from "@/lib/warehouse";
 
-const STATUSES = ["", "NEW", "ACTIVE", "EMPTY"];
+const STATUSES = ["", "NEW", "ACTIVE", "EMPTY", "SHIPPED"];
 
 /**
  * License plates (design doc 8.26): pallets and cases with their contents and location. Labels can be printed
@@ -147,7 +147,7 @@ function LpnDialog({ id, onClose }: { id: number; onClose: () => void }) {
     }
   }
 
-  const canTransfer = l?.status === "ACTIVE" && !l.receiving && l.putaway.length === 0 && (perms.includes("INVENTORY_MOVE") || perms.includes("TASK_EXECUTE"));
+  const canTransfer = l?.status === "ACTIVE" && !l.orderNo && !l.receiving && l.putaway.length === 0 && (perms.includes("INVENTORY_MOVE") || perms.includes("TASK_EXECUTE"));
   const anyTake = Object.values(take).some((v) => Number(v) > 0);
 
   return (
@@ -158,6 +158,8 @@ function LpnDialog({ id, onClose }: { id: number; onClose: () => void }) {
             <StatusBadge value={l.status} />
             <span>{t("location")}: <b className="font-mono">{l.locationCode ?? "—"}</b></span>
             <span className="text-slate-500">{l.warehouseCode}</span>
+            {l.sscc && <span>SSCC <b className="font-mono">{l.sscc}</b></span>}
+            {l.orderNo && <span className="rounded bg-violet-50 px-2 py-0.5 text-violet-800">{t("pickedForOrder", { order: l.orderNo })}</span>}
             <Button className="ml-auto" onClick={() => openPdf(`/lpns/labels?ids=${l.id}&format=pdf`)}>🖨 {t("printLabel")}</Button>
           </div>
           <table className="w-full">
@@ -188,7 +190,7 @@ function LpnDialog({ id, onClose }: { id: number; onClose: () => void }) {
               </ul>
             </div>
           )}
-          {l.status === "ACTIVE" && !l.receiving && (perms.includes("INVENTORY_MOVE") || perms.includes("TASK_EXECUTE")) && (
+          {l.status === "ACTIVE" && !l.orderNo && !l.receiving && (perms.includes("INVENTORY_MOVE") || perms.includes("TASK_EXECUTE")) && (
             <div className="flex items-end gap-2">
               <label className="flex-1">
                 <span className="text-slate-500">{l.putaway.length ? t("putawayTo") : t("moveTo")}</span>

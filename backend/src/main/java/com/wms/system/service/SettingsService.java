@@ -28,6 +28,8 @@ public class SettingsService {
     public static final String OUT_ALLOW_PARTIAL_SHIPMENT = "outbound.allowPartialShipment";
     public static final String OUT_REQUIRE_PACKAGE_WEIGHT = "outbound.requirePackageWeight";
     public static final String OUT_SERIAL_AT_PICK = "outbound.serialAtPick";
+    public static final String OUT_FULL_PALLET_FIRST = "outbound.fullPalletFirst";
+    public static final String GS1_COMPANY_PREFIX = "outbound.gs1CompanyPrefix";
     public static final String OUT_PACKING_LOCATION_CODE = "outbound.packingLocationCode";
     public static final String WAVE_MAX_ORDERS = "wave.maxOrders";
     public static final String COUNT_BLIND_DEFAULT = "count.blindDefault";
