@@ -54,6 +54,7 @@ const MENU: Group[] = [
     { key: "roles", href: "/system/roles", perm: "ROLE_MANAGE", ready: true },
     { key: "settings", href: "/system/settings", perm: "SETTINGS_MANAGE", ready: true },
     { key: "audit", href: "/system/audit", perm: "AUDIT_VIEW", ready: true },
+    { key: "integrations", href: "/system/integrations", perm: "INTEGRATION_MANAGE", ready: true },
   ] },
 ];
 

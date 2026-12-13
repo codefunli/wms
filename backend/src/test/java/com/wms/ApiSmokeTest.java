@@ -34,7 +34,7 @@ class ApiSmokeTest {
                         .content("{\"username\":\"admin\",\"password\":\"admin-test-pass\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.user.roles", hasItem("ADMIN")))
-                .andExpect(jsonPath("$.user.permissions.length()").value(32))
+                .andExpect(jsonPath("$.user.permissions.length()").value(33))
                 .andReturn().getResponse().getContentAsString();
         token = json.readTree(body).get("accessToken").asText();
     }

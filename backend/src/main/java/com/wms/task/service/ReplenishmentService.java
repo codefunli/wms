@@ -213,8 +213,9 @@ public class ReplenishmentService implements TaskConfirmHandler {
                     break;
                 }
                 BigDecimal qty = left.min(s.available());
-                jdbc.update("update inventory_balances set qty_reserved = qty_reserved + ?, version = version + 1 where id = ?",
+                jdbc.update("update inventory_balances set qty_reserved = qty_reserved + ?, version = version + 1, updated_at = now() where id = ?",
                         qty, s.balanceId());
+                inventory.noteChanged(warehouseId, f.productId());
                 WarehouseTask t = new WarehouseTask();
                 t.setTaskNo(numbers.next("TS"));
                 t.setWarehouseId(warehouseId);

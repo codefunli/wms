@@ -64,6 +64,11 @@ public class AuthService {
      */
     public Issued login(String username, String password, RefreshTokenService.Client client, String userAgent, String ip) {
         Optional<User> found = users.findWithAuthoritiesByUsername(username);
+        // API clients' service accounts never sign in with a password
+        if (found.isPresent() && Boolean.TRUE.equals(jdbc.queryForObject(
+                "select is_service from users where id = ?", Boolean.class, found.get().getId()))) {
+            found = Optional.empty();
+        }
         if (found.isEmpty()) {
             audit.logSeparately(null, "LOGIN_FAILED", "USER", null, Map.of("username", username));
             throw new ApiException(ErrorCode.INVALID_CREDENTIALS);

@@ -23,6 +23,7 @@ public class SecurityConfig {
 
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http, JwtAuthFilter jwtFilter, IdempotencyFilter idempotencyFilter,
+                                           com.wms.integration.ApiKeyAuthFilter apiKeyFilter,
                                            GlobalExceptionHandler errors, ObjectMapper mapper) throws Exception {
         return http
                 .csrf(AbstractHttpConfigurer::disable)
@@ -45,7 +46,8 @@ public class SecurityConfig {
                             mapper.writeValue(res.getOutputStream(), errors.problem(ErrorCode.FORBIDDEN));
                         }))
                 .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class)
-                .addFilterAfter(idempotencyFilter, JwtAuthFilter.class)
+                .addFilterAfter(apiKeyFilter, JwtAuthFilter.class)
+                .addFilterAfter(idempotencyFilter, com.wms.integration.ApiKeyAuthFilter.class)
                 .build();
     }
 

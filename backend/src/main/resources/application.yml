@@ -55,6 +55,10 @@ wms:
     # "0" = printer built-in font (no Vietnamese glyphs, text printed without diacritics);
     # a TrueType font stored on the printer, e.g. E:ARIALUNI.TTF, prints full Vietnamese
     zpl-font: ${WMS_ZPL_FONT:0}
+  webhooks:
+    # true only for local development: allows http:// and private addresses (SSRF protection off)
+    allow-insecure: ${WMS_WEBHOOKS_ALLOW_INSECURE:false}
+    poll-ms: 5000
   abc:
     # Nightly ABC recalculation (business time zone Asia/Ho_Chi_Minh)
     cron: "0 30 1 * * *"

@@ -417,6 +417,8 @@ Luật cất hàng `FIXED_LOCATION` cũng dùng bảng `pick_faces` và không c
 | Cảnh báo | 07:00 hằng ngày | Sắp hết hạn trong `{alert.expiringDays}` ngày; tồn dưới `min_stock`; không xuất trong `{alert.slowMovingDays}` ngày. Job gửi số tồn dưới mức tối thiểu và số lô sắp hết hạn lên kênh `/topic/warehouses/{id}/alerts` và một thông báo `STOCK_ALERTS` cho người có `INVENTORY_VIEW` ở kho đó; kho không có gì cần báo thì không gửi (mục 8.22) |
 | Bổ sung hàng | Mỗi phút xét từng kho; chạy khi đã qua `{replenish.intervalMinutes}` phút từ lần trước | Mục 8.11 |
 | Phân loại ABC | 01:30 hằng ngày (`wms.abc.cron`) | Tính lại nhóm A/B/C cho mọi kho đang hoạt động (mục 8.4) |
+| Gửi webhook | 5 giây một lần | Gửi các lần gửi đến hạn, tối đa 20 mỗi lượt (mục 8.23) |
+| Dọn nhật ký webhook | 02:55 hằng ngày | Xóa lần gửi đã xong hoặc hết lượt thử quá 30 ngày (mục 8.23) |
 | Dọn thông báo | 02:50 hằng ngày | Xóa thông báo đã đọc quá 90 ngày (mục 8.22) |
 | Dọn refresh token | 02:45 hằng ngày | Xóa token hết hạn hoặc bị thu hồi quá 30 ngày (mục 8.19) |
 | Dọn Idempotency-Key | Redis tự hết hạn sau 24 giờ | — |
@@ -735,3 +737,32 @@ Quy tắc:
 - Không lưu câu chữ: chỉ lưu `code` và `params`; web dịch theo ngôn ngữ người dùng đang chọn (mục 9.9).
 - Realtime chỉ là tiện ích: gửi lỗi thì ghi log, không làm hỏng nghiệp vụ. Màn hình vẫn tự tải lại định kỳ, chỉ giãn ra 5 phút khi đang có kết nối.
 - Người dùng chỉ đọc và đánh dấu thông báo của chính mình. Thông báo đã đọc giữ 90 ngày.
+
+### 8.23. Tích hợp: API key và webhook
+
+**API client.** Mỗi hệ thống bên ngoài (ERP, sàn TMĐT, đơn vị vận chuyển) là một client có mã, danh sách scope (`inbound:write`, `outbound:write`, `inventory:read`) và danh sách kho được phép.
+
+- Key có dạng `wms_XXXXXXXX_<32 ký tự ngẫu nhiên>`. Chỉ lưu SHA-256 của cả key; 12 ký tự đầu lưu riêng để nhận ra trên màn hình. Key đầy đủ chỉ hiện một lần khi tạo hoặc đổi key.
+- Mỗi client có một tài khoản dịch vụ `api.<mã>` (`users.is_service`). Chứng từ client tạo và nhật ký thao tác ghi tên tài khoản này. Tài khoản dịch vụ không đăng nhập bằng mật khẩu được và không hiện trong quản trị người dùng. Kho được phép là `user_warehouses` của tài khoản đó.
+- Ngừng dùng, hết hạn hoặc đổi key có hiệu lực ngay trên máy chủ đã thao tác; máy chủ khác chậm tối đa 10 giây (bộ nhớ đệm kiểm tra key).
+
+**Nhận chứng từ.** Khóa của một chứng từ là (kho, `externalRef`) trong các chứng từ chưa hủy; hai lần đẩy cùng lúc được xếp hàng bằng khóa tư vấn (advisory lock) của PostgreSQL.
+
+| Tình huống | Kết quả |
+|---|---|
+| Chưa có | Tạo phiếu và xác nhận luôn (`CONFIRMED`), 201 |
+| Đang `DRAFT` (tạo tay chưa xác nhận) | Thay nội dung rồi xác nhận, 200 `changed: true` |
+| Đã xác nhận trở đi, cùng dòng hàng và cùng đối tác | 200 `changed: false`: coi là gửi lại sau khi mất kết nối |
+| Đã xác nhận trở đi, nội dung khác | `EXTERNAL_REF_LOCKED` (409): kho đã bắt đầu làm; muốn đổi thì hủy rồi gửi chứng từ mới |
+| Đã hủy | Lần đẩy sau tạo chứng từ mới cùng `externalRef` |
+
+Chứng từ đi qua đúng các service của màn hình, nên mọi quy tắc (đơn vị quy đổi, lô bắt buộc, trạng thái) giữ nguyên. Phiếu nhập từ API chỉ nhận loại `PURCHASE` hoặc `CUSTOMER_RETURN`; đơn xuất từ API là `SALES`.
+
+**Webhook (outbox).** Sự kiện được ghi vào `webhook_deliveries` trong cùng giao dịch với thay đổi: có commit thì chắc chắn gửi, rollback thì không gửi gì, máy chủ tắt giữa chừng cũng không mất. Mỗi webhook nhận sự kiện của các kho mà client được phép.
+
+- Job gửi lấy các lần gửi đến hạn bằng `FOR UPDATE SKIP LOCKED` và giữ chỗ 2 phút, nên nhiều máy chủ không gửi trùng; lời gọi HTTP chạy ngoài giao dịch, chờ tối đa 10 giây, không theo chuyển hướng.
+- Bên nhận trả 2xx là xong. Lỗi thì thử lại sau 1 phút, 5 phút, 15 phút, 1 giờ, 3 giờ, 6 giờ, 12 giờ, 24 giờ; sau 9 lần là `DEAD`, người quản trị bấm gửi lại được.
+- Gửi ít nhất một lần: một sự kiện có thể đến nhiều lần, bên nhận bỏ trùng theo `X-WMS-Event-Id`. Thứ tự giữa các sự kiện không được bảo đảm khi có lần gửi lỗi.
+- `inventory.changed` gộp mọi sản phẩm đổi tồn trong một giao dịch thành một sự kiện cho mỗi kho, mang số tổng mới. Bên nhận nên coi `GET /integrations/inventory` là nguồn chuẩn và dùng sự kiện để biết lúc cần đồng bộ.
+- Chống SSRF: chỉ nhận URL HTTPS trỏ tới địa chỉ công khai, kiểm tra cả khi lưu lẫn trước mỗi lần gửi (tên miền có thể đổi địa chỉ). `WMS_WEBHOOKS_ALLOW_INSECURE=true` bỏ kiểm tra này, chỉ dùng khi phát triển.
+- Secret ký phải giữ bản gốc để ký nên được lưu nguyên trong cơ sở dữ liệu; chỉ trả ra khi tạo hoặc đổi secret.

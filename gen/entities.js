@@ -18,7 +18,7 @@ new Function('module', html.slice(a, b) + '\nmodule.exports={T,fkOf,EN};')(mod);
 const { T, EN } = mod.exports;
 
 const ROOT = 'backend/src/main/java/com/wms';
-const HANDWRITTEN = new Set(['users', 'roles', 'permissions', 'role_permissions', 'user_roles', 'user_warehouses', 'document_sequences', 'refresh_tokens', 'notifications']);
+const HANDWRITTEN = new Set(['users', 'roles', 'permissions', 'role_permissions', 'user_roles', 'user_warehouses', 'document_sequences', 'refresh_tokens', 'notifications', 'api_clients', 'webhooks', 'webhook_deliveries']);
 const PKG = { md: 'masterdata', inv: 'inventory', in: 'inbound', out: 'outbound' };
 const pkgOf = t => PKG[t.m] || ({ tasks: 'task', settings: 'system', audit_logs: 'system' })[t.n];
 const CLASS = { packages: 'ShippingPackage', package_items: 'ShippingPackageItem', tasks: 'WarehouseTask' };

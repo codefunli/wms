@@ -518,7 +518,39 @@ failed_login_count|integer|NN|Số lần sai mật khẩu liên tiếp; đạt a
 must_change_password|boolean|NN|Bắt đổi mật khẩu ở lần đăng nhập tới (tài khoản mới, mật khẩu vừa đặt lại)|default false
 password_changed_at|timestamptz||
 tokens_revoked_at|timestamptz||Token cấp trước thời điểm này bị từ chối (khóa, đặt lại mật khẩu, đổi vai trò hoặc kho)
+is_service|boolean|NN|Tài khoản dịch vụ của một API client: không đăng nhập được, không hiện trong quản trị người dùng|default false
 version|bigint|NN|@Version (optimistic lock)|default 0`);
+t('api_clients','sys','Hệ thống bên ngoài (ERP, sàn TMĐT, đơn vị vận chuyển) gọi API tích hợp bằng API key. Mỗi client có một tài khoản dịch vụ trong users; kho được phép lấy từ user_warehouses của tài khoản đó.',`
+code|varchar(30)|NN UQ|Mã client, ví dụ ERP, SHOPEE
+name|varchar(150)|NN|
+user_id|bigint|NN UQ FK:users|Tài khoản dịch vụ (is_service = true): người tạo chứng từ và người thao tác trong nhật ký
+key_prefix|varchar(16)|NN|Phần đầu của key để nhận ra trên màn hình, ví dụ wms_7KQ2M4XA
+key_hash|char(64)|NN UQ|SHA-256 của cả key; key gốc chỉ hiện một lần khi tạo hoặc đổi
+scopes|varchar(200)|NN|Danh sách quyền, cách nhau bằng dấu phẩy: inbound:write, outbound:write, inventory:read
+is_active|boolean|NN||default true
+expires_at|timestamptz||Hết hạn key, để trống là không hết hạn
+last_used_at|timestamptz||
+version|bigint|NN|@Version (optimistic lock)|default 0`);
+t('webhooks','sys','Địa chỉ nhận sự kiện của một API client; nội dung ký HMAC-SHA256 bằng secret riêng.',`
+client_id|bigint|NN FK:api_clients|Chỉ nhận sự kiện của các kho mà client được phép
+url|varchar(500)|NN|HTTPS
+events|varchar(200)|NN|inbound.received, outbound.shipped, outbound.cancelled, inventory.changed — cách nhau bằng dấu phẩy
+secret|varchar(80)|NN|Khóa ký; phải giữ bản gốc để ký nên lưu nguyên, chỉ trả ra khi tạo hoặc đổi
+description|varchar(255)||
+is_active|boolean|NN||default true
+version|bigint|NN|@Version (optimistic lock)|default 0`,{i:['client_id']});
+t('webhook_deliveries','sys','Hàng đợi gửi webhook (outbox): ghi trong cùng giao dịch với sự kiện, job gửi và thử lại.',`
+webhook_id|bigint|NN FK:webhooks|
+event|varchar(40)|NN|Tên sự kiện; ping khi bấm gửi thử
+event_id|uuid|NN|Mã sự kiện, giống nhau ở mọi lần thử; bên nhận dùng để bỏ trùng
+warehouse_id|bigint|FK:warehouses|
+payload|jsonb|NN|Nội dung gửi đi
+status|varchar(20)|NN|PENDING, SUCCEEDED, FAILED (sẽ thử lại), DEAD (hết lượt thử)|default 'PENDING'
+attempts|integer|NN|Số lần đã gửi|default 0
+next_attempt_at|timestamptz|NN|Lần gửi tới|default now()
+last_attempt_at|timestamptz||
+response_code|integer||Mã HTTP của lần gửi cuối
+last_error|varchar(500)||`,{i:['status, next_attempt_at','webhook_id, id']});
 t('notifications','sys','Thông báo riêng cho từng người dùng (chuông trên thanh trên cùng); đẩy qua WebSocket khi tạo.',`
 user_id|bigint|NN FK:users|Người nhận
 warehouse_id|bigint|FK:warehouses|Kho liên quan, nếu có
@@ -574,7 +606,7 @@ new_value|jsonb||
 ip_address|varchar(45)||`,{i:['entity_type, entity_id','user_id','created_at desc']});
 
 /* English table comments, used in the generated DDL */
-const EN={"categories":"Product categories (tree)","uoms":"Units of measure","products":"Products (SKU) and tracking flags","product_uoms":"Unit conversions per product","partners":"Suppliers, customers and carriers","warehouses":"Physical warehouses","zones":"Zones inside a warehouse","locations":"Storage locations (bins)","lots":"Lots with manufacturing and expiry dates","inventory_balances":"Current stock per location, product, lot and status (hot table)","inventory_transactions":"Append-only stock ledger","product_abc":"ABC classification per warehouse by pick velocity","pick_faces":"Fixed pick locations per product with min / max","putaway_rules":"Putaway strategy rules evaluated in sequence","cycle_counts":"Stock count headers","cycle_count_lines":"Stock count lines","stock_adjustments":"Stock adjustment headers (require approval)","stock_adjustment_lines":"Stock adjustment lines","transfer_orders":"Warehouse transfers between two warehouses","transfer_order_lines":"Warehouse transfer lines","inbound_orders":"Expected receipts (ASN / PO)","inbound_order_lines":"Expected receipt lines","receipts":"Physical receiving sessions","receipt_lines":"Scanned received goods with QC result","return_orders":"Customer returns (RMA)","return_order_lines":"Customer return lines (requested and received)","return_line_results":"Inspection result and disposition per part of a return line","waves":"Pick waves","outbound_orders":"Outbound orders (SO)","outbound_order_lines":"Outbound order lines","reservations":"Stock reserved for outbound order lines","allocation_rules":"Allocation strategy rules per customer / product / order type","shipments":"Shipments handed to carriers","packages":"Packed cartons","package_items":"Items inside each carton","tasks":"Warehouse task queue (putaway, pick, move, replenish, count)","users":"User accounts","roles":"Roles","permissions":"Fine-grained permissions","role_permissions":"Role to permission mapping","user_roles":"User to role mapping","user_warehouses":"Warehouses a user may operate in","settings":"System settings with optional per-warehouse override","document_sequences":"Document number counters per prefix and day","audit_logs":"User action audit log","notifications":"Per-user notifications (bell), pushed over WebSocket","refresh_tokens":"Refresh tokens per login session (hash only, rotated on use)"};
+const EN={"categories":"Product categories (tree)","uoms":"Units of measure","products":"Products (SKU) and tracking flags","product_uoms":"Unit conversions per product","partners":"Suppliers, customers and carriers","warehouses":"Physical warehouses","zones":"Zones inside a warehouse","locations":"Storage locations (bins)","lots":"Lots with manufacturing and expiry dates","inventory_balances":"Current stock per location, product, lot and status (hot table)","inventory_transactions":"Append-only stock ledger","product_abc":"ABC classification per warehouse by pick velocity","pick_faces":"Fixed pick locations per product with min / max","putaway_rules":"Putaway strategy rules evaluated in sequence","cycle_counts":"Stock count headers","cycle_count_lines":"Stock count lines","stock_adjustments":"Stock adjustment headers (require approval)","stock_adjustment_lines":"Stock adjustment lines","transfer_orders":"Warehouse transfers between two warehouses","transfer_order_lines":"Warehouse transfer lines","inbound_orders":"Expected receipts (ASN / PO)","inbound_order_lines":"Expected receipt lines","receipts":"Physical receiving sessions","receipt_lines":"Scanned received goods with QC result","return_orders":"Customer returns (RMA)","return_order_lines":"Customer return lines (requested and received)","return_line_results":"Inspection result and disposition per part of a return line","waves":"Pick waves","outbound_orders":"Outbound orders (SO)","outbound_order_lines":"Outbound order lines","reservations":"Stock reserved for outbound order lines","allocation_rules":"Allocation strategy rules per customer / product / order type","shipments":"Shipments handed to carriers","packages":"Packed cartons","package_items":"Items inside each carton","tasks":"Warehouse task queue (putaway, pick, move, replenish, count)","users":"User accounts","roles":"Roles","permissions":"Fine-grained permissions","role_permissions":"Role to permission mapping","user_roles":"User to role mapping","user_warehouses":"Warehouses a user may operate in","settings":"System settings with optional per-warehouse override","document_sequences":"Document number counters per prefix and day","audit_logs":"User action audit log","api_clients":"External systems calling the integration API with an API key","webhooks":"Event endpoints of an API client, HMAC-signed","webhook_deliveries":"Webhook outbox with retries","notifications":"Per-user notifications (bell), pushed over WebSocket","refresh_tokens":"Refresh tokens per login session (hash only, rotated on use)"};
 
 /* ---------- derived ---------- */
 const by=Object.fromEntries(T.map(x=>[x.n,x]));

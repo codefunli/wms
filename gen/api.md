@@ -298,16 +298,42 @@ Tin chỉ gửi sau khi giao dịch commit; giao dịch rollback thì không g�
 | POST | `/notifications/{id}/read` | Đánh dấu đã đọc; thông báo của người khác trả 404. Trả `{"unread":n}` | đăng nhập | SYS-05 |
 | POST | `/notifications/read-all` | Đánh dấu đã đọc hết | đăng nhập | SYS-05 |
 
-#### 7.4.9. Tích hợp (giai đoạn 4)
+#### 7.4.9. Tích hợp
 
-| Method | Path | Mô tả |
+Hệ thống bên ngoài gọi `/integrations/**` bằng header `X-API-Key` (mục 8.23). JWT của người dùng không gọi được các đường dẫn này (thiếu quyền `SCOPE_…`), và API key không gọi được API của màn hình. Hệ thống ngoài dùng mã nghiệp vụ, không dùng id: `warehouseCode`, `sku`, `supplierCode` / `customerCode` / `carrierCode`, `uomCode` (bỏ trống là đơn vị gốc). Kho mà client không được phép trả về như kho không tồn tại (`CODE_NOT_FOUND`).
+
+| Method | Path | Mô tả | Scope | Mã CN |
+|---|---|---|---|---|
+| POST | `/integrations/inbound-orders` | Đẩy phiếu nhập `{ warehouseCode, externalRef, supplierCode?, orderType?, expectedDate?, note?, lines: [{ sku, uomCode?, qty, lotNo?, expiryDate? }] }`. Tạo mới đã xác nhận (201); gửi lại cùng nội dung trả 200 `changed: false`; khác nội dung khi kho đã xử lý: `EXTERNAL_REF_LOCKED` | `inbound:write` | SYS-06 |
+| GET | `/integrations/inbound-orders/{externalRef}?warehouseCode=` | Trạng thái, từng dòng (dự kiến, đã nhận theo đơn vị gốc) và các lô thực nhận kèm kết quả QC | `inbound:write` | SYS-06 |
+| POST | `/integrations/inbound-orders/{externalRef}/cancel?warehouseCode=` | Hủy khi chưa nhận gì | `inbound:write` | SYS-06 |
+| POST | `/integrations/outbound-orders` | Đẩy đơn bán `{ warehouseCode, externalRef, customerCode?, carrierCode?, priority?, requiredDate?, shipTo: { name, phone, address }, note?, lines: [{ sku, uomCode?, qty }] }`, cùng quy tắc như phiếu nhập | `outbound:write` | SYS-06 |
+| GET | `/integrations/outbound-orders/{externalRef}?warehouseCode=` | Trạng thái, số đã giao / thiếu từng dòng, lô đã giao, chuyến giao kèm đơn vị vận chuyển và mã vận đơn | `outbound:write` | SYS-06 |
+| POST | `/integrations/outbound-orders/{externalRef}/cancel?warehouseCode=` | Hủy như trên màn hình (mục 8.9); đơn đã giao thì không hủy được | `outbound:write` | SYS-06 |
+| GET | `/integrations/inventory?warehouseCode=&sku=&updatedSince=&page=&size=` | Tồn theo sản phẩm: `onHand`, `reserved`, `available` (chỉ trạng thái `AVAILABLE`), `unavailable` (tạm giữ, cách ly, hỏng); `updatedSince` chỉ trả sản phẩm có biến động từ thời điểm đó, dùng cho đồng bộ tăng dần; tối đa 500 dòng / trang | `inventory:read` | SYS-06 |
+
+Quản trị (JWT, quyền `INTEGRATION_MANAGE`):
+
+| Method | Path | Mô tả | Mã CN |
+|---|---|---|---|
+| GET / POST | `/api-clients` | Danh sách; tạo client `{ code, name, scopes, warehouseIds, expiresAt? }` kèm tài khoản dịch vụ, trả key đầy đủ một lần duy nhất | SYS-06 |
+| PUT | `/api-clients/{id}` | Sửa tên, scope, kho, hạn | SYS-06 |
+| POST | `/api-clients/{id}/rotate-key`, `/deactivate`, `/activate` | Đổi key (key cũ hết hiệu lực ngay), ngừng / bật lại | SYS-06 |
+| GET / POST | `/webhooks?clientId=` | Danh sách kèm số lần gửi đang chờ, hết lượt thử, lần gửi được gần nhất; tạo webhook `{ clientId, url, events, description?, active }`, trả secret một lần | SYS-06 |
+| PUT / DELETE | `/webhooks/{id}` | Sửa; xóa (xóa luôn các lần gửi) | SYS-06 |
+| POST | `/webhooks/{id}/rotate-secret`, `/webhooks/{id}/test` | Đổi secret; xếp một sự kiện `ping` để gửi thử | SYS-06 |
+| GET | `/webhooks/{id}/deliveries?status=&page=` | Nhật ký gửi: sự kiện, trạng thái, số lần, mã HTTP, lỗi, nội dung | SYS-06 |
+| POST | `/webhook-deliveries/{id}/retry` | Gửi lại một lần gửi lỗi hoặc hết lượt thử, cùng mã sự kiện | SYS-06 |
+
+Webhook gửi `POST` JSON `{ id, event, occurredAt, warehouseCode, data }` với header `X-WMS-Event`, `X-WMS-Event-Id`, `X-WMS-Delivery`, `X-WMS-Signature: t=<giây Unix>,v1=<hex HMAC-SHA256(secret, t + "." + body)>`.
+
+| Sự kiện | Khi nào | `data` |
 |---|---|---|
-| POST | `/integrations/inbound-orders` | ERP đẩy phiếu nhập; trùng `externalRef` thì cập nhật thay vì tạo mới |
-| POST | `/integrations/outbound-orders` | ERP / sàn TMĐT đẩy đơn xuất |
-| GET | `/integrations/inventory?updatedSince=` | Hệ thống ngoài lấy tồn khả dụng |
-| CRUD | `/webhooks` | Đăng ký webhook cho sự kiện `inbound.received`, `outbound.shipped`, `inventory.changed` |
-
-Xác thực bằng API key (`X-API-Key`) cấp cho từng hệ thống, không dùng JWT của người dùng.
+| `inbound.received` | Phiếu nhập chuyển `RECEIVED` (nhận đủ hoặc đóng phiếu) | Như `GET /integrations/inbound-orders/{externalRef}` |
+| `outbound.shipped` | Xác nhận xuất chuyến giao có đơn | Như `GET /integrations/outbound-orders/{externalRef}` |
+| `outbound.cancelled` | Đơn xuất bị hủy (màn hình, API, chuyển kho) | Như trên |
+| `inventory.changed` | Mỗi giao dịch làm đổi tồn hoặc số giữ hàng, gộp một sự kiện cho mỗi kho | `{ items: [{ sku, onHand, reserved, available, unavailable, … }] }` — số tổng mới, không phải số chênh |
+| `ping` | Bấm gửi thử | `{ message }` |
 
 ### 7.5. Ảnh hưởng dữ liệu của các API thay đổi tồn kho
 
@@ -521,7 +547,7 @@ Người tạo phiếu tự duyệt → `422 APPROVAL_SELF`.
 
 | Module | Quyền |
 |---|---|
-| Hệ thống | `USER_MANAGE`, `ROLE_MANAGE`, `AUDIT_VIEW`, `SETTINGS_MANAGE`, `WAREHOUSE_MANAGE` |
+| Hệ thống | `USER_MANAGE`, `ROLE_MANAGE`, `AUDIT_VIEW`, `SETTINGS_MANAGE`, `WAREHOUSE_MANAGE`, `INTEGRATION_MANAGE` |
 | Dữ liệu gốc | `MASTER_VIEW`, `MASTER_EDIT` |
 | Nhập kho | `INBOUND_VIEW`, `INBOUND_EDIT`, `INBOUND_RECEIVE`, `INBOUND_QC`, `RETURN_VIEW`, `RETURN_EDIT` |
 | Tồn kho | `INVENTORY_VIEW`, `INVENTORY_MOVE`, `INVENTORY_ADJUST`, `ADJUST_APPROVE`, `TRANSFER_CREATE`, `COUNT_VIEW`, `COUNT_MANAGE`, `COUNT_EXECUTE` |
@@ -533,7 +559,7 @@ Người tạo phiếu tự duyệt → `422 APPROVAL_SELF`.
 
 | Quyền | ADMIN | WH_MANAGER | STOREKEEPER | PICKER | ACCOUNTANT |
 |---|:-:|:-:|:-:|:-:|:-:|
-| `USER_MANAGE`, `ROLE_MANAGE`, `SETTINGS_MANAGE` | ✔ | | | | |
+| `USER_MANAGE`, `ROLE_MANAGE`, `SETTINGS_MANAGE`, `INTEGRATION_MANAGE` | ✔ | | | | |
 | `AUDIT_VIEW`, `WAREHOUSE_MANAGE` | ✔ | ✔ | | | |
 | `MASTER_VIEW` | ✔ | ✔ | ✔ | ✔ | ✔ |
 | `MASTER_EDIT` | ✔ | ✔ | ✔ | | |

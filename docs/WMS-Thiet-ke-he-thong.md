@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Phiên bản** | 0.22 |
+| **Phiên bản** | 0.23 |
 | **Cập nhật** | 12/12/2026 |
 | **Công nghệ** | Backend Spring Boot 3 (Java 21) · Frontend Next.js 15 · PostgreSQL 15+ |
 | **Trạng thái** | Đang triển khai. Đã xong: thiết kế, khung dự án, dữ liệu gốc, InventoryService, nhập kho (API và giao diện web + PDA), phân loại ABC, in nhãn GS1-128, chống gửi trùng, xuất kho (phân bổ, đợt soạn, soạn hàng, đóng gói, giao hàng; giao diện web + PDA). Tiếp theo: tồn kho, kiểm kê và điều chỉnh |
@@ -1149,7 +1149,7 @@ Hàng nằm trong từng thùng.
 
 Index: `(package_id)`
 
-### 6.8. Tác vụ & hệ thống (12 bảng)
+### 6.8. Tác vụ & hệ thống (15 bảng)
 
 #### `tasks`
 
@@ -1199,7 +1199,64 @@ Tài khoản người dùng.
 | `must_change_password` | boolean | NOT NULL; `default false` | Bắt đổi mật khẩu ở lần đăng nhập tới (tài khoản mới, mật khẩu vừa đặt lại) |
 | `password_changed_at` | timestamptz |  |  |
 | `tokens_revoked_at` | timestamptz |  | Token cấp trước thời điểm này bị từ chối (khóa, đặt lại mật khẩu, đổi vai trò hoặc kho) |
+| `is_service` | boolean | NOT NULL; `default false` | Tài khoản dịch vụ của một API client: không đăng nhập được, không hiện trong quản trị người dùng |
 | `version` | bigint | NOT NULL; `default 0` | @Version (optimistic lock) |
+
+#### `api_clients`
+
+Hệ thống bên ngoài (ERP, sàn TMĐT, đơn vị vận chuyển) gọi API tích hợp bằng API key. Mỗi client có một tài khoản dịch vụ trong users; kho được phép lấy từ user_warehouses của tài khoản đó.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `code` | varchar(30) | NOT NULL, UNIQUE | Mã client, ví dụ ERP, SHOPEE |
+| `name` | varchar(150) | NOT NULL |  |
+| `user_id` | bigint | NOT NULL, UNIQUE, FK → `users` | Tài khoản dịch vụ (is_service = true): người tạo chứng từ và người thao tác trong nhật ký |
+| `key_prefix` | varchar(16) | NOT NULL | Phần đầu của key để nhận ra trên màn hình, ví dụ wms_7KQ2M4XA |
+| `key_hash` | char(64) | NOT NULL, UNIQUE | SHA-256 của cả key; key gốc chỉ hiện một lần khi tạo hoặc đổi |
+| `scopes` | varchar(200) | NOT NULL | Danh sách quyền, cách nhau bằng dấu phẩy: inbound:write, outbound:write, inventory:read |
+| `is_active` | boolean | NOT NULL; `default true` |  |
+| `expires_at` | timestamptz |  | Hết hạn key, để trống là không hết hạn |
+| `last_used_at` | timestamptz |  |  |
+| `version` | bigint | NOT NULL; `default 0` | @Version (optimistic lock) |
+
+#### `webhooks`
+
+Địa chỉ nhận sự kiện của một API client; nội dung ký HMAC-SHA256 bằng secret riêng.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `client_id` | bigint | NOT NULL, FK → `api_clients` | Chỉ nhận sự kiện của các kho mà client được phép |
+| `url` | varchar(500) | NOT NULL | HTTPS |
+| `events` | varchar(200) | NOT NULL | inbound.received, outbound.shipped, outbound.cancelled, inventory.changed — cách nhau bằng dấu phẩy |
+| `secret` | varchar(80) | NOT NULL | Khóa ký; phải giữ bản gốc để ký nên lưu nguyên, chỉ trả ra khi tạo hoặc đổi |
+| `description` | varchar(255) |  |  |
+| `is_active` | boolean | NOT NULL; `default true` |  |
+| `version` | bigint | NOT NULL; `default 0` | @Version (optimistic lock) |
+
+Index: `(client_id)`
+
+#### `webhook_deliveries`
+
+Hàng đợi gửi webhook (outbox): ghi trong cùng giao dịch với sự kiện, job gửi và thử lại.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `webhook_id` | bigint | NOT NULL, FK → `webhooks` |  |
+| `event` | varchar(40) | NOT NULL | Tên sự kiện; ping khi bấm gửi thử |
+| `event_id` | uuid | NOT NULL | Mã sự kiện, giống nhau ở mọi lần thử; bên nhận dùng để bỏ trùng |
+| `warehouse_id` | bigint | FK → `warehouses` |  |
+| `payload` | jsonb | NOT NULL | Nội dung gửi đi |
+| `status` | varchar(20) | NOT NULL; `default 'PENDING'` | PENDING, SUCCEEDED, FAILED (sẽ thử lại), DEAD (hết lượt thử) |
+| `attempts` | integer | NOT NULL; `default 0` | Số lần đã gửi |
+| `next_attempt_at` | timestamptz | NOT NULL; `default now()` | Lần gửi tới |
+| `last_attempt_at` | timestamptz |  |  |
+| `response_code` | integer |  | Mã HTTP của lần gửi cuối |
+| `last_error` | varchar(500) |  |  |
+
+Index: `(status, next_attempt_at)` · Index: `(webhook_id, id)`
 
 #### `notifications`
 
@@ -1630,16 +1687,42 @@ Tin chỉ gửi sau khi giao dịch commit; giao dịch rollback thì không g�
 | POST | `/notifications/{id}/read` | Đánh dấu đã đọc; thông báo của người khác trả 404. Trả `{"unread":n}` | đăng nhập | SYS-05 |
 | POST | `/notifications/read-all` | Đánh dấu đã đọc hết | đăng nhập | SYS-05 |
 
-#### 7.4.9. Tích hợp (giai đoạn 4)
+#### 7.4.9. Tích hợp
 
-| Method | Path | Mô tả |
+Hệ thống bên ngoài gọi `/integrations/**` bằng header `X-API-Key` (mục 8.23). JWT của người dùng không gọi được các đường dẫn này (thiếu quyền `SCOPE_…`), và API key không gọi được API của màn hình. Hệ thống ngoài dùng mã nghiệp vụ, không dùng id: `warehouseCode`, `sku`, `supplierCode` / `customerCode` / `carrierCode`, `uomCode` (bỏ trống là đơn vị gốc). Kho mà client không được phép trả về như kho không tồn tại (`CODE_NOT_FOUND`).
+
+| Method | Path | Mô tả | Scope | Mã CN |
+|---|---|---|---|---|
+| POST | `/integrations/inbound-orders` | Đẩy phiếu nhập `{ warehouseCode, externalRef, supplierCode?, orderType?, expectedDate?, note?, lines: [{ sku, uomCode?, qty, lotNo?, expiryDate? }] }`. Tạo mới đã xác nhận (201); gửi lại cùng nội dung trả 200 `changed: false`; khác nội dung khi kho đã xử lý: `EXTERNAL_REF_LOCKED` | `inbound:write` | SYS-06 |
+| GET | `/integrations/inbound-orders/{externalRef}?warehouseCode=` | Trạng thái, từng dòng (dự kiến, đã nhận theo đơn vị gốc) và các lô thực nhận kèm kết quả QC | `inbound:write` | SYS-06 |
+| POST | `/integrations/inbound-orders/{externalRef}/cancel?warehouseCode=` | Hủy khi chưa nhận gì | `inbound:write` | SYS-06 |
+| POST | `/integrations/outbound-orders` | Đẩy đơn bán `{ warehouseCode, externalRef, customerCode?, carrierCode?, priority?, requiredDate?, shipTo: { name, phone, address }, note?, lines: [{ sku, uomCode?, qty }] }`, cùng quy tắc như phiếu nhập | `outbound:write` | SYS-06 |
+| GET | `/integrations/outbound-orders/{externalRef}?warehouseCode=` | Trạng thái, số đã giao / thiếu từng dòng, lô đã giao, chuyến giao kèm đơn vị vận chuyển và mã vận đơn | `outbound:write` | SYS-06 |
+| POST | `/integrations/outbound-orders/{externalRef}/cancel?warehouseCode=` | Hủy như trên màn hình (mục 8.9); đơn đã giao thì không hủy được | `outbound:write` | SYS-06 |
+| GET | `/integrations/inventory?warehouseCode=&sku=&updatedSince=&page=&size=` | Tồn theo sản phẩm: `onHand`, `reserved`, `available` (chỉ trạng thái `AVAILABLE`), `unavailable` (tạm giữ, cách ly, hỏng); `updatedSince` chỉ trả sản phẩm có biến động từ thời điểm đó, dùng cho đồng bộ tăng dần; tối đa 500 dòng / trang | `inventory:read` | SYS-06 |
+
+Quản trị (JWT, quyền `INTEGRATION_MANAGE`):
+
+| Method | Path | Mô tả | Mã CN |
+|---|---|---|---|
+| GET / POST | `/api-clients` | Danh sách; tạo client `{ code, name, scopes, warehouseIds, expiresAt? }` kèm tài khoản dịch vụ, trả key đầy đủ một lần duy nhất | SYS-06 |
+| PUT | `/api-clients/{id}` | Sửa tên, scope, kho, hạn | SYS-06 |
+| POST | `/api-clients/{id}/rotate-key`, `/deactivate`, `/activate` | Đổi key (key cũ hết hiệu lực ngay), ngừng / bật lại | SYS-06 |
+| GET / POST | `/webhooks?clientId=` | Danh sách kèm số lần gửi đang chờ, hết lượt thử, lần gửi được gần nhất; tạo webhook `{ clientId, url, events, description?, active }`, trả secret một lần | SYS-06 |
+| PUT / DELETE | `/webhooks/{id}` | Sửa; xóa (xóa luôn các lần gửi) | SYS-06 |
+| POST | `/webhooks/{id}/rotate-secret`, `/webhooks/{id}/test` | Đổi secret; xếp một sự kiện `ping` để gửi thử | SYS-06 |
+| GET | `/webhooks/{id}/deliveries?status=&page=` | Nhật ký gửi: sự kiện, trạng thái, số lần, mã HTTP, lỗi, nội dung | SYS-06 |
+| POST | `/webhook-deliveries/{id}/retry` | Gửi lại một lần gửi lỗi hoặc hết lượt thử, cùng mã sự kiện | SYS-06 |
+
+Webhook gửi `POST` JSON `{ id, event, occurredAt, warehouseCode, data }` với header `X-WMS-Event`, `X-WMS-Event-Id`, `X-WMS-Delivery`, `X-WMS-Signature: t=<giây Unix>,v1=<hex HMAC-SHA256(secret, t + "." + body)>`.
+
+| Sự kiện | Khi nào | `data` |
 |---|---|---|
-| POST | `/integrations/inbound-orders` | ERP đẩy phiếu nhập; trùng `externalRef` thì cập nhật thay vì tạo mới |
-| POST | `/integrations/outbound-orders` | ERP / sàn TMĐT đẩy đơn xuất |
-| GET | `/integrations/inventory?updatedSince=` | Hệ thống ngoài lấy tồn khả dụng |
-| CRUD | `/webhooks` | Đăng ký webhook cho sự kiện `inbound.received`, `outbound.shipped`, `inventory.changed` |
-
-Xác thực bằng API key (`X-API-Key`) cấp cho từng hệ thống, không dùng JWT của người dùng.
+| `inbound.received` | Phiếu nhập chuyển `RECEIVED` (nhận đủ hoặc đóng phiếu) | Như `GET /integrations/inbound-orders/{externalRef}` |
+| `outbound.shipped` | Xác nhận xuất chuyến giao có đơn | Như `GET /integrations/outbound-orders/{externalRef}` |
+| `outbound.cancelled` | Đơn xuất bị hủy (màn hình, API, chuyển kho) | Như trên |
+| `inventory.changed` | Mỗi giao dịch làm đổi tồn hoặc số giữ hàng, gộp một sự kiện cho mỗi kho | `{ items: [{ sku, onHand, reserved, available, unavailable, … }] }` — số tổng mới, không phải số chênh |
+| `ping` | Bấm gửi thử | `{ message }` |
 
 ### 7.5. Ảnh hưởng dữ liệu của các API thay đổi tồn kho
 
@@ -1853,7 +1936,7 @@ Người tạo phiếu tự duyệt → `422 APPROVAL_SELF`.
 
 | Module | Quyền |
 |---|---|
-| Hệ thống | `USER_MANAGE`, `ROLE_MANAGE`, `AUDIT_VIEW`, `SETTINGS_MANAGE`, `WAREHOUSE_MANAGE` |
+| Hệ thống | `USER_MANAGE`, `ROLE_MANAGE`, `AUDIT_VIEW`, `SETTINGS_MANAGE`, `WAREHOUSE_MANAGE`, `INTEGRATION_MANAGE` |
 | Dữ liệu gốc | `MASTER_VIEW`, `MASTER_EDIT` |
 | Nhập kho | `INBOUND_VIEW`, `INBOUND_EDIT`, `INBOUND_RECEIVE`, `INBOUND_QC`, `RETURN_VIEW`, `RETURN_EDIT` |
 | Tồn kho | `INVENTORY_VIEW`, `INVENTORY_MOVE`, `INVENTORY_ADJUST`, `ADJUST_APPROVE`, `TRANSFER_CREATE`, `COUNT_VIEW`, `COUNT_MANAGE`, `COUNT_EXECUTE` |
@@ -1865,7 +1948,7 @@ Người tạo phiếu tự duyệt → `422 APPROVAL_SELF`.
 
 | Quyền | ADMIN | WH_MANAGER | STOREKEEPER | PICKER | ACCOUNTANT |
 |---|:-:|:-:|:-:|:-:|:-:|
-| `USER_MANAGE`, `ROLE_MANAGE`, `SETTINGS_MANAGE` | ✔ | | | | |
+| `USER_MANAGE`, `ROLE_MANAGE`, `SETTINGS_MANAGE`, `INTEGRATION_MANAGE` | ✔ | | | | |
 | `AUDIT_VIEW`, `WAREHOUSE_MANAGE` | ✔ | ✔ | | | |
 | `MASTER_VIEW` | ✔ | ✔ | ✔ | ✔ | ✔ |
 | `MASTER_EDIT` | ✔ | ✔ | ✔ | | |
@@ -2302,6 +2385,8 @@ Luật cất hàng `FIXED_LOCATION` cũng dùng bảng `pick_faces` và không c
 | Cảnh báo | 07:00 hằng ngày | Sắp hết hạn trong `{alert.expiringDays}` ngày; tồn dưới `min_stock`; không xuất trong `{alert.slowMovingDays}` ngày. Job gửi số tồn dưới mức tối thiểu và số lô sắp hết hạn lên kênh `/topic/warehouses/{id}/alerts` và một thông báo `STOCK_ALERTS` cho người có `INVENTORY_VIEW` ở kho đó; kho không có gì cần báo thì không gửi (mục 8.22) |
 | Bổ sung hàng | Mỗi phút xét từng kho; chạy khi đã qua `{replenish.intervalMinutes}` phút từ lần trước | Mục 8.11 |
 | Phân loại ABC | 01:30 hằng ngày (`wms.abc.cron`) | Tính lại nhóm A/B/C cho mọi kho đang hoạt động (mục 8.4) |
+| Gửi webhook | 5 giây một lần | Gửi các lần gửi đến hạn, tối đa 20 mỗi lượt (mục 8.23) |
+| Dọn nhật ký webhook | 02:55 hằng ngày | Xóa lần gửi đã xong hoặc hết lượt thử quá 30 ngày (mục 8.23) |
 | Dọn thông báo | 02:50 hằng ngày | Xóa thông báo đã đọc quá 90 ngày (mục 8.22) |
 | Dọn refresh token | 02:45 hằng ngày | Xóa token hết hạn hoặc bị thu hồi quá 30 ngày (mục 8.19) |
 | Dọn Idempotency-Key | Redis tự hết hạn sau 24 giờ | — |
@@ -2620,6 +2705,35 @@ Quy tắc:
 - Không lưu câu chữ: chỉ lưu `code` và `params`; web dịch theo ngôn ngữ người dùng đang chọn (mục 9.9).
 - Realtime chỉ là tiện ích: gửi lỗi thì ghi log, không làm hỏng nghiệp vụ. Màn hình vẫn tự tải lại định kỳ, chỉ giãn ra 5 phút khi đang có kết nối.
 - Người dùng chỉ đọc và đánh dấu thông báo của chính mình. Thông báo đã đọc giữ 90 ngày.
+
+### 8.23. Tích hợp: API key và webhook
+
+**API client.** Mỗi hệ thống bên ngoài (ERP, sàn TMĐT, đơn vị vận chuyển) là một client có mã, danh sách scope (`inbound:write`, `outbound:write`, `inventory:read`) và danh sách kho được phép.
+
+- Key có dạng `wms_XXXXXXXX_<32 ký tự ngẫu nhiên>`. Chỉ lưu SHA-256 của cả key; 12 ký tự đầu lưu riêng để nhận ra trên màn hình. Key đầy đủ chỉ hiện một lần khi tạo hoặc đổi key.
+- Mỗi client có một tài khoản dịch vụ `api.<mã>` (`users.is_service`). Chứng từ client tạo và nhật ký thao tác ghi tên tài khoản này. Tài khoản dịch vụ không đăng nhập bằng mật khẩu được và không hiện trong quản trị người dùng. Kho được phép là `user_warehouses` của tài khoản đó.
+- Ngừng dùng, hết hạn hoặc đổi key có hiệu lực ngay trên máy chủ đã thao tác; máy chủ khác chậm tối đa 10 giây (bộ nhớ đệm kiểm tra key).
+
+**Nhận chứng từ.** Khóa của một chứng từ là (kho, `externalRef`) trong các chứng từ chưa hủy; hai lần đẩy cùng lúc được xếp hàng bằng khóa tư vấn (advisory lock) của PostgreSQL.
+
+| Tình huống | Kết quả |
+|---|---|
+| Chưa có | Tạo phiếu và xác nhận luôn (`CONFIRMED`), 201 |
+| Đang `DRAFT` (tạo tay chưa xác nhận) | Thay nội dung rồi xác nhận, 200 `changed: true` |
+| Đã xác nhận trở đi, cùng dòng hàng và cùng đối tác | 200 `changed: false`: coi là gửi lại sau khi mất kết nối |
+| Đã xác nhận trở đi, nội dung khác | `EXTERNAL_REF_LOCKED` (409): kho đã bắt đầu làm; muốn đổi thì hủy rồi gửi chứng từ mới |
+| Đã hủy | Lần đẩy sau tạo chứng từ mới cùng `externalRef` |
+
+Chứng từ đi qua đúng các service của màn hình, nên mọi quy tắc (đơn vị quy đổi, lô bắt buộc, trạng thái) giữ nguyên. Phiếu nhập từ API chỉ nhận loại `PURCHASE` hoặc `CUSTOMER_RETURN`; đơn xuất từ API là `SALES`.
+
+**Webhook (outbox).** Sự kiện được ghi vào `webhook_deliveries` trong cùng giao dịch với thay đổi: có commit thì chắc chắn gửi, rollback thì không gửi gì, máy chủ tắt giữa chừng cũng không mất. Mỗi webhook nhận sự kiện của các kho mà client được phép.
+
+- Job gửi lấy các lần gửi đến hạn bằng `FOR UPDATE SKIP LOCKED` và giữ chỗ 2 phút, nên nhiều máy chủ không gửi trùng; lời gọi HTTP chạy ngoài giao dịch, chờ tối đa 10 giây, không theo chuyển hướng.
+- Bên nhận trả 2xx là xong. Lỗi thì thử lại sau 1 phút, 5 phút, 15 phút, 1 giờ, 3 giờ, 6 giờ, 12 giờ, 24 giờ; sau 9 lần là `DEAD`, người quản trị bấm gửi lại được.
+- Gửi ít nhất một lần: một sự kiện có thể đến nhiều lần, bên nhận bỏ trùng theo `X-WMS-Event-Id`. Thứ tự giữa các sự kiện không được bảo đảm khi có lần gửi lỗi.
+- `inventory.changed` gộp mọi sản phẩm đổi tồn trong một giao dịch thành một sự kiện cho mỗi kho, mang số tổng mới. Bên nhận nên coi `GET /integrations/inventory` là nguồn chuẩn và dùng sự kiện để biết lúc cần đồng bộ.
+- Chống SSRF: chỉ nhận URL HTTPS trỏ tới địa chỉ công khai, kiểm tra cả khi lưu lẫn trước mỗi lần gửi (tên miền có thể đổi địa chỉ). `WMS_WEBHOOKS_ALLOW_INSECURE=true` bỏ kiểm tra này, chỉ dùng khi phát triển.
+- Secret ký phải giữ bản gốc để ký nên được lưu nguyên trong cơ sở dữ liệu; chỉ trả ra khi tạo hoặc đổi secret.
 ---
 
 ## 9. Thiết kế giao diện
@@ -2685,6 +2799,7 @@ Sau khi đăng nhập, người dùng có vai trò `PICKER` được đưa thẳ
 | `/master/warehouses` | Kho (trái) và các khu của kho đang chọn (phải), loại khu có giải thích | `WAREHOUSE_MANAGE` | `/warehouses`, `/warehouses/{id}/zones` | MD-05 |
 | `/reports/*` | Báo cáo nhập – xuất – tồn, ABC, hết hạn, chậm luân chuyển, năng suất | `REPORT_VIEW` | `/reports/*` | RPT-02…RPT-05 |
 | `/system/users`, `/system/roles`, `/system/settings`, `/system/audit` | Quản trị hệ thống: người dùng, vai trò và ma trận quyền, cấu hình theo phạm vi, nhật ký | `USER_MANAGE`, `ROLE_MANAGE`, `SETTINGS_MANAGE`, `AUDIT_VIEW` | `/users`, `/roles`, `/permissions`, `/settings`, `/audit-logs` | SYS-01…SYS-04 |
+| `/system/integrations` | Tích hợp, 2 tab. API client: mã, tên, phần đầu key, scope, kho, dùng lần cuối; thêm / sửa, đổi key, ngừng dùng; key mới hiện một lần kèm nút sao chép. Webhook: địa chỉ, sự kiện, tình trạng gửi (lần gửi được gần nhất, số đang chờ, số hết lượt thử); gửi thử, đổi secret, xóa; nhật ký gửi lọc theo trạng thái, bấm dòng để xem nội dung, gửi lại; hướng dẫn kiểm tra chữ ký | `INTEGRATION_MANAGE` | `/api-clients`, `/webhooks`, `/webhook-deliveries` | SYS-06 |
 | `/account/password` | Đổi mật khẩu; bắt buộc sau khi đăng nhập bằng mật khẩu tạm | đã đăng nhập | `/auth/me/password` | SYS-01 |
 
 ### 9.3. Bố cục và ba mẫu trang
@@ -3019,6 +3134,10 @@ erDiagram
   locations ||--o{ tasks : "to_location_id"
   reservations ||--o{ tasks : "reservation_id"
   users ||--o{ tasks : "assigned_to"
+  users ||--o{ api_clients : "user_id"
+  api_clients ||--o{ webhooks : "client_id"
+  webhooks ||--o{ webhook_deliveries : "webhook_id"
+  warehouses ||--o{ webhook_deliveries : "warehouse_id"
   users ||--o{ notifications : "user_id"
   warehouses ||--o{ notifications : "warehouse_id"
   users ||--o{ refresh_tokens : "user_id"
@@ -3225,6 +3344,7 @@ create table users (
   must_change_password boolean not null default false,
   password_changed_at timestamptz,
   tokens_revoked_at timestamptz,
+  is_service boolean not null default false,
   version bigint not null default 0,
   created_at timestamptz not null default now(),
   created_by bigint,
@@ -3754,6 +3874,64 @@ create table package_items (
 );
 create index ix_package_items_package_id on package_items (package_id);
 
+-- External systems calling the integration API with an API key
+create table api_clients (
+  id bigint generated always as identity primary key,
+  code varchar(30) not null unique,
+  name varchar(150) not null,
+  user_id bigint not null unique references users(id),
+  key_prefix varchar(16) not null,
+  key_hash char(64) not null unique,
+  scopes varchar(200) not null,
+  is_active boolean not null default true,
+  expires_at timestamptz,
+  last_used_at timestamptz,
+  version bigint not null default 0,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+
+-- Event endpoints of an API client, HMAC-signed
+create table webhooks (
+  id bigint generated always as identity primary key,
+  client_id bigint not null references api_clients(id),
+  url varchar(500) not null,
+  events varchar(200) not null,
+  secret varchar(80) not null,
+  description varchar(255),
+  is_active boolean not null default true,
+  version bigint not null default 0,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_webhooks_client_id on webhooks (client_id);
+
+-- Webhook outbox with retries
+create table webhook_deliveries (
+  id bigint generated always as identity primary key,
+  webhook_id bigint not null references webhooks(id),
+  event varchar(40) not null,
+  event_id uuid not null,
+  warehouse_id bigint references warehouses(id),
+  payload jsonb not null,
+  status varchar(20) not null default 'PENDING',
+  attempts integer not null default 0,
+  next_attempt_at timestamptz not null default now(),
+  last_attempt_at timestamptz,
+  response_code integer,
+  last_error varchar(500),
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_webhook_deliveries_status_next_attempt_at on webhook_deliveries (status, next_attempt_at);
+create index ix_webhook_deliveries_webhook_id_id on webhook_deliveries (webhook_id, id);
+
 -- Per-user notifications (bell), pushed over WebSocket
 create table notifications (
   id bigint generated always as identity primary key,
@@ -3886,7 +4064,7 @@ create index ix_audit_logs_created_at_desc on audit_logs (created_at desc);
 | # | Hạng mục | Ghi chú |
 |---|---|---|
 | 1 | Module xuất kho: đơn xuất, phân bổ tồn, sóng soạn hàng, tác vụ soạn, đóng gói, giao hàng (mục 8.5 trở đi) | **Đã xong** ở bản 0.12; kiểm đột xuất khi báo thiếu hàng xong ở 0.14. Còn thiếu: soạn gộp nhiều đơn rồi chia (batch picking) |
-| 2 | API key tích hợp | Refresh token **đã xong** ở 0.21 (bảng `refresh_tokens`, mục 8.19); còn `api_clients`, `webhooks` |
+| 2 | ~~API key tích hợp~~ | **Đã xong**: refresh token ở 0.21 (mục 8.19); `api_clients`, `webhooks`, `webhook_deliveries` ở 0.23 (mục 8.23). Còn giới hạn tần suất gọi cho mỗi client (rate limit), chưa làm |
 | 3 | ~~Cấu hình vị trí soạn hàng cố định~~ | Đã làm ở 0.13: bảng `pick_faces`, dùng cho luật cất hàng `FIXED_LOCATION` (mục 8.4, 8.11) |
 | 4 | Quản lý serial từng sản phẩm | Cờ `track_serial` đã có; bảng `serial_numbers` để giai đoạn sau |
 | 5 | Quản lý pallet / LPN | Chưa có bảng riêng |
@@ -3920,6 +4098,7 @@ create index ix_audit_logs_created_at_desc on audit_logs (created_at desc);
 | 0.18 | 12/12/2026 | Dữ liệu gốc: màn hình danh mục và đơn vị tính, đối tác, kho và khu, vị trí (sinh hàng loạt, khóa, in nhãn), lô hàng (tạm giữ, sửa ngày); sản phẩm thêm kích thước, ảnh, tồn tối đa, đơn vị quy đổi trên cùng hộp sửa; barcode không trùng giữa sản phẩm và đơn vị quy đổi. Nhập sản phẩm và vị trí từ Excel có chạy thử và báo lỗi từng dòng (mục 8.20, 7.4.2, 9.2) |
 | 0.19 | 12/12/2026 | Bổ sung hàng (TSK-04): kiểm tra định kỳ, sau phát hành đợt / đơn, sau mỗi lần soạn từ vị trí cố định và bấm tay; tính cả hàng đang mang tới; làm tròn theo thùng; nguồn FEFO ở khu lưu trữ; giữ hàng nguồn khi sinh tác vụ, trả lại khi hủy; báo thiếu khi kho không đủ; màn hình mức tồn và PDA 4 bước. Khóa cấu hình `replenish.intervalMinutes`, `replenish.roundToCase` (mục 8.11, 8.12, 8.13, 7.4.6, 9.2) |
 | 0.20 | 12/12/2026 | Chuyển kho (INV-04): bảng `transfer_orders`, `transfer_order_lines`; xác nhận sinh đơn xuất `TRANSFER`, giao sinh phiếu nhập `TRANSFER` theo lô thực xuất; trạng thái đang vận chuyển, hao hụt khi đóng phiếu nhập thiếu; hủy theo đơn xuất; phiếu nhập chuyển kho không hủy được; nhận hàng tự lấy lô khi phiếu nhập chỉ báo một lô. Tiền tố `CK` (mục 8.14, 8.21, 7.4.4, 9.2) |
+| 0.23 | 13/12/2026 | Tích hợp (SYS-06): API client với API key băm SHA-256 và tài khoản dịch vụ, scope và kho được phép; API đẩy / xem / hủy phiếu nhập và đơn xuất theo `externalRef` (gửi lại an toàn, `EXTERNAL_REF_LOCKED` khi kho đã xử lý), tra tồn đồng bộ tăng dần; webhook kiểu outbox `inbound.received`, `outbound.shipped`, `outbound.cancelled`, `inventory.changed`, ký HMAC-SHA256, thử lại 8 lần, chống SSRF, nhật ký gửi và gửi lại; quyền `INTEGRATION_MANAGE`; màn hình Tích hợp. Lỗi mới `CODE_NOT_FOUND`, `EXTERNAL_REF_LOCKED`, `WEBHOOK_URL_INVALID`. Flyway V13 (mục 7.4.9, 8.12, 8.23, 9.2) |
 | 0.22 | 12/12/2026 | Thông báo realtime (SYS-05): STOMP tại `/ws` xác thực bằng access token, kiểm tra quyền khi nghe kênh; kênh tác vụ và cảnh báo của kho chỉ gửi sau commit; bảng `notifications` (Flyway V12) và API đọc / đánh dấu đã đọc; thông báo giao tác vụ, phiếu điều chỉnh chờ duyệt / được duyệt / bị từ chối, hàng chuyển kho đang tới, cảnh báo tồn 07:00; chuông thông báo trên web, thẻ nổi trên web và PDA, giãn polling khi có kết nối (mục 7.4.8, 8.12, 8.22, 9.8) |
 | 0.21 | 12/12/2026 | Refresh token (SYS-01): bảng `refresh_tokens` chỉ lưu mã băm; cookie `HttpOnly`; xoay vòng mỗi lần làm mới, dùng lại token cũ thì thu hồi cả phiên; thời hạn web / PDA cấu hình được; đăng xuất thu hồi phiên; web giữ access token trong bộ nhớ và tự làm mới; nút đăng xuất trên PDA. Lưu ở PostgreSQL thay vì Redis (mục 8.19, 8.13, 9.8) |
 | 0.14 | 12/12/2026 | Tồn kho, kiểm kê và điều chỉnh: tra cứu tồn theo sản phẩm / vị trí, sổ giao dịch, cảnh báo sắp hết hàng / sắp hết hạn / chậm luân chuyển; phiếu kiểm kê `FULL` / `CYCLE` (theo ABC, ưu tiên vị trí lâu chưa kiểm) / `SPOT`, kiểm mù, tác vụ `COUNT` theo vị trí, đếm trên PDA, chênh lệch tính cả biến động sau khi chụp số, đếm lại, tự duyệt chênh lệch nhỏ, khóa vị trí đang kiểm; phiếu điều chỉnh có duyệt hai người (`APPROVAL_SELF`); kiểm đột xuất tự động sau khi báo thiếu, nhả `HOLD` khi đếm thấy hàng. Flyway V7 (phạm vi kiểm kê, `started_at`, `recount_no`, `reject_reason`). Giao diện web và PDA (mục 8.7, 8.10, 8.13) |

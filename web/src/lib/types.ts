@@ -296,3 +296,19 @@ export type TransferView = {
   shippedAt?: string | null; receivedAt?: string | null; createdAt: string; version: number;
   lines: TransferLine[]; allowedActions: string[];
 };
+
+// Integration (SYS-06)
+export type ApiClientView = {
+  id: number; code: string; name: string; userId: number; keyPrefix: string; scopes: string[]; warehouseIds: number[];
+  active: boolean; expiresAt?: string | null; lastUsedAt?: string | null; createdAt: string; version: number; webhooks: number;
+};
+export type ApiClientWithKey = { client: ApiClientView; apiKey: string };
+export type WebhookView = {
+  id: number; clientId: number; clientCode: string; url: string; events: string[]; description?: string | null; active: boolean;
+  createdAt: string; version: number; pending: number; dead: number; lastSuccessAt?: string | null;
+};
+export type WebhookWithSecret = { webhook: WebhookView; secret: string };
+export type DeliveryView = {
+  id: number; webhookId: number; event: string; eventId: string; status: "PENDING" | "SUCCEEDED" | "FAILED" | "DEAD"; attempts: number;
+  createdAt: string; nextAttemptAt?: string | null; lastAttemptAt?: string | null; responseCode?: number | null; lastError?: string | null; payload: unknown;
+};

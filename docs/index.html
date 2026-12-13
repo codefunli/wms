@@ -104,7 +104,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </tr>
 </thead><tbody><tr>
 <td><strong>Phiên bản</strong></td>
-<td>0.22</td>
+<td>0.23</td>
 </tr>
 <tr>
 <td><strong>Cập nhật</strong></td>
@@ -2373,34 +2373,153 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <td>SYS-05</td>
 </tr>
 </tbody></table></div>
-<h4 id="749-tich-hop-giai-doan-4">7.4.9. Tích hợp (giai đoạn 4)</h4>
+<h4 id="749-tich-hop">7.4.9. Tích hợp</h4>
+<p>Hệ thống bên ngoài gọi <code>/integrations/**</code> bằng header <code>X-API-Key</code> (mục 8.23). JWT của người dùng không gọi được các đường dẫn này (thiếu quyền <code>SCOPE_…</code>), và API key không gọi được API của màn hình. Hệ thống ngoài dùng mã nghiệp vụ, không dùng id: <code>warehouseCode</code>, <code>sku</code>, <code>supplierCode</code> / <code>customerCode</code> / <code>carrierCode</code>, <code>uomCode</code> (bỏ trống là đơn vị gốc). Kho mà client không được phép trả về như kho không tồn tại (<code>CODE_NOT_FOUND</code>).</p>
 <div class="tw"><table class="stack"><thead><tr>
 <th>Method</th>
 <th>Path</th>
 <th>Mô tả</th>
+<th>Scope</th>
+<th>Mã CN</th>
 </tr>
 </thead><tbody><tr>
 <td>POST</td>
 <td><code>/integrations/inbound-orders</code></td>
-<td>ERP đẩy phiếu nhập; trùng <code>externalRef</code> thì cập nhật thay vì tạo mới</td>
+<td>Đẩy phiếu nhập <code>{ warehouseCode, externalRef, supplierCode?, orderType?, expectedDate?, note?, lines: [{ sku, uomCode?, qty, lotNo?, expiryDate? }] }</code>. Tạo mới đã xác nhận (201); gửi lại cùng nội dung trả 200 <code>changed: false</code>; khác nội dung khi kho đã xử lý: <code>EXTERNAL_REF_LOCKED</code></td>
+<td><code>inbound:write</code></td>
+<td>SYS-06</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/integrations/inbound-orders/{externalRef}?warehouseCode=</code></td>
+<td>Trạng thái, từng dòng (dự kiến, đã nhận theo đơn vị gốc) và các lô thực nhận kèm kết quả QC</td>
+<td><code>inbound:write</code></td>
+<td>SYS-06</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/integrations/inbound-orders/{externalRef}/cancel?warehouseCode=</code></td>
+<td>Hủy khi chưa nhận gì</td>
+<td><code>inbound:write</code></td>
+<td>SYS-06</td>
 </tr>
 <tr>
 <td>POST</td>
 <td><code>/integrations/outbound-orders</code></td>
-<td>ERP / sàn TMĐT đẩy đơn xuất</td>
+<td>Đẩy đơn bán <code>{ warehouseCode, externalRef, customerCode?, carrierCode?, priority?, requiredDate?, shipTo: { name, phone, address }, note?, lines: [{ sku, uomCode?, qty }] }</code>, cùng quy tắc như phiếu nhập</td>
+<td><code>outbound:write</code></td>
+<td>SYS-06</td>
 </tr>
 <tr>
 <td>GET</td>
-<td><code>/integrations/inventory?updatedSince=</code></td>
-<td>Hệ thống ngoài lấy tồn khả dụng</td>
+<td><code>/integrations/outbound-orders/{externalRef}?warehouseCode=</code></td>
+<td>Trạng thái, số đã giao / thiếu từng dòng, lô đã giao, chuyến giao kèm đơn vị vận chuyển và mã vận đơn</td>
+<td><code>outbound:write</code></td>
+<td>SYS-06</td>
 </tr>
 <tr>
-<td>CRUD</td>
-<td><code>/webhooks</code></td>
-<td>Đăng ký webhook cho sự kiện <code>inbound.received</code>, <code>outbound.shipped</code>, <code>inventory.changed</code></td>
+<td>POST</td>
+<td><code>/integrations/outbound-orders/{externalRef}/cancel?warehouseCode=</code></td>
+<td>Hủy như trên màn hình (mục 8.9); đơn đã giao thì không hủy được</td>
+<td><code>outbound:write</code></td>
+<td>SYS-06</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/integrations/inventory?warehouseCode=&amp;sku=&amp;updatedSince=&amp;page=&amp;size=</code></td>
+<td>Tồn theo sản phẩm: <code>onHand</code>, <code>reserved</code>, <code>available</code> (chỉ trạng thái <code>AVAILABLE</code>), <code>unavailable</code> (tạm giữ, cách ly, hỏng); <code>updatedSince</code> chỉ trả sản phẩm có biến động từ thời điểm đó, dùng cho đồng bộ tăng dần; tối đa 500 dòng / trang</td>
+<td><code>inventory:read</code></td>
+<td>SYS-06</td>
 </tr>
 </tbody></table></div>
-<p>Xác thực bằng API key (<code>X-API-Key</code>) cấp cho từng hệ thống, không dùng JWT của người dùng.</p>
+<p>Quản trị (JWT, quyền <code>INTEGRATION_MANAGE</code>):</p>
+<div class="tw"><table class="stack"><thead><tr>
+<th>Method</th>
+<th>Path</th>
+<th>Mô tả</th>
+<th>Mã CN</th>
+</tr>
+</thead><tbody><tr>
+<td>GET / POST</td>
+<td><code>/api-clients</code></td>
+<td>Danh sách; tạo client <code>{ code, name, scopes, warehouseIds, expiresAt? }</code> kèm tài khoản dịch vụ, trả key đầy đủ một lần duy nhất</td>
+<td>SYS-06</td>
+</tr>
+<tr>
+<td>PUT</td>
+<td><code>/api-clients/{id}</code></td>
+<td>Sửa tên, scope, kho, hạn</td>
+<td>SYS-06</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api-clients/{id}/rotate-key</code>, <code>/deactivate</code>, <code>/activate</code></td>
+<td>Đổi key (key cũ hết hiệu lực ngay), ngừng / bật lại</td>
+<td>SYS-06</td>
+</tr>
+<tr>
+<td>GET / POST</td>
+<td><code>/webhooks?clientId=</code></td>
+<td>Danh sách kèm số lần gửi đang chờ, hết lượt thử, lần gửi được gần nhất; tạo webhook <code>{ clientId, url, events, description?, active }</code>, trả secret một lần</td>
+<td>SYS-06</td>
+</tr>
+<tr>
+<td>PUT / DELETE</td>
+<td><code>/webhooks/{id}</code></td>
+<td>Sửa; xóa (xóa luôn các lần gửi)</td>
+<td>SYS-06</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/webhooks/{id}/rotate-secret</code>, <code>/webhooks/{id}/test</code></td>
+<td>Đổi secret; xếp một sự kiện <code>ping</code> để gửi thử</td>
+<td>SYS-06</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/webhooks/{id}/deliveries?status=&amp;page=</code></td>
+<td>Nhật ký gửi: sự kiện, trạng thái, số lần, mã HTTP, lỗi, nội dung</td>
+<td>SYS-06</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/webhook-deliveries/{id}/retry</code></td>
+<td>Gửi lại một lần gửi lỗi hoặc hết lượt thử, cùng mã sự kiện</td>
+<td>SYS-06</td>
+</tr>
+</tbody></table></div>
+<p>Webhook gửi <code>POST</code> JSON <code>{ id, event, occurredAt, warehouseCode, data }</code> với header <code>X-WMS-Event</code>, <code>X-WMS-Event-Id</code>, <code>X-WMS-Delivery</code>, <code>X-WMS-Signature: t=&lt;giây Unix&gt;,v1=&lt;hex HMAC-SHA256(secret, t + &quot;.&quot; + body)&gt;</code>.</p>
+<div class="tw"><table class="stack"><thead><tr>
+<th>Sự kiện</th>
+<th>Khi nào</th>
+<th><code>data</code></th>
+</tr>
+</thead><tbody><tr>
+<td><code>inbound.received</code></td>
+<td>Phiếu nhập chuyển <code>RECEIVED</code> (nhận đủ hoặc đóng phiếu)</td>
+<td>Như <code>GET /integrations/inbound-orders/{externalRef}</code></td>
+</tr>
+<tr>
+<td><code>outbound.shipped</code></td>
+<td>Xác nhận xuất chuyến giao có đơn</td>
+<td>Như <code>GET /integrations/outbound-orders/{externalRef}</code></td>
+</tr>
+<tr>
+<td><code>outbound.cancelled</code></td>
+<td>Đơn xuất bị hủy (màn hình, API, chuyển kho)</td>
+<td>Như trên</td>
+</tr>
+<tr>
+<td><code>inventory.changed</code></td>
+<td>Mỗi giao dịch làm đổi tồn hoặc số giữ hàng, gộp một sự kiện cho mỗi kho</td>
+<td><code>{ items: [{ sku, onHand, reserved, available, unavailable, … }] }</code> — số tổng mới, không phải số chênh</td>
+</tr>
+<tr>
+<td><code>ping</code></td>
+<td>Bấm gửi thử</td>
+<td><code>{ message }</code></td>
+</tr>
+</tbody></table></div>
 <h3 id="75-anh-huong-du-lieu-cua-cac-api-thay-doi-ton-kho">7.5. Ảnh hưởng dữ liệu của các API thay đổi tồn kho</h3>
 <p>Mọi API dưới đây chạy trong <strong>một transaction</strong> và đều đi qua <code>InventoryService</code>. Đây là danh sách duy nhất các chỗ được phép thay đổi <code>inventory_balances</code>.</p>
 <div class="tw"><table class="stack"><thead><tr>
@@ -2625,7 +2744,7 @@ Idempotency-Key: 0b7e3a51-...
 </tr>
 </thead><tbody><tr>
 <td>Hệ thống</td>
-<td><code>USER_MANAGE</code>, <code>ROLE_MANAGE</code>, <code>AUDIT_VIEW</code>, <code>SETTINGS_MANAGE</code>, <code>WAREHOUSE_MANAGE</code></td>
+<td><code>USER_MANAGE</code>, <code>ROLE_MANAGE</code>, <code>AUDIT_VIEW</code>, <code>SETTINGS_MANAGE</code>, <code>WAREHOUSE_MANAGE</code>, <code>INTEGRATION_MANAGE</code></td>
 </tr>
 <tr>
 <td>Dữ liệu gốc</td>
@@ -2662,7 +2781,7 @@ Idempotency-Key: 0b7e3a51-...
 <th align="center">ACCOUNTANT</th>
 </tr>
 </thead><tbody><tr>
-<td><code>USER_MANAGE</code>, <code>ROLE_MANAGE</code>, <code>SETTINGS_MANAGE</code></td>
+<td><code>USER_MANAGE</code>, <code>ROLE_MANAGE</code>, <code>SETTINGS_MANAGE</code>, <code>INTEGRATION_MANAGE</code></td>
 <td align="center">✔</td>
 <td align="center"></td>
 <td align="center"></td>
@@ -3479,6 +3598,16 @@ line.setAllocatedQty(line.getOrderedQtyBase().subtract(remaining));</code></pre>
 <td>Tính lại nhóm A/B/C cho mọi kho đang hoạt động (mục 8.4)</td>
 </tr>
 <tr>
+<td>Gửi webhook</td>
+<td>5 giây một lần</td>
+<td>Gửi các lần gửi đến hạn, tối đa 20 mỗi lượt (mục 8.23)</td>
+</tr>
+<tr>
+<td>Dọn nhật ký webhook</td>
+<td>02:55 hằng ngày</td>
+<td>Xóa lần gửi đã xong hoặc hết lượt thử quá 30 ngày (mục 8.23)</td>
+</tr>
+<tr>
 <td>Dọn thông báo</td>
 <td>02:50 hằng ngày</td>
 <td>Xóa thông báo đã đọc quá 90 ngày (mục 8.22)</td>
@@ -4119,6 +4248,49 @@ RETURNING last_value;</code></pre>
 <li>Realtime chỉ là tiện ích: gửi lỗi thì ghi log, không làm hỏng nghiệp vụ. Màn hình vẫn tự tải lại định kỳ, chỉ giãn ra 5 phút khi đang có kết nối.</li>
 <li>Người dùng chỉ đọc và đánh dấu thông báo của chính mình. Thông báo đã đọc giữ 90 ngày.</li>
 </ul>
+<h3 id="823-tich-hop-api-key-va-webhook">8.23. Tích hợp: API key và webhook</h3>
+<p><strong>API client.</strong> Mỗi hệ thống bên ngoài (ERP, sàn TMĐT, đơn vị vận chuyển) là một client có mã, danh sách scope (<code>inbound:write</code>, <code>outbound:write</code>, <code>inventory:read</code>) và danh sách kho được phép.</p>
+<ul>
+<li>Key có dạng <code>wms_XXXXXXXX_&lt;32 ký tự ngẫu nhiên&gt;</code>. Chỉ lưu SHA-256 của cả key; 12 ký tự đầu lưu riêng để nhận ra trên màn hình. Key đầy đủ chỉ hiện một lần khi tạo hoặc đổi key.</li>
+<li>Mỗi client có một tài khoản dịch vụ <code>api.&lt;mã&gt;</code> (<code>users.is_service</code>). Chứng từ client tạo và nhật ký thao tác ghi tên tài khoản này. Tài khoản dịch vụ không đăng nhập bằng mật khẩu được và không hiện trong quản trị người dùng. Kho được phép là <code>user_warehouses</code> của tài khoản đó.</li>
+<li>Ngừng dùng, hết hạn hoặc đổi key có hiệu lực ngay trên máy chủ đã thao tác; máy chủ khác chậm tối đa 10 giây (bộ nhớ đệm kiểm tra key).</li>
+</ul>
+<p><strong>Nhận chứng từ.</strong> Khóa của một chứng từ là (kho, <code>externalRef</code>) trong các chứng từ chưa hủy; hai lần đẩy cùng lúc được xếp hàng bằng khóa tư vấn (advisory lock) của PostgreSQL.</p>
+<div class="tw"><table class="stack"><thead><tr>
+<th>Tình huống</th>
+<th>Kết quả</th>
+</tr>
+</thead><tbody><tr>
+<td>Chưa có</td>
+<td>Tạo phiếu và xác nhận luôn (<code>CONFIRMED</code>), 201</td>
+</tr>
+<tr>
+<td>Đang <code>DRAFT</code> (tạo tay chưa xác nhận)</td>
+<td>Thay nội dung rồi xác nhận, 200 <code>changed: true</code></td>
+</tr>
+<tr>
+<td>Đã xác nhận trở đi, cùng dòng hàng và cùng đối tác</td>
+<td>200 <code>changed: false</code>: coi là gửi lại sau khi mất kết nối</td>
+</tr>
+<tr>
+<td>Đã xác nhận trở đi, nội dung khác</td>
+<td><code>EXTERNAL_REF_LOCKED</code> (409): kho đã bắt đầu làm; muốn đổi thì hủy rồi gửi chứng từ mới</td>
+</tr>
+<tr>
+<td>Đã hủy</td>
+<td>Lần đẩy sau tạo chứng từ mới cùng <code>externalRef</code></td>
+</tr>
+</tbody></table></div>
+<p>Chứng từ đi qua đúng các service của màn hình, nên mọi quy tắc (đơn vị quy đổi, lô bắt buộc, trạng thái) giữ nguyên. Phiếu nhập từ API chỉ nhận loại <code>PURCHASE</code> hoặc <code>CUSTOMER_RETURN</code>; đơn xuất từ API là <code>SALES</code>.</p>
+<p><strong>Webhook (outbox).</strong> Sự kiện được ghi vào <code>webhook_deliveries</code> trong cùng giao dịch với thay đổi: có commit thì chắc chắn gửi, rollback thì không gửi gì, máy chủ tắt giữa chừng cũng không mất. Mỗi webhook nhận sự kiện của các kho mà client được phép.</p>
+<ul>
+<li>Job gửi lấy các lần gửi đến hạn bằng <code>FOR UPDATE SKIP LOCKED</code> và giữ chỗ 2 phút, nên nhiều máy chủ không gửi trùng; lời gọi HTTP chạy ngoài giao dịch, chờ tối đa 10 giây, không theo chuyển hướng.</li>
+<li>Bên nhận trả 2xx là xong. Lỗi thì thử lại sau 1 phút, 5 phút, 15 phút, 1 giờ, 3 giờ, 6 giờ, 12 giờ, 24 giờ; sau 9 lần là <code>DEAD</code>, người quản trị bấm gửi lại được.</li>
+<li>Gửi ít nhất một lần: một sự kiện có thể đến nhiều lần, bên nhận bỏ trùng theo <code>X-WMS-Event-Id</code>. Thứ tự giữa các sự kiện không được bảo đảm khi có lần gửi lỗi.</li>
+<li><code>inventory.changed</code> gộp mọi sản phẩm đổi tồn trong một giao dịch thành một sự kiện cho mỗi kho, mang số tổng mới. Bên nhận nên coi <code>GET /integrations/inventory</code> là nguồn chuẩn và dùng sự kiện để biết lúc cần đồng bộ.</li>
+<li>Chống SSRF: chỉ nhận URL HTTPS trỏ tới địa chỉ công khai, kiểm tra cả khi lưu lẫn trước mỗi lần gửi (tên miền có thể đổi địa chỉ). <code>WMS_WEBHOOKS_ALLOW_INSECURE=true</code> bỏ kiểm tra này, chỉ dùng khi phát triển.</li>
+<li>Secret ký phải giữ bản gốc để ký nên được lưu nguyên trong cơ sở dữ liệu; chỉ trả ra khi tạo hoặc đổi secret.</li>
+</ul>
 
 <h2 id="9-thiet-ke-giao-dien">9. Thiết kế giao diện</h2>
 <h3 id="91-nguyen-tac">9.1. Nguyên tắc</h3>
@@ -4361,6 +4533,13 @@ RETURNING last_value;</code></pre>
 <td><code>USER_MANAGE</code>, <code>ROLE_MANAGE</code>, <code>SETTINGS_MANAGE</code>, <code>AUDIT_VIEW</code></td>
 <td><code>/users</code>, <code>/roles</code>, <code>/permissions</code>, <code>/settings</code>, <code>/audit-logs</code></td>
 <td>SYS-01…SYS-04</td>
+</tr>
+<tr>
+<td><code>/system/integrations</code></td>
+<td>Tích hợp, 2 tab. API client: mã, tên, phần đầu key, scope, kho, dùng lần cuối; thêm / sửa, đổi key, ngừng dùng; key mới hiện một lần kèm nút sao chép. Webhook: địa chỉ, sự kiện, tình trạng gửi (lần gửi được gần nhất, số đang chờ, số hết lượt thử); gửi thử, đổi secret, xóa; nhật ký gửi lọc theo trạng thái, bấm dòng để xem nội dung, gửi lại; hướng dẫn kiểm tra chữ ký</td>
+<td><code>INTEGRATION_MANAGE</code></td>
+<td><code>/api-clients</code>, <code>/webhooks</code>, <code>/webhook-deliveries</code></td>
+<td>SYS-06</td>
 </tr>
 <tr>
 <td><code>/account/password</code></td>
@@ -4762,8 +4941,8 @@ RETURNING last_value;</code></pre>
 </tr>
 <tr>
 <td>2</td>
-<td>API key tích hợp</td>
-<td>Refresh token <strong>đã xong</strong> ở 0.21 (bảng <code>refresh_tokens</code>, mục 8.19); còn <code>api_clients</code>, <code>webhooks</code></td>
+<td><del>API key tích hợp</del></td>
+<td><strong>Đã xong</strong>: refresh token ở 0.21 (mục 8.19); <code>api_clients</code>, <code>webhooks</code>, <code>webhook_deliveries</code> ở 0.23 (mục 8.23). Còn giới hạn tần suất gọi cho mỗi client (rate limit), chưa làm</td>
 </tr>
 <tr>
 <td>3</td>
@@ -4911,6 +5090,11 @@ RETURNING last_value;</code></pre>
 <td>0.20</td>
 <td>12/12/2026</td>
 <td>Chuyển kho (INV-04): bảng <code>transfer_orders</code>, <code>transfer_order_lines</code>; xác nhận sinh đơn xuất <code>TRANSFER</code>, giao sinh phiếu nhập <code>TRANSFER</code> theo lô thực xuất; trạng thái đang vận chuyển, hao hụt khi đóng phiếu nhập thiếu; hủy theo đơn xuất; phiếu nhập chuyển kho không hủy được; nhận hàng tự lấy lô khi phiếu nhập chỉ báo một lô. Tiền tố <code>CK</code> (mục 8.14, 8.21, 7.4.4, 9.2)</td>
+</tr>
+<tr>
+<td>0.23</td>
+<td>13/12/2026</td>
+<td>Tích hợp (SYS-06): API client với API key băm SHA-256 và tài khoản dịch vụ, scope và kho được phép; API đẩy / xem / hủy phiếu nhập và đơn xuất theo <code>externalRef</code> (gửi lại an toàn, <code>EXTERNAL_REF_LOCKED</code> khi kho đã xử lý), tra tồn đồng bộ tăng dần; webhook kiểu outbox <code>inbound.received</code>, <code>outbound.shipped</code>, <code>outbound.cancelled</code>, <code>inventory.changed</code>, ký HMAC-SHA256, thử lại 8 lần, chống SSRF, nhật ký gửi và gửi lại; quyền <code>INTEGRATION_MANAGE</code>; màn hình Tích hợp. Lỗi mới <code>CODE_NOT_FOUND</code>, <code>EXTERNAL_REF_LOCKED</code>, <code>WEBHOOK_URL_INVALID</code>. Flyway V13 (mục 7.4.9, 8.12, 8.23, 9.2)</td>
 </tr>
 <tr>
 <td>0.22</td>
@@ -5337,7 +5521,39 @@ failed_login_count|integer|NN|Số lần sai mật khẩu liên tiếp; đạt a
 must_change_password|boolean|NN|Bắt đổi mật khẩu ở lần đăng nhập tới (tài khoản mới, mật khẩu vừa đặt lại)|default false
 password_changed_at|timestamptz||
 tokens_revoked_at|timestamptz||Token cấp trước thời điểm này bị từ chối (khóa, đặt lại mật khẩu, đổi vai trò hoặc kho)
+is_service|boolean|NN|Tài khoản dịch vụ của một API client: không đăng nhập được, không hiện trong quản trị người dùng|default false
 version|bigint|NN|@Version (optimistic lock)|default 0`);
+t('api_clients','sys','Hệ thống bên ngoài (ERP, sàn TMĐT, đơn vị vận chuyển) gọi API tích hợp bằng API key. Mỗi client có một tài khoản dịch vụ trong users; kho được phép lấy từ user_warehouses của tài khoản đó.',`
+code|varchar(30)|NN UQ|Mã client, ví dụ ERP, SHOPEE
+name|varchar(150)|NN|
+user_id|bigint|NN UQ FK:users|Tài khoản dịch vụ (is_service = true): người tạo chứng từ và người thao tác trong nhật ký
+key_prefix|varchar(16)|NN|Phần đầu của key để nhận ra trên màn hình, ví dụ wms_7KQ2M4XA
+key_hash|char(64)|NN UQ|SHA-256 của cả key; key gốc chỉ hiện một lần khi tạo hoặc đổi
+scopes|varchar(200)|NN|Danh sách quyền, cách nhau bằng dấu phẩy: inbound:write, outbound:write, inventory:read
+is_active|boolean|NN||default true
+expires_at|timestamptz||Hết hạn key, để trống là không hết hạn
+last_used_at|timestamptz||
+version|bigint|NN|@Version (optimistic lock)|default 0`);
+t('webhooks','sys','Địa chỉ nhận sự kiện của một API client; nội dung ký HMAC-SHA256 bằng secret riêng.',`
+client_id|bigint|NN FK:api_clients|Chỉ nhận sự kiện của các kho mà client được phép
+url|varchar(500)|NN|HTTPS
+events|varchar(200)|NN|inbound.received, outbound.shipped, outbound.cancelled, inventory.changed — cách nhau bằng dấu phẩy
+secret|varchar(80)|NN|Khóa ký; phải giữ bản gốc để ký nên lưu nguyên, chỉ trả ra khi tạo hoặc đổi
+description|varchar(255)||
+is_active|boolean|NN||default true
+version|bigint|NN|@Version (optimistic lock)|default 0`,{i:['client_id']});
+t('webhook_deliveries','sys','Hàng đợi gửi webhook (outbox): ghi trong cùng giao dịch với sự kiện, job gửi và thử lại.',`
+webhook_id|bigint|NN FK:webhooks|
+event|varchar(40)|NN|Tên sự kiện; ping khi bấm gửi thử
+event_id|uuid|NN|Mã sự kiện, giống nhau ở mọi lần thử; bên nhận dùng để bỏ trùng
+warehouse_id|bigint|FK:warehouses|
+payload|jsonb|NN|Nội dung gửi đi
+status|varchar(20)|NN|PENDING, SUCCEEDED, FAILED (sẽ thử lại), DEAD (hết lượt thử)|default 'PENDING'
+attempts|integer|NN|Số lần đã gửi|default 0
+next_attempt_at|timestamptz|NN|Lần gửi tới|default now()
+last_attempt_at|timestamptz||
+response_code|integer||Mã HTTP của lần gửi cuối
+last_error|varchar(500)||`,{i:['status, next_attempt_at','webhook_id, id']});
 t('notifications','sys','Thông báo riêng cho từng người dùng (chuông trên thanh trên cùng); đẩy qua WebSocket khi tạo.',`
 user_id|bigint|NN FK:users|Người nhận
 warehouse_id|bigint|FK:warehouses|Kho liên quan, nếu có
@@ -5393,7 +5609,7 @@ new_value|jsonb||
 ip_address|varchar(45)||`,{i:['entity_type, entity_id','user_id','created_at desc']});
 
 /* English table comments, used in the generated DDL */
-const EN={"categories":"Product categories (tree)","uoms":"Units of measure","products":"Products (SKU) and tracking flags","product_uoms":"Unit conversions per product","partners":"Suppliers, customers and carriers","warehouses":"Physical warehouses","zones":"Zones inside a warehouse","locations":"Storage locations (bins)","lots":"Lots with manufacturing and expiry dates","inventory_balances":"Current stock per location, product, lot and status (hot table)","inventory_transactions":"Append-only stock ledger","product_abc":"ABC classification per warehouse by pick velocity","pick_faces":"Fixed pick locations per product with min / max","putaway_rules":"Putaway strategy rules evaluated in sequence","cycle_counts":"Stock count headers","cycle_count_lines":"Stock count lines","stock_adjustments":"Stock adjustment headers (require approval)","stock_adjustment_lines":"Stock adjustment lines","transfer_orders":"Warehouse transfers between two warehouses","transfer_order_lines":"Warehouse transfer lines","inbound_orders":"Expected receipts (ASN / PO)","inbound_order_lines":"Expected receipt lines","receipts":"Physical receiving sessions","receipt_lines":"Scanned received goods with QC result","return_orders":"Customer returns (RMA)","return_order_lines":"Customer return lines (requested and received)","return_line_results":"Inspection result and disposition per part of a return line","waves":"Pick waves","outbound_orders":"Outbound orders (SO)","outbound_order_lines":"Outbound order lines","reservations":"Stock reserved for outbound order lines","allocation_rules":"Allocation strategy rules per customer / product / order type","shipments":"Shipments handed to carriers","packages":"Packed cartons","package_items":"Items inside each carton","tasks":"Warehouse task queue (putaway, pick, move, replenish, count)","users":"User accounts","roles":"Roles","permissions":"Fine-grained permissions","role_permissions":"Role to permission mapping","user_roles":"User to role mapping","user_warehouses":"Warehouses a user may operate in","settings":"System settings with optional per-warehouse override","document_sequences":"Document number counters per prefix and day","audit_logs":"User action audit log","notifications":"Per-user notifications (bell), pushed over WebSocket","refresh_tokens":"Refresh tokens per login session (hash only, rotated on use)"};
+const EN={"categories":"Product categories (tree)","uoms":"Units of measure","products":"Products (SKU) and tracking flags","product_uoms":"Unit conversions per product","partners":"Suppliers, customers and carriers","warehouses":"Physical warehouses","zones":"Zones inside a warehouse","locations":"Storage locations (bins)","lots":"Lots with manufacturing and expiry dates","inventory_balances":"Current stock per location, product, lot and status (hot table)","inventory_transactions":"Append-only stock ledger","product_abc":"ABC classification per warehouse by pick velocity","pick_faces":"Fixed pick locations per product with min / max","putaway_rules":"Putaway strategy rules evaluated in sequence","cycle_counts":"Stock count headers","cycle_count_lines":"Stock count lines","stock_adjustments":"Stock adjustment headers (require approval)","stock_adjustment_lines":"Stock adjustment lines","transfer_orders":"Warehouse transfers between two warehouses","transfer_order_lines":"Warehouse transfer lines","inbound_orders":"Expected receipts (ASN / PO)","inbound_order_lines":"Expected receipt lines","receipts":"Physical receiving sessions","receipt_lines":"Scanned received goods with QC result","return_orders":"Customer returns (RMA)","return_order_lines":"Customer return lines (requested and received)","return_line_results":"Inspection result and disposition per part of a return line","waves":"Pick waves","outbound_orders":"Outbound orders (SO)","outbound_order_lines":"Outbound order lines","reservations":"Stock reserved for outbound order lines","allocation_rules":"Allocation strategy rules per customer / product / order type","shipments":"Shipments handed to carriers","packages":"Packed cartons","package_items":"Items inside each carton","tasks":"Warehouse task queue (putaway, pick, move, replenish, count)","users":"User accounts","roles":"Roles","permissions":"Fine-grained permissions","role_permissions":"Role to permission mapping","user_roles":"User to role mapping","user_warehouses":"Warehouses a user may operate in","settings":"System settings with optional per-warehouse override","document_sequences":"Document number counters per prefix and day","audit_logs":"User action audit log","api_clients":"External systems calling the integration API with an API key","webhooks":"Event endpoints of an API client, HMAC-signed","webhook_deliveries":"Webhook outbox with retries","notifications":"Per-user notifications (bell), pushed over WebSocket","refresh_tokens":"Refresh tokens per login session (hash only, rotated on use)"};
 
 /* ---------- derived ---------- */
 const by=Object.fromEntries(T.map(x=>[x.n,x]));
@@ -5402,7 +5618,7 @@ for(const x of T)for(const c of x.c){const d=fkOf(c);if(!d||d===x.n)continue;con
 const nFk=T.reduce((a,x)=>a+x.c.filter(c=>fkOf(c)).length,0);
 const esc=s=>String(s).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const aid=n=>'t-'+n.replace(/_/g,'-');
-document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.22</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>159</b>dòng endpoint</span>`;
+document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.23</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>170</b>dòng endpoint</span>`;
 
 /* ---------- diagram ---------- */
 const CW=240,BW=190,BH=30,GAP=12,X0=20,Y0=58;const pos={};

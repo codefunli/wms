@@ -50,10 +50,13 @@ public class InventoryService {
     private final LotRepository lots;
     private final DocumentNumberService numbers;
     private final Messages messages;
+    private final StockChangeTracker changes;
 
     public InventoryService(InventoryBalanceLocks locks, InventoryTransactionRepository ledger,
                             ProductRepository products, LocationRepository locations, LotRepository lots,
-                            DocumentNumberService numbers, Messages messages) {
+                            DocumentNumberService numbers, Messages messages,
+                            StockChangeTracker changes) {
+        this.changes = changes;
         this.locks = locks;
         this.ledger = ledger;
         this.products = products;
@@ -69,6 +72,7 @@ public class InventoryService {
         validate(key, true);
         InventoryBalance row = locks.lockInOrder(locks.ensureRow(key)).values().iterator().next();
         row.setQtyOnHand(row.getQtyOnHand().add(qty));
+        changes.touched(key.warehouseId(), key.productId());
         return record(type, key, null, key, qty, ref);
     }
 
@@ -78,6 +82,7 @@ public class InventoryService {
         Product product = validate(key, false);
         InventoryBalance row = lockExisting(key, product, qty);
         take(row, product, qty, consumeReservation);
+        changes.touched(key.warehouseId(), key.productId());
         return record(type, key, key, null, qty, ref);
     }
 
@@ -106,7 +111,13 @@ public class InventoryService {
         if (carryReservation) {
             dst.setQtyReserved(dst.getQtyReserved().add(qty));
         }
+        changes.touched(from.warehouseId(), from.productId());
         return record(type, from, from, to, qty, ref);
+    }
+
+    /** For callers that change balances with SQL of their own (bulk reservations): keeps stock webhooks complete. */
+    public void noteChanged(Long warehouseId, Long productId) {
+        changes.touched(warehouseId, productId);
     }
 
     /** Reserves available stock on one balance row for an outbound order; no ledger entry. */
@@ -122,6 +133,7 @@ public class InventoryService {
             throw insufficient(products.findById(row.getProductId()).orElseThrow(), qty, available);
         }
         row.setQtyReserved(row.getQtyReserved().add(qty));
+        changes.touched(row.getWarehouseId(), row.getProductId());
     }
 
     /** Releases previously reserved stock; no ledger entry. */
@@ -137,6 +149,7 @@ public class InventoryService {
                     messages.get("state.releaseExceedsReserved", row.getQtyReserved(), qty));
         }
         row.setQtyReserved(row.getQtyReserved().subtract(qty));
+        changes.touched(row.getWarehouseId(), row.getProductId());
     }
 
     // ---------- internals

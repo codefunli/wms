@@ -6,3 +6,6 @@ wms:
   auth:
     admin-username: admin
     admin-password: admin-test-pass
+  webhooks:
+    # Tests and local development may post to http://localhost; production requires HTTPS to a public host
+    allow-insecure: true

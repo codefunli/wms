@@ -70,7 +70,8 @@ public class UserAdminService {
 
     @Transactional(readOnly = true)
     public PageResponse<UserView> search(String q, String status, Long roleId, int page, int size) {
-        StringBuilder where = new StringBuilder(" where 1 = 1");
+        // Service accounts of API clients are managed on the integration screen, not here
+        StringBuilder where = new StringBuilder(" where not u.is_service");
         List<Object> args = new ArrayList<>();
         if (q != null && !q.isBlank()) {
             where.append(" and (u.username ilike ? or u.full_name ilike ? or u.email ilike ?)");
@@ -296,6 +297,9 @@ public class UserAdminService {
     }
 
     private User load(Long id) {
+        if (Boolean.TRUE.equals(jdbc.queryForObject("select is_service from users where id = ?", Boolean.class, id))) {
+            throw ApiException.notFound("user", id);
+        }
         return users.findWithAuthoritiesById(id).orElseThrow(() -> ApiException.notFound("user", id));
     }
 
