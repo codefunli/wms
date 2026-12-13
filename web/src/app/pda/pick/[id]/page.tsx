@@ -136,6 +136,7 @@ export default function PdaPick({ params }: { params: Promise<{ id: string }> })
         <div>
           <div className="font-semibold">{t("pickTitle")}</div>
           <div className="text-sm text-slate-500">{task.taskNo}</div>
+          {task.batchOrders ? <div className="text-sm font-medium text-violet-700">{t("batchPick", { n: task.batchOrders })}</div> : null}
         </div>
       </div>
 

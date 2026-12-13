@@ -5,7 +5,9 @@ import com.wms.common.web.ActionRequest;
 import com.wms.common.web.PageResponse;
 import com.wms.outbound.domain.WaveStatus;
 import com.wms.outbound.service.OutboundDocumentService;
+import com.wms.outbound.service.SortService;
 import com.wms.outbound.service.WaveService;
+import com.wms.outbound.web.OutboundDtos.PackScanRequest;
 import com.wms.outbound.web.OutboundDtos.ReleaseResult;
 import com.wms.outbound.web.OutboundDtos.WaveRequest;
 import com.wms.outbound.web.OutboundDtos.WaveView;
@@ -35,7 +37,10 @@ public class WaveController {
     private final OutboundDocumentService documents;
     private final TxRetry tx;
 
-    public WaveController(WaveService waves, OutboundDocumentService documents, TxRetry tx) {
+    private final SortService sorting;
+
+    public WaveController(WaveService waves, OutboundDocumentService documents, TxRetry tx, SortService sorting) {
+        this.sorting = sorting;
         this.waves = waves;
         this.documents = documents;
         this.tx = tx;
@@ -57,7 +62,7 @@ public class WaveController {
     @PostMapping
     @PreAuthorize("hasAuthority('WAVE_MANAGE')")
     public ResponseEntity<WaveView> create(@Valid @RequestBody WaveRequest body) {
-        WaveView v = tx.run(() -> waves.view(waves.create(body.warehouseId(), body.orderIds()), true));
+        WaveView v = tx.run(() -> waves.view(waves.create(body.warehouseId(), body.orderIds(), body.pickMethod()), true));
         return ResponseEntity.created(URI.create("/api/v1/waves/" + v.id())).body(v);
     }
 
@@ -65,6 +70,20 @@ public class WaveController {
     @PreAuthorize("hasAuthority('WAVE_MANAGE')")
     public ReleaseResult release(@PathVariable Long id, @RequestBody(required = false) ActionRequest body) {
         return tx.run(() -> waves.release(id, body == null ? null : body.version()));
+    }
+
+    /** Sort wall of a batch wave: one slot per order with picked and sorted totals. */
+    @GetMapping("/{id}/sort")
+    @PreAuthorize("hasAuthority('OUTBOUND_VIEW')")
+    public SortService.SortView sortView(@PathVariable Long id) {
+        return sorting.view(id);
+    }
+
+    /** One scan at the sort wall: says which slot (order) the item goes to. */
+    @PostMapping("/{id}/sort")
+    @PreAuthorize("hasAuthority('OUTBOUND_PACK')")
+    public SortService.SortResult sort(@PathVariable Long id, @Valid @RequestBody PackScanRequest body) {
+        return tx.run(() -> sorting.sort(id, body));
     }
 
     @GetMapping("/{id}/pick-list")

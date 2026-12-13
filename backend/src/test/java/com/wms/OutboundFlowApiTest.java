@@ -253,6 +253,125 @@ class OutboundFlowApiTest {
         return call(post("/api/v1/tasks/" + taskId + "/confirm"), b);
     }
 
+    @Test
+    void batchWavePicksEachBinOnceThenSortsToOrderSlots() throws Exception {
+        String eanA = ean13("8930101" + String.format("%05d", Math.abs(n.hashCode()) % 100000));
+        String eanB = ean13("8930102" + String.format("%05d", Math.abs(n.hashCode()) % 100000));
+        long a = product("BA", false, false, eanA);
+        long b = product("BB", false, false, eanB);
+        stock(pickBin, a, null, 12);
+        stock(storageBin, b, null, 10);
+        long o1 = allocated(Map.of(a, 5));
+        long o2 = allocated(Map.of(a, 3, b, 2));
+        long o3 = allocated(Map.of(a, 4));
+        long wave = batchWave(o1, o2, o3);
+        JsonNode rel = body(call(post("/api/v1/waves/" + wave + "/release"), null).andExpect(status().isOk()));
+        // A: three orders, one bin -> one batch pick; B: a single pick stays an ordinary task
+        assertThat(rel.get("tasksCreated").asInt()).isEqualTo(2);
+        long parent = jdbc.queryForObject("select id from tasks where ref_type = 'WAVE' and ref_id = ?", Long.class, wave);
+        JsonNode pv = body(call(get("/api/v1/tasks/" + parent), null));
+        assertThat(pv.get("qty").decimalValue()).isEqualByComparingTo("12");
+        assertThat(pv.get("batchOrders").asInt()).isEqualTo(3);
+        assertThat(jdbc.queryForList("select sort_slot from outbound_orders where id in (?, ?, ?) order by id", Integer.class, o1, o2, o3))
+                .containsExactly(1, 2, 3);
+
+        // Children are worked through the parent only, and the task board lists the batch once
+        long child = jdbc.queryForObject("select min(id) from tasks where parent_task_id = ?", Long.class, parent);
+        confirm(child, "P-" + n, eanA, null, 1).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("INVALID_STATE"));
+        JsonNode board = body(call(get("/api/v1/tasks").param("warehouseId", String.valueOf(wh)).param("type", "PICK"), null));
+        assertThat(board.get("totalElements").asInt()).isEqualTo(2);
+
+        // 7 picked: order 1 gets its 5, order 2 two of its 3
+        confirm(parent, "P-" + n, eanA, null, 7).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("IN_PROGRESS"));
+        assertThat(orderStatus(o1)).isEqualTo("PICKED");
+        assertThat(picked(o2, a)).isEqualByComparingTo("2");
+        // Only 3 more found: order 2 is completed first, order 3 gets 2 and is short 2 (no stock left anywhere)
+        JsonNode sh = body(call(post("/api/v1/tasks/" + parent + "/short"), Map.of("pickedQty", 3)).andExpect(status().isOk()));
+        assertThat(sh.get("missingQty").decimalValue()).isEqualByComparingTo("2");
+        assertThat(sh.get("shortQty").decimalValue()).isEqualByComparingTo("2");
+        assertThat(picked(o2, a)).isEqualByComparingTo("3");
+        assertThat(picked(o3, a)).isEqualByComparingTo("2");
+        assertThat(orderStatus(o3)).isEqualTo("PICKED");
+        assertThat(jdbc.queryForObject("select status from tasks where id = ?", String.class, parent)).isEqualTo("DONE");
+        long taskB = jdbc.queryForObject("select id from tasks where ref_type = 'OUTBOUND_ORDER' and ref_id = ? and product_id = ?",
+                Long.class, o2, b);
+        confirm(taskB, "S-" + n, eanB, null, 2).andExpect(status().isOk());
+        assertThat(orderStatus(o2)).isEqualTo("PICKED");
+
+        JsonNode wall = body(call(get("/api/v1/waves/" + wave + "/sort"), null).andExpect(status().isOk()));
+        assertThat(wall.get("toSort").decimalValue()).isEqualByComparingTo("12");
+
+        // Packing waits for sorting
+        long box = body(call(post("/api/v1/outbound-orders/" + o1 + "/packages"), null).andExpect(status().isCreated())).get("id").asLong();
+        call(post("/api/v1/packages/" + box + "/scan"), Map.of("barcode", eanA, "qty", 1))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("Chia hàng")));
+
+        // 6 of A: slot 1 takes its 5, slot 2 the rest
+        JsonNode s1 = body(call(post("/api/v1/waves/" + wave + "/sort"), Map.of("barcode", eanA, "qty", 6)).andExpect(status().isOk()));
+        assertThat(s1.get("placements")).hasSize(2);
+        assertThat(s1.get("placements").get(0).get("slot").asInt()).isEqualTo(1);
+        assertThat(s1.get("placements").get(0).get("qty").decimalValue()).isEqualByComparingTo("5");
+        assertThat(s1.get("placements").get(0).get("orderSorted").asBoolean()).isTrue();
+        assertThat(s1.get("placements").get(1).get("slot").asInt()).isEqualTo(2);
+        call(post("/api/v1/waves/" + wave + "/sort"), Map.of("barcode", eanA, "qty", 10)).andExpect(status().isConflict());
+        call(post("/api/v1/waves/" + wave + "/sort"), Map.of("barcode", eanA, "qty", 4)).andExpect(status().isOk());
+        JsonNode s3 = body(call(post("/api/v1/waves/" + wave + "/sort"), Map.of("barcode", eanB, "qty", 2)).andExpect(status().isOk()));
+        assertThat(s3.get("waveLeft").decimalValue()).isEqualByComparingTo("0");
+        assertThat(body(call(get("/api/v1/waves/" + wave + "/sort"), null)).get("slots").findValues("complete"))
+                .allMatch(JsonNode::asBoolean);
+
+        call(post("/api/v1/packages/" + box + "/scan"), Map.of("barcode", eanA, "qty", 5)).andExpect(status().isOk());
+        byte[] pickList = call(get("/api/v1/waves/" + wave + "/pick-list"), null).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray();
+        assertThat(new PdfTextExtractor(new PdfReader(pickList)).getTextFromPage(1)).contains("× 3");
+    }
+
+    @Test
+    void cancellingAnOrderShrinksTheBatchAndCancellingTheBatchSplitsIt() throws Exception {
+        String ean = ean13("8930103" + String.format("%05d", Math.abs(n.hashCode()) % 100000));
+        long a = product("BC", false, false, ean);
+        stock(pickBin, a, null, 20);
+        long o1 = allocated(Map.of(a, 4));
+        long o2 = allocated(Map.of(a, 6));
+        long wave = batchWave(o1, o2);
+        call(post("/api/v1/waves/" + wave + "/release"), null).andExpect(status().isOk());
+        long parent = jdbc.queryForObject("select id from tasks where ref_type = 'WAVE' and ref_id = ?", Long.class, wave);
+
+        call(post("/api/v1/outbound-orders/" + o1 + "/cancel"), null).andExpect(status().isOk());
+        assertThat(jdbc.queryForObject("select qty from tasks where id = ?", BigDecimal.class, parent)).isEqualByComparingTo("6");
+
+        call(post("/api/v1/tasks/" + parent + "/cancel"), null).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CANCELLED"));
+        long child = jdbc.queryForObject("select id from tasks where ref_type = 'OUTBOUND_ORDER' and ref_id = ? and status = 'PENDING'",
+                Long.class, o2);
+        assertThat(jdbc.queryForObject("select parent_task_id from tasks where id = ?", Long.class, child)).isNull();
+        confirm(child, "P-" + n, ean, null, 6).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("DONE"));
+        assertThat(orderStatus(o2)).isEqualTo("PICKED");
+    }
+
+    long allocated(Map<Long, Integer> lines) throws Exception {
+        Map<String, Object> o = new HashMap<>();
+        o.put("warehouseId", wh);
+        o.put("shipToName", "Nguyễn Văn An");
+        o.put("shipToAddress", "12 Lê Lợi, Quận 1, TP. Hồ Chí Minh");
+        List<Map<String, Object>> ls = new ArrayList<>();
+        new java.util.TreeMap<>(lines).forEach((p, q) -> ls.add(Map.of("productId", p, "uomId", ea, "orderedQty", q)));
+        o.put("lines", ls);
+        long id = body(call(post("/api/v1/outbound-orders"), o).andExpect(status().isCreated())).get("id").asLong();
+        call(post("/api/v1/outbound-orders/" + id + "/confirm"), null).andExpect(status().isOk());
+        call(post("/api/v1/outbound-orders/" + id + "/allocate"), Map.of("allowPartial", false)).andExpect(status().isOk());
+        return id;
+    }
+
+    long batchWave(Long... orders) throws Exception {
+        return body(call(post("/api/v1/waves"), Map.of("warehouseId", wh, "orderIds", List.of(orders), "pickMethod", "BATCH"))
+                .andExpect(status().isCreated())).get("id").asLong();
+    }
+
+    BigDecimal picked(long order, long product) {
+        return jdbc.queryForObject("select picked_qty from outbound_order_lines where outbound_order_id = ? and product_id = ?",
+                BigDecimal.class, order, product);
+    }
+
     long taskFor(JsonNode release, long lotId) throws Exception {
         for (JsonNode id : release.get("taskIds")) {
             if (body(call(get("/api/v1/tasks/" + id.asLong()), null)).get("lotId").asLong() == lotId) {

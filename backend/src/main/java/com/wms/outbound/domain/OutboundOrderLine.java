@@ -33,6 +33,9 @@ public class OutboundOrderLine extends BaseEntity {
     @Column(name = "picked_qty", nullable = false, precision = 18, scale = 3)
     private BigDecimal pickedQty;
 
+    @Column(name = "sorted_qty", nullable = false, precision = 18, scale = 3)
+    private BigDecimal sortedQty;
+
     @Column(name = "shipped_qty", nullable = false, precision = 18, scale = 3)
     private BigDecimal shippedQty;
 
@@ -93,6 +96,14 @@ public class OutboundOrderLine extends BaseEntity {
 
     public void setPickedQty(BigDecimal pickedQty) {
         this.pickedQty = pickedQty;
+    }
+
+    public BigDecimal getSortedQty() {
+        return sortedQty;
+    }
+
+    public void setSortedQty(BigDecimal sortedQty) {
+        this.sortedQty = sortedQty;
     }
 
     public BigDecimal getShippedQty() {

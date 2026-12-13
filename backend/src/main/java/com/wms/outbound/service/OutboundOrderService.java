@@ -301,6 +301,7 @@ public class OutboundOrderService {
             l.setAllocatedQty(BigDecimal.ZERO);
             l.setPickedQty(BigDecimal.ZERO);
             l.setShippedQty(BigDecimal.ZERO);
+            l.setSortedQty(BigDecimal.ZERO);
             l.setShortQty(BigDecimal.ZERO);
             lines.save(l);
         }

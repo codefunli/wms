@@ -37,7 +37,9 @@ import com.wms.task.service.TaskService;
 import com.wms.task.web.TaskDtos.ConfirmRequest;
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -105,6 +107,9 @@ public class PickService implements TaskConfirmHandler {
      */
     @Override
     public WarehouseTask confirm(WarehouseTask t, ConfirmRequest req) {
+        if (WaveService.BATCH_REF_TYPE.equals(t.getRefType())) {
+            return confirmBatch(t, req);
+        }
         OutboundOrder o = orders.lock(t.getRefId());
         Reservation r = reservations.findById(t.getReservationId()).orElseThrow();
         Location from = locations.findById(t.getFromLocationId()).orElseThrow();
@@ -145,10 +150,16 @@ public class PickService implements TaskConfirmHandler {
         if (t.getTaskType() != TaskType.PICK) {
             throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.taskStatus", t.getTaskNo(), t.getTaskType()));
         }
+        if (WaveService.BATCH_REF_TYPE.equals(t.getRefType())) {
+            return shortBatch(t, req.pickedQty());
+        }
+        return shortOne(t, req.pickedQty());
+    }
+
+    private ShortResult shortOne(WarehouseTask t, BigDecimal found) {
         OutboundOrder o = orders.lock(t.getRefId());
         Reservation r = reservations.findById(t.getReservationId()).orElseThrow();
         BigDecimal remaining = t.getQty().subtract(t.getDoneQty());
-        BigDecimal found = req.pickedQty();
         if (found.compareTo(remaining) > 0) {
             throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.taskQtyExceeded", remaining, found));
         }
@@ -194,6 +205,106 @@ public class PickService implements TaskConfirmHandler {
         line.setShortQty(line.getShortQty().add(shortQty));
         afterPick(o);
         return new ShortResult(t.getId(), found, missing, held, again, shortQty, newTasks);
+    }
+
+    // ---------- batch picks (design doc 8.24)
+
+    /**
+     * A batch pick is confirmed like one task: same bin, product and lot checks (no lot substitution, the lot is
+     * shared by several orders). The quantity is shared out over the orders, most urgent first, each through its
+     * own child task, so every order gets exactly what is moved for it.
+     */
+    private WarehouseTask confirmBatch(WarehouseTask t, ConfirmRequest req) {
+        Location from = locations.findById(t.getFromLocationId()).orElseThrow();
+        String code = req.scannedLocation().trim().toUpperCase();
+        if (!code.equals(from.getCode())) {
+            throw new ApiException(ErrorCode.WRONG_LOCATION, code, from.getCode());
+        }
+        String lotNo = Specs.trimToNull(req.lotNo());
+        if (Specs.trimToNull(req.scannedBarcode()) != null) {
+            UomConversionService.ScanMatch m = conversion.resolveScan(req.scannedBarcode().trim());
+            if (!m.scanned().product().getId().equals(t.getProductId())) {
+                throw new ApiException(ErrorCode.WRONG_PRODUCT, m.scanned().product().getSku(), t.getTaskNo());
+            }
+            if (lotNo == null && m.gs1() != null) {
+                lotNo = m.gs1().lot();
+            }
+        }
+        if (t.getLotId() != null && lotNo != null) {
+            Lot reserved = lots.findById(t.getLotId()).orElseThrow();
+            if (!reserved.getLotNo().equalsIgnoreCase(lotNo)) {
+                throw new ApiException(ErrorCode.WRONG_LOT, lotNo, reserved.getLotNo());
+            }
+        }
+        BigDecimal remaining = t.getQty().subtract(t.getDoneQty());
+        if (req.qty().compareTo(remaining) > 0) {
+            throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.taskQtyExceeded", remaining, req.qty()));
+        }
+        pickBatch(t, req.qty());
+        return t;
+    }
+
+    /** Shares qty out over the open children, most urgent order first; the parent counts it as done. */
+    private void pickBatch(WarehouseTask parent, BigDecimal qty) {
+        List<WarehouseTask> open = openChildren(parent);
+        Map<Long, OutboundOrder> locked = locked(open);
+        BigDecimal left = qty;
+        for (WarehouseTask c : open) {
+            if (left.signum() == 0) {
+                break;
+            }
+            BigDecimal take = left.min(c.getQty().subtract(c.getDoneQty()));
+            if (take.signum() > 0) {
+                pick(locked.get(c.getRefId()), c, reservations.findById(c.getReservationId()).orElseThrow(), take);
+                left = left.subtract(take);
+            }
+        }
+        taskService.markDone(parent, qty, null);
+    }
+
+    /**
+     * Short on a batch pick: what was found goes to the most urgent orders; each order still missing goods gets
+     * the normal short handling (release, hold for a count, re-allocate elsewhere). Totals are summed.
+     */
+    private ShortResult shortBatch(WarehouseTask parent, BigDecimal found) {
+        BigDecimal remaining = parent.getQty().subtract(parent.getDoneQty());
+        if (found.compareTo(remaining) > 0) {
+            throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.taskQtyExceeded", remaining, found));
+        }
+        if (found.signum() > 0) {
+            pickBatch(parent, found);
+        }
+        BigDecimal missing = BigDecimal.ZERO;
+        BigDecimal held = BigDecimal.ZERO;
+        BigDecimal again = BigDecimal.ZERO;
+        BigDecimal shortQty = BigDecimal.ZERO;
+        List<Long> newTasks = new ArrayList<>();
+        for (WarehouseTask c : openChildren(parent)) {
+            ShortResult r = shortOne(c, BigDecimal.ZERO);
+            missing = missing.add(r.missingQty());
+            held = held.add(r.heldQty());
+            again = again.add(r.reallocatedQty());
+            shortQty = shortQty.add(r.shortQty());
+            newTasks.addAll(r.newTaskIds());
+        }
+        if (parent.getStatus() != WarehouseTaskStatus.DONE) {
+            taskService.finish(parent);
+        }
+        return new ShortResult(parent.getId(), found, missing, held, again, shortQty, newTasks);
+    }
+
+    private List<WarehouseTask> openChildren(WarehouseTask parent) {
+        return taskService.children(parent.getId()).stream()
+                .filter(c -> c.getStatus() == WarehouseTaskStatus.PENDING || c.getStatus() == WarehouseTaskStatus.ASSIGNED
+                        || c.getStatus() == WarehouseTaskStatus.IN_PROGRESS)
+                .toList();
+    }
+
+    /** Locks the orders of a batch in id order, so two batch picks sharing orders cannot deadlock. */
+    private Map<Long, OutboundOrder> locked(List<WarehouseTask> children) {
+        Map<Long, OutboundOrder> out = new HashMap<>();
+        children.stream().map(WarehouseTask::getRefId).distinct().sorted().forEach(id -> out.put(id, orders.lock(id)));
+        return out;
     }
 
     /** Moves qty from the bin to the packing location; the reservation follows the goods (split on partial picks). */

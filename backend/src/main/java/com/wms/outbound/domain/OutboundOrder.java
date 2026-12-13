@@ -30,6 +30,9 @@ public class OutboundOrder extends BaseEntity {
     @Column(name = "wave_id")
     private Long waveId;
 
+    @Column(name = "sort_slot")
+    private Integer sortSlot;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "order_type", nullable = false, length = 20)
     private OutboundOrderType orderType;
@@ -101,6 +104,14 @@ public class OutboundOrder extends BaseEntity {
 
     public void setWaveId(Long waveId) {
         this.waveId = waveId;
+    }
+
+    public Integer getSortSlot() {
+        return sortSlot;
+    }
+
+    public void setSortSlot(Integer sortSlot) {
+        this.sortSlot = sortSlot;
     }
 
     public OutboundOrderType getOrderType() {

@@ -124,10 +124,12 @@ public final class OutboundDtos {
 
     // ---------- waves
 
-    public record WaveRequest(@NotNull Long warehouseId, @NotEmpty List<Long> orderIds) {
+    /** pickMethod: DISCRETE (default) picks order by order; BATCH picks all orders together, then sorts them. */
+    public record WaveRequest(@NotNull Long warehouseId, @NotEmpty List<Long> orderIds, com.wms.outbound.domain.PickMethod pickMethod) {
     }
 
-    public record WaveView(Long id, String waveNo, Long warehouseId, WaveStatus status, Long version, Instant releasedAt,
+    public record WaveView(Long id, String waveNo, Long warehouseId, WaveStatus status,
+                           com.wms.outbound.domain.PickMethod pickMethod, Long version, Instant releasedAt,
                            Instant createdAt, int orderCount, int taskCount, int tasksDone, List<OrderSummary> orders) {
     }
 

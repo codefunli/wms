@@ -369,6 +369,7 @@ create table waves (
   wave_no varchar(30) not null unique,
   warehouse_id bigint not null references warehouses(id),
   status varchar(20) not null default 'PLANNED',
+  pick_method varchar(20) not null default 'DISCRETE',
   released_at timestamptz,
   version bigint not null default 0,
   created_at timestamptz not null default now(),
@@ -385,6 +386,7 @@ create table outbound_orders (
   customer_id bigint references partners(id),
   carrier_id bigint references partners(id),
   wave_id bigint references waves(id),
+  sort_slot integer,
   order_type varchar(20) not null default 'SALES',
   external_ref varchar(64),
   priority smallint not null default 5,
@@ -545,6 +547,7 @@ create table outbound_order_lines (
   ordered_qty numeric(18,3) not null,
   allocated_qty numeric(18,3) not null default 0,
   picked_qty numeric(18,3) not null default 0,
+  sorted_qty numeric(18,3) not null default 0,
   shipped_qty numeric(18,3) not null default 0,
   short_qty numeric(18,3) not null default 0,
   created_at timestamptz not null default now(),
@@ -608,6 +611,7 @@ create table tasks (
   qty numeric(18,3) not null,
   done_qty numeric(18,3) not null default 0,
   reservation_id bigint references reservations(id),
+  parent_task_id bigint references tasks(id),
   ref_type varchar(30),
   ref_id bigint,
   assigned_to bigint references users(id),
@@ -624,6 +628,7 @@ create index ix_tasks_warehouse_id_status_task_type on tasks (warehouse_id, stat
 create index ix_tasks_assigned_to_status on tasks (assigned_to, status);
 create index ix_tasks_ref_type_ref_id on tasks (ref_type, ref_id);
 create index ix_tasks_reservation_id on tasks (reservation_id);
+create index ix_tasks_parent_task_id on tasks (parent_task_id);
 
 -- Inspection result and disposition per part of a return line
 create table return_line_results (

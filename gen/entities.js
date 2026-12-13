@@ -30,7 +30,7 @@ const className = n => CLASS[n] || pascal(n.split('_').map((w, i, arr) => i === 
 
 // Enum detection: columns whose note lists UPPER_CASE values
 const STOCK_STATUS = new Set(['inventory_balances.status', 'tasks.stock_status', 'putaway_rules.stock_status', 'inventory_transactions.from_status', 'inventory_transactions.to_status', 'stock_adjustment_lines.status']);
-const ENUM_COLS = /^(abc_class|override_class|status|qc_status|type|order_type|zone_type|location_type|count_type|task_type|txn_type|condition|disposition|method|rotation|location_order|reason_code)$/;
+const ENUM_COLS = /^(abc_class|override_class|status|qc_status|type|order_type|zone_type|location_type|count_type|task_type|txn_type|condition|disposition|method|pick_method|rotation|location_order|reason_code)$/;
 function enumName(table, col) {
   const key = `${table.n}.${col.n}`;
   if (STOCK_STATUS.has(key)) return 'StockStatus';

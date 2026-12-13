@@ -268,7 +268,7 @@
     "newCarton": "Open new carton",
     "discard": "Discard carton",
     "qtyPerScan": "Quantity per scan",
-    "scanItem": "Scan items into the carton",
+    "scanItem": "Scan item",
     "scanItemHint": "Each scan adds 1 unit (or 1 case for a case barcode); type a number before scanning to multiply.",
     "emptyCarton": "Empty carton",
     "weightKg": "Weight (kg)",
@@ -287,7 +287,18 @@
     "scanCartonPlaceholder": "Scan carton label",
     "confirmShip": "Confirm shipment",
     "askShip": "Ship {n} carton(s)? Stock will be issued.",
-    "shippedNotice": "Shipped; the orders are now in status Shipped."
+    "shippedNotice": "Shipped; the orders are now in status Shipped.",
+    "pickMethod": "Pick method",
+    "pickMethodHint": "Discrete: one trip per order. Batch: pick once for all orders at the same bin, then sort into each order's slot at packing.",
+    "sortStation": "Sort station",
+    "toSort": "Left to sort",
+    "sortHint": "Scan each item from the batch tote; the screen shows the slot (order) it goes to. A slot turns green when its order is fully picked and sorted, ready to pack.",
+    "sortQty": "Quantity per scan",
+    "slot": "Slot",
+    "slotComplete": "Complete, ready to pack",
+    "sortWaiting": "Scan the first item",
+    "stillPicking": "still picking",
+    "goPack": "Pack"
   },
   "qc": {
     "pass": "Pass",
@@ -317,7 +328,8 @@
     "allTypes": "All task types",
     "allStatuses": "All statuses",
     "release": "Release",
-    "askCancel": "Cancel this task?"
+    "askCancel": "Cancel this task?",
+    "batchOf": "Batch · {n} orders"
   },
   "abc": {
     "title": "ABC classification",
@@ -452,7 +464,8 @@
     "stepFace": "Go to the pick face and scan it",
     "wrongFace": "Wrong location: replenish {expected}.",
     "replenishDone": "Replenished {code}.",
-    "nextReplenish": "Next replenishment"
+    "nextReplenish": "Next replenishment",
+    "batchPick": "Batch pick for {n} orders: pick the total, sort at packing"
   },
   "strategy": {
     "title": "Warehouse strategies",

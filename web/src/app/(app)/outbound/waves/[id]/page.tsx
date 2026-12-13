@@ -7,9 +7,10 @@ import Link from "next/link";
 import { use, useState } from "react";
 import { StatusBadge } from "@/components/status-badge";
 import { TaskTable } from "@/components/task-table";
-import { Button, Card, ErrorText, Progress, Td, Th } from "@/components/ui";
+import { Button, Card, ErrorText, LinkButton, Progress, Td, Th } from "@/components/ui";
 import { api, errorText, openPdf, type PageResponse } from "@/lib/api";
 import { getUser } from "@/lib/session";
+import { useEnumLabel } from "@/lib/enums";
 import type { ReleaseResult, Task, Wave } from "@/lib/types";
 
 /** Wave detail: its orders, release to the floor, pick list for paper picking, live task progress. */
@@ -21,6 +22,7 @@ export default function WaveDetailPage({ params }: { params: Promise<{ id: strin
   const format = useFormatter();
   const qc = useQueryClient();
   const perms = getUser()?.permissions ?? [];
+  const label = useEnumLabel();
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -33,8 +35,14 @@ export default function WaveDetailPage({ params }: { params: Promise<{ id: strin
     queryKey: ["wave", Number(id), "tasks", wave?.orders.map((o) => o.id).join(",")],
     enabled: !!wave && wave.status !== "PLANNED",
     refetchInterval: poll(15_000),
-    queryFn: async () => (await Promise.all(wave!.orders.map((o) =>
-      api<PageResponse<Task>>(`/tasks?refType=OUTBOUND_ORDER&refId=${o.id}&taskType=PICK&size=200`)))).flatMap((p) => p.content),
+    queryFn: async () => {
+      const own = (await Promise.all(wave!.orders.map((o) =>
+        api<PageResponse<Task>>(`/tasks?refType=OUTBOUND_ORDER&refId=${o.id}&taskType=PICK&size=200`)))).flatMap((p) => p.content);
+      if (wave!.pickMethod !== "BATCH") return own;
+      // Batch waves: show each batch pick once instead of its per-order parts
+      const batches = (await api<PageResponse<Task>>(`/tasks?refType=WAVE&refId=${wave!.id}&taskType=PICK&size=200`)).content;
+      return [...batches, ...own.filter((k) => !k.parentTaskId)];
+    },
   });
 
   async function release() {
@@ -61,10 +69,14 @@ export default function WaveDetailPage({ params }: { params: Promise<{ id: strin
         <div className="flex items-center gap-3">
           <h1 className="font-mono text-2xl font-semibold">{wave.waveNo}</h1>
           <StatusBadge value={wave.status} large />
+          <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-sm text-slate-700">{label(wave.pickMethod)}</span>
         </div>
         <div className="flex gap-2">
           {wave.status !== "PLANNED" && (
             <Button onClick={() => openPdf(`/waves/${wave.id}/pick-list`).catch((e) => setError(errorText(e, tc("error"))))}>🖨 {t("pickList")}</Button>
+          )}
+          {wave.pickMethod === "BATCH" && wave.status !== "PLANNED" && (
+            <LinkButton href={`/outbound/waves/${wave.id}/sort`} variant="primary">{t("sortStation")}</LinkButton>
           )}
           {wave.status === "PLANNED" && perms.includes("WAVE_MANAGE") && <Button variant="primary" disabled={busy} onClick={release}>{t("releaseWave")}</Button>}
         </div>

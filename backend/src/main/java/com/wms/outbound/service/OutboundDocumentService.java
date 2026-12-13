@@ -124,10 +124,21 @@ public class OutboundDocumentService {
         List<OutboundOrder> os = orderRepo.findAll(Specs.<OutboundOrder>eq("waveId", w.getId()));
         Map<Long, String> orderNo = new HashMap<>();
         os.forEach(o -> orderNo.put(o.getId(), o.getOrderNo()));
-        List<WarehouseTask> ts = os.isEmpty() ? List.of() : tasks.findAll(Specs.<WarehouseTask>eq("refType", WaveService.REF_TYPE)
-                .and(Specs.eq("taskType", TaskType.PICK))
-                .and((r, q, cb) -> r.get("refId").in(orderNo.keySet()))
+        // Batch waves: one row per batch pick (its children are not listed), plus the picks that were not grouped
+        List<WarehouseTask> ts = os.isEmpty() ? List.of() : tasks.findAll(Specs.<WarehouseTask>eq("taskType", TaskType.PICK)
+                .and((r, q, cb) -> cb.or(
+                        cb.and(cb.equal(r.get("refType"), WaveService.REF_TYPE), r.get("refId").in(orderNo.keySet()),
+                                cb.isNull(r.get("parentTaskId"))),
+                        cb.and(cb.equal(r.get("refType"), WaveService.BATCH_REF_TYPE), cb.equal(r.get("refId"), w.getId()))))
                 .and((r, q, cb) -> cb.notEqual(r.get("status"), WarehouseTaskStatus.CANCELLED)), Sort.by("id"));
+        Map<Long, Long> batchOrders = new HashMap<>();
+        for (WarehouseTask t : ts) {
+            if (WaveService.BATCH_REF_TYPE.equals(t.getRefType())) {
+                batchOrders.put(t.getId(), tasks.findAll(Specs.<WarehouseTask>eq("parentTaskId", t.getId())
+                        .and((r, q, cb) -> cb.notEqual(r.get("status"), WarehouseTaskStatus.CANCELLED))).stream()
+                        .map(WarehouseTask::getRefId).distinct().count());
+            }
+        }
         boolean vi = !"en".equals(LocaleContextHolder.getLocale().getLanguage());
         DateTimeFormatter df = DateTimeFormatter.ofPattern(vi ? "dd/MM/yyyy" : "dd MMM yyyy", LocaleContextHolder.getLocale());
         List<List<String>> rows = new ArrayList<>();
@@ -142,7 +153,8 @@ public class OutboundDocumentService {
             total = total.add(left);
             rows.add(List.of(String.valueOf(n++), loc.getCode(), p.getSku(), p.getName(), lot == null ? "" : lot.getLotNo(),
                     lot == null || lot.getExpiryDate() == null ? "" : lot.getExpiryDate().format(df),
-                    left.stripTrailingZeros().toPlainString() + " " + uom, orderNo.get(t.getRefId()), t.getTaskNo(), ""));
+                    left.stripTrailingZeros().toPlainString() + " " + uom,
+                    batchOrders.containsKey(t.getId()) ? "× " + batchOrders.get(t.getId()) : orderNo.get(t.getRefId()), t.getTaskNo(), ""));
         }
         String subtitle = warehouses.findById(w.getWarehouseId()).map(x -> x.getCode()).orElse("") + " · "
                 + messages.get("label.orders") + ": " + os.size() + " · " + messages.get("label.lines") + ": " + rows.size();

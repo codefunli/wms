@@ -34,6 +34,10 @@ export type Task = {
   expiryDate?: string; stockStatus?: string; fromLocationId?: number; fromLocationCode?: string; toLocationId?: number;
   toLocationCode?: string; qty: number; doneQty: number; refType?: string; refId?: number; assignedTo?: number;
   assignedToName?: string; startedAt?: string; completedAt?: string; version: number;
+  /** Set on the order tasks inside a batch pick. */
+  parentTaskId?: number | null;
+  /** Set on a batch pick: how many orders it serves. */
+  batchOrders?: number | null;
 };
 export type Resolved = {
   productId: number; sku: string; name: string; uomId: number; uomCode: string; baseUomCode: string; factor: number;
@@ -99,9 +103,20 @@ export type AllocationResult = {
 export type BulkAllocationItem = { orderId: number; orderNo: string; ok: boolean; fullyAllocated?: boolean; errorCode?: string; errorMessage?: string };
 
 export type Wave = {
-  id: number; waveNo: string; warehouseId: number; status: string; version: number; releasedAt?: string; createdAt: string;
-  orderCount: number; taskCount: number; tasksDone: number; orders: OutboundSummary[];
+  id: number; waveNo: string; warehouseId: number; status: string; pickMethod: "DISCRETE" | "BATCH"; version: number;
+  releasedAt?: string; createdAt: string; orderCount: number; taskCount: number; tasksDone: number; orders: OutboundSummary[];
 };
+
+export type SortPlacement = {
+  orderId: number; orderNo: string; slot?: number | null; lineId: number; lineNo: number; qty: number;
+  lineSorted: number; linePicked: number; orderSorted: boolean;
+};
+export type SortResult = { productId: number; sku: string; productName: string; qty: number; placements: SortPlacement[]; waveLeft: number };
+export type SortSlot = {
+  slot?: number | null; orderId: number; orderNo: string; status: string; ordered: number; picked: number; sorted: number;
+  picking: boolean; complete: boolean;
+};
+export type SortView = { waveId: number; waveNo: string; status: string; pickMethod: string; toSort: number; slots: SortSlot[] };
 
 export type ReleaseResult = { waveId: number; waveNo: string; tasksCreated: number; taskIds: number[] };
 

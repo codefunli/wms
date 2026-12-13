@@ -255,7 +255,7 @@ line.setAllocatedQty(line.getOrderedQtyBase().subtract(remaining));
 | Quy tắc | Chi tiết |
 |---|---|
 | Gom đơn | Chỉ đơn `ALLOCATED`, cùng kho. Tiêu chí gợi ý: cùng đơn vị vận chuyển, cùng ngày cần giao. Tối đa `{wave.maxOrders}` đơn (mặc định 30) |
-| Sinh tác vụ | Mỗi reservation sinh một tác vụ `PICK` gắn `reservation_id`, ưu tiên bằng ưu tiên của đơn. Gộp các reservation cùng vị trí, sản phẩm, lô thành một tác vụ để giai đoạn sau (soạn gộp nhiều đơn rồi chia) |
+| Sinh tác vụ | Mỗi reservation sinh một tác vụ `PICK` gắn `reservation_id`, ưu tiên bằng ưu tiên của đơn. Đợt `BATCH` gộp các reservation cùng vị trí, sản phẩm, lô thành một tác vụ soạn gộp (mục 8.24) |
 | Soạn riêng một đơn | `POST /outbound-orders/{id}/release` tạo đợt một đơn rồi phát lệnh ngay, dùng cho đơn gấp |
 | Hoàn tất đợt | Đợt → `COMPLETED` khi không còn đơn nào ở `ALLOCATED` hoặc `PICKING` |
 | Thứ tự tác vụ | Sắp theo khu → dãy → `pick_sequence`. Dãy lẻ đi theo chiều tăng, dãy chẵn đi theo chiều giảm (đi hình rắn, không quay đầu) |
@@ -776,3 +776,37 @@ Chứng từ đi qua đúng các service của màn hình, nên mọi quy tắc 
 - `inventory.changed` gộp mọi sản phẩm đổi tồn trong một giao dịch thành một sự kiện cho mỗi kho, mang số tổng mới. Bên nhận nên coi `GET /integrations/inventory` là nguồn chuẩn và dùng sự kiện để biết lúc cần đồng bộ.
 - Chống SSRF: chỉ nhận URL HTTPS trỏ tới địa chỉ công khai, kiểm tra cả khi lưu lẫn trước mỗi lần gửi (tên miền có thể đổi địa chỉ). `WMS_WEBHOOKS_ALLOW_INSECURE=true` bỏ kiểm tra này, chỉ dùng khi phát triển.
 - Secret ký phải giữ bản gốc để ký nên được lưu nguyên trong cơ sở dữ liệu; chỉ trả ra khi tạo hoặc đổi secret.
+
+### 8.24. Soạn gộp rồi chia (batch picking)
+
+Đợt soạn có hai cách: `DISCRETE` soạn từng đơn (như cũ) và `BATCH` soạn gộp nhiều đơn rồi chia. Soạn gộp hợp với kho TMĐT có nhiều đơn nhỏ cùng mã hàng: thay vì đi lấy cùng một ô kệ nhiều lần, nhân viên lấy một lần tổng số rồi chia ở khu đóng gói.
+
+**Phát lệnh đợt `BATCH`:**
+
+| Bước | Chi tiết |
+|---|---|
+| Ô chia | Mỗi đơn được gán một ô `sort_slot` = 1, 2, … theo ưu tiên rồi id đơn |
+| Gộp | Các reservation cùng vị trí, sản phẩm, lô của mọi đơn trong đợt thành một **tác vụ cha** (`ref_type` = `WAVE`, `ref_id` = đợt, số lượng = tổng, ưu tiên = ưu tiên cao nhất). Mỗi đơn vẫn giữ **tác vụ con** của mình (`parent_task_id` trỏ tới tác vụ cha). Nhóm chỉ có một reservation giữ là tác vụ thường |
+| Thứ tự | Các nhóm theo lộ trình rắn bò như đợt thường (mục 8.6), lấy vị trí của lần lấy đầu tiên |
+
+**Tác vụ con không được giao riêng:** `/tasks/next` bỏ qua chúng, mọi thao tác (nhận, bắt đầu, xác nhận, hủy) trên tác vụ con trả `INVALID_STATE`. Bảng tác vụ chỉ hiện tác vụ cha; trang chi tiết đơn vẫn thấy tác vụ con của đơn.
+
+**Xác nhận tác vụ gộp:** kiểm tra vị trí, sản phẩm, lô như mục 8.7, nhưng **không cho đổi lô** (một lô đang phục vụ nhiều đơn). Số lượng xác nhận được chia cho các tác vụ con theo thứ tự ưu tiên đơn, rồi id đơn; mỗi tác vụ con đi qua đúng logic soạn của một đơn (chuyển tồn kèm giữ hàng sang khu đóng gói, tách reservation khi soạn một phần), nên mỗi đơn nhận đúng phần hàng của mình trên sổ sách.
+
+**Báo thiếu trên tác vụ gộp:** số tìm thấy chia cho đơn gấp trước; mỗi đơn còn thiếu được xử lý như báo thiếu của một đơn (nhả giữ, chuyển phần còn trên sổ sang `HOLD`, kiểm đột xuất, phân bổ lại từ vị trí khác). Kết quả là tổng của các đơn. Tác vụ phân bổ lại là tác vụ thường.
+
+**Thay đổi từ phía đơn:** hủy hoặc bỏ phân bổ một đơn hủy tác vụ con của đơn đó, tác vụ cha giảm số lượng còn lại (= đã làm + phần còn của các con đang mở) và tự đóng khi không còn con nào mở.
+
+**Tách tác vụ gộp:** hủy tác vụ cha (quyền `TASK_ASSIGN`) trả các tác vụ con đang mở về hàng đợi thành tác vụ thường của từng đơn; phần đã soạn giữ nguyên, tác vụ cha đóng `DONE` (nếu đã soạn một phần) hoặc `CANCELLED`.
+
+**Chia hàng (sort to order):** hàng của đợt gộp tới khu đóng gói lẫn lộn trong một thùng. Ở trạm chia, nhân viên quét từng món (số lượng theo đơn vị quét, barcode thùng nhân hệ số, GS1 lấy số lượng trên nhãn):
+
+| Quy tắc | Chi tiết |
+|---|---|
+| Ô nhận | Đơn gấp nhất (ưu tiên, rồi số ô) có dòng cùng sản phẩm còn `picked_qty` − `sorted_qty` > 0. Nếu số quét vượt nhu cầu ô đó, phần dư sang ô kế tiếp |
+| Ghi nhận | Cộng `outbound_order_lines.sorted_qty`. Chia không chuyển tồn (hàng vẫn ở khu đóng gói, giữ hàng đã theo đơn từ lúc soạn) |
+| Lỗi | Sản phẩm không có gì chờ chia trong đợt, hoặc quét nhiều hơn số còn chờ chia: `INVALID_STATE` |
+| Ô đủ | Đơn đã soạn xong (`PICKED`) và mọi dòng có `sorted_qty` = `picked_qty` |
+| Đóng gói | Đơn thuộc đợt `BATCH` chỉ đóng gói được phần đã chia vào ô của nó (từng dòng: `sorted_qty` − đã đóng gói); vượt thì `INVALID_STATE` "chia hàng trước khi đóng gói" |
+
+Chưa có: bỏ một món ra khỏi ô (chia nhầm), soạn theo cụm nhiều thùng trên xe (cluster picking, chia ngay khi soạn) và đèn báo ô (put-to-light).

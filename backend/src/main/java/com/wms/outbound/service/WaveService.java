@@ -13,6 +13,7 @@ import com.wms.masterdata.repository.LocationRepository;
 import com.wms.masterdata.repository.ZoneRepository;
 import com.wms.outbound.domain.OutboundOrder;
 import com.wms.outbound.domain.OutboundOrderStatus;
+import com.wms.outbound.domain.PickMethod;
 import com.wms.outbound.domain.Reservation;
 import com.wms.outbound.domain.ReservationStatus;
 import com.wms.outbound.domain.Wave;
@@ -31,6 +32,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeSet;
@@ -49,6 +51,8 @@ import org.springframework.transaction.annotation.Transactional;
 public class WaveService {
 
     public static final String REF_TYPE = "OUTBOUND_ORDER";
+    /** ref_type of a batch pick task: its ref_id is the wave. */
+    public static final String BATCH_REF_TYPE = "WAVE";
 
     private final WaveRepository waves;
     private final OutboundOrderRepository orderRepo;
@@ -92,8 +96,15 @@ public class WaveService {
         return w;
     }
 
-    /** Groups ALLOCATED orders of one warehouse that are not in another wave yet. */
     public Wave create(Long warehouseId, List<Long> orderIds) {
+        return create(warehouseId, orderIds, PickMethod.DISCRETE);
+    }
+
+    /**
+     * Groups ALLOCATED orders of one warehouse that are not in another wave yet. BATCH waves are picked together
+     * and sorted to the orders afterwards (design doc 8.24).
+     */
+    public Wave create(Long warehouseId, List<Long> orderIds, PickMethod method) {
         CurrentUser.requireWarehouse(warehouseId);
         int max = settings.number(SettingsService.WAVE_MAX_ORDERS, warehouseId, BigDecimal.valueOf(30)).intValue();
         if (orderIds.size() > max) {
@@ -103,6 +114,7 @@ public class WaveService {
         w.setWaveNo(numbers.next("DS"));
         w.setWarehouseId(warehouseId);
         w.setStatus(WaveStatus.PLANNED);
+        w.setPickMethod(method == null ? PickMethod.DISCRETE : method);
         w = waves.saveAndFlush(w);
         for (Long id : new TreeSet<>(orderIds)) {
             OutboundOrder o = orders.lock(id);
@@ -128,8 +140,13 @@ public class WaveService {
         Location pack = packingLocation(w.getWarehouseId());
         List<OutboundOrder> os = orderRepo.findAll(Specs.<OutboundOrder>eq("waveId", w.getId()), Sort.by("priority", "id"));
         List<Pick> picks = new ArrayList<>();
+        boolean batch = w.getPickMethod() == PickMethod.BATCH;
+        int slot = 0;
         for (OutboundOrder listed : os) {
             OutboundOrder o = orders.lock(listed.getId());
+            if (batch) {
+                o.setSortSlot(++slot);
+            }
             if (o.getStatus() != OutboundOrderStatus.ALLOCATED) {
                 throw orders.stateError(o);
             }
@@ -141,8 +158,21 @@ public class WaveService {
             o.setStatus(OutboundOrderStatus.PICKING);
         }
         List<Long> ids = new ArrayList<>();
-        for (Pick p : route(picks)) {
-            ids.add(createPickTask(p.order(), p.reservation(), pack.getId()).getId());
+        if (batch) {
+            // One trip per bin, product and lot for all orders; groups keep the walk order of their first pick
+            Map<String, List<Pick>> groups = new LinkedHashMap<>();
+            for (Pick p : route(picks)) {
+                Reservation r = p.reservation();
+                groups.computeIfAbsent(r.getLocationId() + ":" + r.getProductId() + ":" + r.getLotId(), k -> new ArrayList<>()).add(p);
+            }
+            for (List<Pick> g : groups.values()) {
+                ids.add(g.size() == 1 ? createPickTask(g.get(0).order(), g.get(0).reservation(), pack.getId()).getId()
+                        : createBatchTask(w, g, pack.getId()).getId());
+            }
+        } else {
+            for (Pick p : route(picks)) {
+                ids.add(createPickTask(p.order(), p.reservation(), pack.getId()).getId());
+            }
         }
         w.setStatus(WaveStatus.RELEASED);
         w.setReleasedAt(Instant.now());
@@ -184,6 +214,34 @@ public class WaveService {
         return tasks.save(t);
     }
 
+    /**
+     * A batch pick: the parent is what the picker sees (one bin, the total quantity, ref WAVE); each order keeps
+     * its own child task, so cancelling, short picks and packing still work per order.
+     */
+    WarehouseTask createBatchTask(Wave w, List<Pick> group, Long packLocationId) {
+        Reservation first = group.get(0).reservation();
+        WarehouseTask parent = new WarehouseTask();
+        parent.setTaskNo(numbers.next("TS"));
+        parent.setWarehouseId(w.getWarehouseId());
+        parent.setTaskType(TaskType.PICK);
+        parent.setStatus(WarehouseTaskStatus.PENDING);
+        parent.setPriority(group.stream().map(p -> p.order().getPriority()).min(Short::compare).orElse((short) 5));
+        parent.setProductId(first.getProductId());
+        parent.setLotId(first.getLotId());
+        parent.setStockStatus(StockStatus.AVAILABLE);
+        parent.setFromLocationId(first.getLocationId());
+        parent.setToLocationId(packLocationId);
+        parent.setQty(group.stream().map(p -> p.reservation().getQty()).reduce(BigDecimal.ZERO, BigDecimal::add));
+        parent.setDoneQty(BigDecimal.ZERO);
+        parent.setRefType(BATCH_REF_TYPE);
+        parent.setRefId(w.getId());
+        parent = tasks.saveAndFlush(parent);
+        for (Pick p : group) {
+            createPickTask(p.order(), p.reservation(), packLocationId).setParentTaskId(parent.getId());
+        }
+        return parent;
+    }
+
     /** The packing / staging location picks are brought to: setting outbound.packingLocationCode. */
     public Location packingLocation(Long warehouseId) {
         String code = settings.text(SettingsService.OUT_PACKING_LOCATION_CODE, warehouseId, "PACK-01");
@@ -214,7 +272,7 @@ public class WaveService {
                 .and((r, q, cb) -> os.isEmpty() ? cb.disjunction() : r.get("refId").in(os.stream().map(OutboundOrder::getId).toList())));
         long live = ts.stream().filter(t -> t.getStatus() != WarehouseTaskStatus.CANCELLED).count();
         long done = ts.stream().filter(t -> t.getStatus() == WarehouseTaskStatus.DONE).count();
-        return new WaveView(w.getId(), w.getWaveNo(), w.getWarehouseId(), w.getStatus(), w.getVersion(), w.getReleasedAt(),
+        return new WaveView(w.getId(), w.getWaveNo(), w.getWarehouseId(), w.getStatus(), w.getPickMethod(), w.getVersion(), w.getReleasedAt(),
                 w.getCreatedAt(), os.size(), (int) live, (int) done, withOrders ? os.stream().map(orders::summary).toList() : List.of());
     }
 

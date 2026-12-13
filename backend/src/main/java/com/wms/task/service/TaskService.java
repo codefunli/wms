@@ -110,6 +110,10 @@ public class TaskService {
                                       String refType, Long refId, Pageable pageable) {
         Specification<WarehouseTask> spec = Specs.<WarehouseTask>eq("taskType", type).and(Specs.eq("status", status))
                 .and(Specs.eq("assignedTo", assignedTo)).and(Specs.eq("refType", refType)).and(Specs.eq("refId", refId));
+        if (refId == null) {
+            // The task board lists a batch pick once, as its parent; a document's own tasks include its batch children
+            spec = spec.and((r, q, cb) -> cb.isNull(r.get("parentTaskId")));
+        }
         if (warehouseId != null) {
             CurrentUser.requireWarehouse(warehouseId);
             spec = spec.and(Specs.eq("warehouseId", warehouseId));
@@ -144,7 +148,8 @@ public class TaskService {
         if (warehouseId != null) {
             CurrentUser.requireWarehouse(warehouseId);
         }
-        StringBuilder sql = new StringBuilder("select id from tasks where status = 'PENDING'");
+        // Tasks inside a batch pick are worked through their parent, never handed out alone
+        StringBuilder sql = new StringBuilder("select id from tasks where status = 'PENDING' and parent_task_id is null");
         List<Object> args = new java.util.ArrayList<>();
         if (warehouseId != null) {
             sql.append(" and warehouse_id = ?");
@@ -213,6 +218,10 @@ public class TaskService {
 
     public WarehouseTask cancel(Long id, Long version) {
         WarehouseTask t = open(id, version, EnumSet.of(WarehouseTaskStatus.PENDING, WarehouseTaskStatus.ASSIGNED));
+        List<WarehouseTask> children = children(t.getId());
+        if (!children.isEmpty()) {
+            return split(t, children);
+        }
         if (t.getDoneQty().signum() > 0) {
             throw invalid(t);
         }
@@ -304,6 +313,51 @@ public class TaskService {
         events.publishEvent(new TaskDoneEvent(t.getId(), t.getTaskType(), t.getRefType(), t.getRefId()));
     }
 
+    /**
+     * Cancelling a batch pick splits it (design doc 8.24): its open children go back to the queue as ordinary
+     * tasks; what was already picked stays done on the parent, which closes.
+     */
+    private WarehouseTask split(WarehouseTask parent, List<WarehouseTask> children) {
+        for (WarehouseTask c : children) {
+            if (OPEN.contains(c.getStatus())) {
+                c.setParentTaskId(null);
+                c.setAssignedTo(null);
+                c.setStatus(WarehouseTaskStatus.PENDING);
+            }
+        }
+        parent.setQty(parent.getDoneQty());
+        parent.setStatus(parent.getDoneQty().signum() > 0 ? WarehouseTaskStatus.DONE : WarehouseTaskStatus.CANCELLED);
+        parent.setCompletedAt(Instant.now());
+        return parent;
+    }
+
+    /** The tasks a batch pick is made of, most urgent order first. */
+    public List<WarehouseTask> children(Long parentId) {
+        return tasks.findAll(Specs.eq("parentTaskId", parentId), Sort.by("priority", "refId", "id"));
+    }
+
+    /**
+     * Brings a batch pick in line with its children after one of them changed outside it (an order was cancelled or
+     * deallocated): the parent still asks for what is done plus what its open children need, and closes with them.
+     */
+    public void syncParent(Long parentId) {
+        WarehouseTask p = tasks.findById(parentId).orElse(null);
+        if (p == null || !OPEN.contains(p.getStatus())) {
+            return;
+        }
+        BigDecimal open = BigDecimal.ZERO;
+        for (WarehouseTask c : children(parentId)) {
+            if (OPEN.contains(c.getStatus())) {
+                open = open.add(c.getQty().subtract(c.getDoneQty()));
+            }
+        }
+        p.setQty(p.getDoneQty().add(open));
+        if (open.signum() == 0) {
+            p.setStatus(p.getDoneQty().signum() > 0 ? WarehouseTaskStatus.DONE : WarehouseTaskStatus.CANCELLED);
+            p.setCompletedAt(Instant.now());
+        }
+    }
+
     /** Loads an open task for a module-specific action (short pick), checking version and assignee. */
     public WarehouseTask openForAction(Long id, Long version) {
         WarehouseTask t = open(id, version, OPEN);
@@ -324,6 +378,10 @@ public class TaskService {
     private WarehouseTask open(Long id, Long version, EnumSet<WarehouseTaskStatus> allowed) {
         WarehouseTask t = get(id);
         Versions.check(version, t.getVersion());
+        if (t.getParentTaskId() != null) {
+            throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.taskInBatch", t.getTaskNo(),
+                    tasks.findById(t.getParentTaskId()).map(WarehouseTask::getTaskNo).orElse("?")));
+        }
         if (!allowed.contains(t.getStatus())) {
             throw invalid(t);
         }

@@ -409,6 +409,7 @@ t('waves','out','Đợt soạn hàng gom nhiều đơn.',`
 wave_no|varchar(30)|NN UQ|
 warehouse_id|bigint|NN FK:warehouses|
 status|varchar(20)|NN|PLANNED, RELEASED, COMPLETED, CANCELLED|default 'PLANNED'
+pick_method|varchar(20)|NN|DISCRETE, BATCH — soạn từng đơn hoặc soạn gộp rồi chia|default 'DISCRETE'
 released_at|timestamptz||
 version|bigint|NN|@Version (optimistic lock)|default 0`);
 t('outbound_orders','out','Đơn xuất kho (SO).',`
@@ -417,6 +418,7 @@ warehouse_id|bigint|NN FK:warehouses|
 customer_id|bigint|FK:partners|
 carrier_id|bigint|FK:partners|
 wave_id|bigint|FK:waves|
+sort_slot|integer||Ô chia hàng của đơn trong đợt soạn gộp (1, 2, …)
 order_type|varchar(20)|NN|SALES, TRANSFER, RETURN_TO_VENDOR|default 'SALES'
 external_ref|varchar(64)||Mã đơn trên sàn hoặc ERP
 priority|smallint|NN|1 là gấp nhất|default 5
@@ -435,6 +437,7 @@ uom_id|bigint|NN FK:uoms|
 ordered_qty|numeric(18,3)|NN|
 allocated_qty|numeric(18,3)|NN||default 0
 picked_qty|numeric(18,3)|NN||default 0
+sorted_qty|numeric(18,3)|NN|Số đã chia vào ô của đơn (đợt soạn gộp)|default 0
 shipped_qty|numeric(18,3)|NN||default 0
 short_qty|numeric(18,3)|NN|Số không giao được (thiếu hàng khi soạn hoặc giao một phần)|default 0`,{u:[['outbound_order_id','line_no']]});
 t('reservations','out','Giữ tồn: dòng đơn xuất nào đang giữ bao nhiêu ở dòng tồn nào.',`
@@ -498,13 +501,14 @@ to_location_id|bigint|FK:locations|Vị trí gợi ý (putaway) hoặc khu đón
 qty|numeric(18,3)|NN|
 done_qty|numeric(18,3)|NN||default 0
 reservation_id|bigint|FK:reservations|Với task PICK
+parent_task_id|bigint|FK:tasks|Tác vụ soạn gộp chứa tác vụ này; tác vụ con không giao riêng
 ref_type|varchar(30)||RECEIPT, OUTBOUND, WAVE, COUNT
 ref_id|bigint||
 assigned_to|bigint|FK:users|
 started_at|timestamptz||
 completed_at|timestamptz||
 stock_status|varchar(20)||AVAILABLE, QUARANTINE, DAMAGED, HOLD — trạng thái tồn của hàng cần chuyển
-version|bigint|NN|@Version (optimistic lock)|default 0`,{i:['warehouse_id, status, task_type','assigned_to, status','ref_type, ref_id','reservation_id']});
+version|bigint|NN|@Version (optimistic lock)|default 0`,{i:['warehouse_id, status, task_type','assigned_to, status','ref_type, ref_id','reservation_id','parent_task_id']});
 t('users','sys','Tài khoản người dùng.',`
 username|varchar(50)|NN UQ|
 password_hash|varchar(255)|NN|BCrypt

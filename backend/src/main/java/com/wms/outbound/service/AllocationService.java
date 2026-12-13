@@ -58,10 +58,12 @@ public class AllocationService {
     private final JdbcTemplate jdbc;
     private final jakarta.persistence.EntityManager em;
     private final AllocationPolicyService policies;
+    private final com.wms.task.service.TaskService taskService;
 
     public AllocationService(jakarta.persistence.EntityManager em, AllocationPolicyService policies, OutboundOrderService orders, ReservationRepository reservations, WarehouseTaskRepository tasks,
                              ProductRepository products, InventoryService inventory, SettingsService settings,
-                             JdbcTemplate jdbc) {
+                             JdbcTemplate jdbc, com.wms.task.service.TaskService taskService) {
+        this.taskService = taskService;
         this.orders = orders;
         this.reservations = reservations;
         this.tasks = tasks;
@@ -226,6 +228,9 @@ public class AllocationService {
             for (WarehouseTask t : openPickTasks(r.getId())) {
                 t.setStatus(WarehouseTaskStatus.CANCELLED);
                 t.setCompletedAt(Instant.now());
+                if (t.getParentTaskId() != null) {
+                    taskService.syncParent(t.getParentTaskId());
+                }
             }
             inventory.release(r.getInventoryBalanceId(), r.getQty());
             r.setStatus(ReservationStatus.RELEASED);

@@ -25,6 +25,10 @@ public class Wave extends BaseEntity {
     @Column(name = "status", nullable = false, length = 20)
     private WaveStatus status;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "pick_method", nullable = false, length = 20)
+    private PickMethod pickMethod;
+
     @Column(name = "released_at")
     private Instant releasedAt;
 
@@ -54,6 +58,14 @@ public class Wave extends BaseEntity {
 
     public void setStatus(WaveStatus status) {
         this.status = status;
+    }
+
+    public PickMethod getPickMethod() {
+        return pickMethod;
+    }
+
+    public void setPickMethod(PickMethod pickMethod) {
+        this.pickMethod = pickMethod;
     }
 
     public Instant getReleasedAt() {

@@ -62,11 +62,13 @@ public class PackingService {
     private final DocumentNumberService numbers;
     private final JdbcTemplate jdbc;
     private final Messages messages;
+    private final SortService sorting;
 
     public PackingService(OutboundOrderService orders, AllocationService allocation, ShippingPackageRepository packages,
                           ShippingPackageItemRepository items, ShipmentRepository shipments, ProductRepository products,
                           UomRepository uoms, LotRepository lots, UomConversionService conversion, SettingsService settings,
-                          DocumentNumberService numbers, JdbcTemplate jdbc, Messages messages) {
+                          DocumentNumberService numbers, JdbcTemplate jdbc, Messages messages, SortService sorting) {
+        this.sorting = sorting;
         this.orders = orders;
         this.allocation = allocation;
         this.packages = packages;
@@ -155,16 +157,29 @@ public class PackingService {
             }
             throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.overPack", product.getSku(), available, qty));
         }
+        // Batch waves: only what was sorted into the order's slot can be packed (design doc 8.24)
+        Map<Long, BigDecimal> sortedLeft = sorting.needsSorting(o) ? sorting.sortedNotPacked(o) : null;
+        if (sortedLeft != null) {
+            BigDecimal sortable = ls.stream().map(l -> sortedLeft.getOrDefault(l.getId(), BigDecimal.ZERO))
+                    .reduce(BigDecimal.ZERO, BigDecimal::add);
+            if (sortable.compareTo(qty) < 0) {
+                throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.notSorted", product.getSku(), sortable, qty));
+            }
+        }
         BigDecimal left = qty;
         for (Map.Entry<String, BigDecimal> e : free.entrySet()) {
             if (left.signum() == 0) {
                 break;
             }
+            Long lineId = (Long) keyOf.get(e.getKey())[0];
             BigDecimal take = left.min(e.getValue());
+            if (sortedLeft != null) {
+                take = take.min(sortedLeft.getOrDefault(lineId, BigDecimal.ZERO));
+                sortedLeft.merge(lineId, take.negate(), BigDecimal::add);
+            }
             if (take.signum() <= 0) {
                 continue;
             }
-            Long lineId = (Long) keyOf.get(e.getKey())[0];
             Long lotId = (Long) keyOf.get(e.getKey())[1];
             ShippingPackageItem item = items.findAll(Specs.<ShippingPackageItem>eq("packageId", p.getId())
                     .and(Specs.eq("outboundOrderLineId", lineId))).stream()
@@ -181,6 +196,9 @@ public class PackingService {
                 item.setQty(item.getQty().add(take));
             }
             left = left.subtract(take);
+        }
+        if (left.signum() > 0) {
+            throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.notSorted", product.getSku(), qty.subtract(left), qty));
         }
         return p;
     }

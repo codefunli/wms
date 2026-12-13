@@ -46,14 +46,15 @@ export default function WavesPage() {
       <Card className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="bg-slate-50 text-slate-500">
-            <tr><Th>{t("waveNo")}</Th><Th right>{t("orderCount")}</Th><Th right>{t("tasks")}</Th><Th>{t("picked")}</Th><Th>{t("releasedAt")}</Th><Th>{t("createdAt")}</Th><Th>{t("status")}</Th></tr>
+            <tr><Th>{t("waveNo")}</Th><Th>{t("pickMethod")}</Th><Th right>{t("orderCount")}</Th><Th right>{t("tasks")}</Th><Th>{t("picked")}</Th><Th>{t("releasedAt")}</Th><Th>{t("createdAt")}</Th><Th>{t("status")}</Th></tr>
           </thead>
           <tbody>
-            {isLoading && <tr><td colSpan={7} className="px-4 py-6 text-center text-slate-400">{tc("loading")}</td></tr>}
-            {data?.content.length === 0 && <tr><td colSpan={7} className="px-4 py-6 text-center text-slate-400">{tc("empty")}</td></tr>}
+            {isLoading && <tr><td colSpan={8} className="px-4 py-6 text-center text-slate-400">{tc("loading")}</td></tr>}
+            {data?.content.length === 0 && <tr><td colSpan={8} className="px-4 py-6 text-center text-slate-400">{tc("empty")}</td></tr>}
             {data?.content.map((w) => (
               <tr key={w.id} className="border-t border-slate-100 hover:bg-slate-50">
                 <Td mono><Link href={`/outbound/waves/${w.id}`} className="font-medium text-blue-700 hover:underline">{w.waveNo}</Link></Td>
+                <Td>{label(w.pickMethod)}</Td>
                 <Td right>{w.orderCount}</Td>
                 <Td right>{w.taskCount ? `${w.tasksDone}/${w.taskCount}` : "—"}</Td>
                 <Td><Progress value={w.taskCount ? Math.round((100 * w.tasksDone) / w.taskCount) : 0} /></Td>

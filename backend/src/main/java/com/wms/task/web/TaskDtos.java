@@ -20,7 +20,8 @@ public final class TaskDtos {
                            Long lotId, String lotNo, java.time.LocalDate expiryDate, StockStatus stockStatus,
                            Long fromLocationId, String fromLocationCode, Long toLocationId, String toLocationCode,
                            BigDecimal qty, BigDecimal doneQty, String refType, Long refId, Long assignedTo,
-                           String assignedToName, Instant startedAt, Instant completedAt, Long version) {
+                           String assignedToName, Instant startedAt, Instant completedAt, Long version,
+                           Long parentTaskId, Integer batchOrders) {
     }
 
     /**

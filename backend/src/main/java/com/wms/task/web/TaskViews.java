@@ -34,6 +34,15 @@ public class TaskViews {
                 "select id, code from locations where id in (%s)", 1);
         Map<Long, String[]> users = lookup(tasks.stream().map(WarehouseTask::getAssignedTo),
                 "select id, coalesce(full_name, username) from users where id in (%s)", 1);
+        Map<Long, Integer> batch = new HashMap<>();
+        List<Long> ids = tasks.stream().map(WarehouseTask::getId).toList();
+        if (!ids.isEmpty()) {
+            jdbc.query(String.format("""
+                    select parent_task_id, count(distinct ref_id) from tasks
+                    where parent_task_id in (%s) and status <> 'CANCELLED' group by parent_task_id""",
+                    ids.stream().map(String::valueOf).collect(Collectors.joining(","))),
+                    rs -> { batch.put(rs.getLong(1), rs.getInt(2)); });
+        }
         String[] none = new String[3];
         return tasks.stream().map(t -> {
             String[] p = products.getOrDefault(t.getProductId(), none);
@@ -44,7 +53,7 @@ public class TaskViews {
                     locs.getOrDefault(t.getFromLocationId(), none)[0], t.getToLocationId(),
                     locs.getOrDefault(t.getToLocationId(), none)[0], t.getQty(), t.getDoneQty(), t.getRefType(),
                     t.getRefId(), t.getAssignedTo(), users.getOrDefault(t.getAssignedTo(), none)[0], t.getStartedAt(),
-                    t.getCompletedAt(), t.getVersion());
+                    t.getCompletedAt(), t.getVersion(), t.getParentTaskId(), batch.get(t.getId()));
         }).toList();
     }
 

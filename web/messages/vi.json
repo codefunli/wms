@@ -268,7 +268,7 @@
     "newCarton": "Mở thùng mới",
     "discard": "Bỏ thùng",
     "qtyPerScan": "Số lượng mỗi lần quét",
-    "scanItem": "Quét hàng cho vào thùng",
+    "scanItem": "Quét hàng",
     "scanItemHint": "Mỗi lần quét cộng 1 đơn vị (hoặc 1 thùng nếu quét mã thùng); nhập số trước khi quét để nhân lên.",
     "emptyCarton": "Thùng trống",
     "weightKg": "Cân nặng (kg)",
@@ -287,7 +287,18 @@
     "scanCartonPlaceholder": "Quét nhãn thùng",
     "confirmShip": "Xác nhận xuất kho",
     "askShip": "Xác nhận giao {n} thùng? Tồn kho sẽ bị trừ.",
-    "shippedNotice": "Đã xuất kho, các đơn chuyển sang trạng thái Đã xuất."
+    "shippedNotice": "Đã xuất kho, các đơn chuyển sang trạng thái Đã xuất.",
+    "pickMethod": "Cách soạn",
+    "pickMethodHint": "Soạn từng đơn: mỗi đơn một lượt. Soạn gộp rồi chia: lấy một lần cho mọi đơn cùng vị trí, rồi chia vào ô của từng đơn ở khu đóng gói.",
+    "sortStation": "Trạm chia hàng",
+    "toSort": "Còn chờ chia",
+    "sortHint": "Quét từng món lấy từ thùng soạn gộp; màn hình báo ô (đơn) cần bỏ vào. Ô chuyển xanh khi đơn đã soạn và chia đủ, có thể đóng gói.",
+    "sortQty": "Số lượng mỗi lần quét",
+    "slot": "Ô",
+    "slotComplete": "Đủ hàng, đóng gói được",
+    "sortWaiting": "Quét món hàng đầu tiên",
+    "stillPicking": "đang soạn",
+    "goPack": "Đóng gói"
   },
   "qc": {
     "pass": "Đạt",
@@ -317,7 +328,8 @@
     "allTypes": "Mọi loại tác vụ",
     "allStatuses": "Mọi trạng thái",
     "release": "Trả về hàng đợi",
-    "askCancel": "Hủy tác vụ này?"
+    "askCancel": "Hủy tác vụ này?",
+    "batchOf": "Soạn gộp · {n} đơn"
   },
   "abc": {
     "title": "Phân loại ABC",
@@ -452,7 +464,8 @@
     "stepFace": "Đến vị trí soạn hàng và quét mã",
     "wrongFace": "Sai vị trí: cần bổ sung vào {expected}.",
     "replenishDone": "Đã bổ sung vào {code}.",
-    "nextReplenish": "Tác vụ bổ sung tiếp theo"
+    "nextReplenish": "Tác vụ bổ sung tiếp theo",
+    "batchPick": "Soạn gộp cho {n} đơn: lấy tổng số, chia ở khu đóng gói"
   },
   "strategy": {
     "title": "Chiến lược kho",

@@ -21,7 +21,10 @@ export function TaskTable({ tasks, actions }: { tasks: Task[]; actions?: (t: Tas
           {tasks.length === 0 && <tr><td colSpan={actions ? 10 : 9} className="px-4 py-6 text-center text-slate-400">{tc("empty")}</td></tr>}
           {tasks.map((k) => (
             <tr key={k.id} className="border-t border-slate-100">
-              <Td mono>{k.taskNo}</Td>
+              <Td mono>
+                {k.taskNo}
+                {k.batchOrders ? <div className="font-sans text-xs text-violet-700">{t("batchOf", { n: k.batchOrders })}</div> : null}
+              </Td>
               <Td className="max-w-64 truncate"><span className="font-mono">{k.sku}</span> · {k.productName}</Td>
               <Td>{k.lotNo ?? "—"}</Td>
               <Td><StatusBadge value={k.stockStatus} /></Td>

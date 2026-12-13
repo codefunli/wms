@@ -75,10 +75,12 @@ function OutboundOrdersList() {
     } catch (e) { setError(errorText(e, tc("error"))); } finally { setBusy(false); }
   }
 
+  const [pickMethod, setPickMethod] = useState<"DISCRETE" | "BATCH">("DISCRETE");
+
   async function createWave() {
     setBusy(true); setError(null);
     try {
-      const w = await api<Wave>("/waves", { method: "POST", body: JSON.stringify({ warehouseId, orderIds: chosen.map((o) => o.id) }) });
+      const w = await api<Wave>("/waves", { method: "POST", body: JSON.stringify({ warehouseId, orderIds: chosen.map((o) => o.id), pickMethod }) });
       await qc.invalidateQueries({ queryKey: ["outbound-orders"] });
       router.push(`/outbound/waves/${w.id}`);
     } catch (e) { setError(errorText(e, tc("error"))); } finally { setBusy(false); }
@@ -113,6 +115,11 @@ function OutboundOrdersList() {
           <div className="ml-auto flex items-center gap-2 rounded-md bg-blue-50 px-3 py-1.5 text-sm">
             <span className="text-blue-800">{t("selected", { n: chosen.length })}</span>
             <Button disabled={busy || !canAllocate} onClick={bulkAllocate}>{t("allocateSelected")}</Button>
+            <select value={pickMethod} onChange={(e) => setPickMethod(e.target.value as "DISCRETE" | "BATCH")} disabled={!canWave}
+              title={t("pickMethodHint")} className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm disabled:opacity-50">
+              <option value="DISCRETE">{label("DISCRETE")}</option>
+              <option value="BATCH">{label("BATCH")}</option>
+            </select>
             <Button variant="primary" disabled={busy || !canWave} onClick={createWave}>{t("createWave")}</Button>
           </div>
         )}

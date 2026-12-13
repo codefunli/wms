@@ -42,7 +42,8 @@ Sau khi đăng nhập, người dùng có vai trò `PICKER` được đưa thẳ
 | `/inbound/returns`, `/[id]` | Trả hàng | `RETURN_VIEW` | `/return-orders` | IN-08 |
 | `/outbound/orders` | Danh sách đơn xuất, phân bổ hàng loạt, tạo đợt soạn | `OUTBOUND_VIEW` | `GET /outbound-orders`, `POST /outbound-orders/allocate`, `POST /waves` | OUT-01…OUT-03 |
 | `/outbound/orders/[id]` | Chi tiết đơn: dòng, reservation, tác vụ soạn, thùng, lịch sử | `OUTBOUND_VIEW` | `GET /outbound-orders/{id}` | OUT-01…OUT-08 |
-| `/outbound/waves`, `/[id]` | Đợt soạn hàng, tiến độ theo nhân viên, in danh sách soạn | `OUTBOUND_VIEW` | `/waves` | OUT-03, OUT-04 |
+| `/outbound/waves`, `/[id]` | Đợt soạn hàng, cách soạn (từng đơn / gộp rồi chia), tiến độ, in danh sách soạn; đợt gộp hiện tác vụ gộp kèm số đơn | `OUTBOUND_VIEW` | `/waves` | OUT-03, OUT-04 |
+| `/outbound/waves/[id]/sort` | Trạm chia hàng của đợt soạn gộp: ô quét hàng và số lượng mỗi lần quét, số ô cần bỏ vào hiển thị cỡ lớn, lưới ô theo đơn (đã chia / đã soạn, xanh khi đủ, liên kết sang đóng gói) | `OUTBOUND_PACK` | `GET`, `POST /waves/{id}/sort` | OUT-04 |
 | `/outbound/packing` | Bàn đóng gói (màn hình lớn có máy quét) | `OUTBOUND_PACK` | `/packages` | OUT-06 |
 | `/outbound/shipments`, `/[id]` | Chuyến giao, quét thùng lên xe, xác nhận giao | `SHIPMENT_VIEW` | `/shipments` | OUT-07 |
 | `/inventory/stock` | Tra cứu tồn theo sản phẩm / vị trí / lô | `INVENTORY_VIEW` | `GET /inventory/summary`, `/inventory/balances` | INV-01 |
@@ -111,7 +112,7 @@ Wireframe vẽ ở giao diện tiếng Anh (nhãn trên hình là khóa dịch h
 
 1. Tab trạng thái có số lượng, lưu trên URL (`?status=ALLOCATED`).
 2. Thanh lọc; nút Excel xuất đúng bộ lọc đang áp dụng.
-3. Thanh thao tác hàng loạt chỉ hiện khi đã chọn dòng; nút **Create pick wave** gọi `POST /waves` với các đơn đã chọn.
+3. Thanh thao tác hàng loạt chỉ hiện khi đã chọn dòng; nút **Create pick wave** gọi `POST /waves` với các đơn đã chọn và cách soạn chọn cạnh nút (từng đơn hoặc gộp rồi chia).
 4. Dòng tô vàng: đơn phân bổ chưa đủ hàng, cột Phân bổ ghi rõ số thiếu.
 
 ![Chi tiết phiếu nhập](wireframes/inbound-detail.svg)
