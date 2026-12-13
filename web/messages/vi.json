@@ -304,7 +304,8 @@
     "scanSerial": "Quét serial",
     "scanSerialFor": "{sku}: quét serial {n}/{total}",
     "serialTwice": "Serial {serial} đã quét rồi.",
-    "deliveryNote": "Phiếu giao hàng"
+    "deliveryNote": "Phiếu giao hàng",
+    "pickedSerials": "Serial đã soạn, chờ đóng gói"
   },
   "qc": {
     "pass": "Đạt",
@@ -1208,7 +1209,9 @@
       "SCRAPPED": "Hủy bỏ",
       "RETURNED_TO_VENDOR": "Trả nhà cung cấp",
       "COUNT_FOUND": "Kiểm kê tìm thấy",
-      "COUNT_MISSING": "Kiểm kê không thấy"
+      "COUNT_MISSING": "Kiểm kê không thấy",
+      "PICKED": "Soạn hàng",
+      "UNPICKED": "Nhả lại khi hủy đơn"
     }
   },
   "lpn": {

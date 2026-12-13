@@ -55,6 +55,7 @@ public class SettingsAdminService {
             flag(OUT_ALLOW_LOT_SUBSTITUTION, "outbound", true),
             flag(OUT_ALLOW_PARTIAL_SHIPMENT, "outbound", false),
             flag(OUT_REQUIRE_PACKAGE_WEIGHT, "outbound", false),
+            flag(OUT_SERIAL_AT_PICK, "outbound", true),
             new Definition(OUT_PACKING_LOCATION_CODE, "outbound", Type.TEXT, "PACK-01", null, null, null, true),
             num(WAVE_MAX_ORDERS, "outbound", 30, BigDecimal.ONE, new BigDecimal("500")),
             flag(COUNT_BLIND_DEFAULT, "count", true),

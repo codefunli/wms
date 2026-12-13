@@ -104,7 +104,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </tr>
 </thead><tbody><tr>
 <td><strong>Phiên bản</strong></td>
-<td>0.32</td>
+<td>0.33</td>
 </tr>
 <tr>
 <td><strong>Cập nhật</strong></td>
@@ -2098,7 +2098,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <tr>
 <td>GET</td>
 <td><code>/outbound-orders/{id}/packing</code></td>
-<td>Màn hình đóng gói: đã soạn / đã đóng / còn phải đóng theo dòng, các thùng</td>
+<td>Màn hình đóng gói: đã soạn / đã đóng / còn phải đóng theo dòng, serial đã soạn chờ đóng (<code>pickedSerials</code>), các thùng</td>
 <td><code>OUTBOUND_VIEW</code></td>
 <td>OUT-06</td>
 </tr>
@@ -2310,14 +2310,14 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <tr>
 <td>POST</td>
 <td><code>/tasks/{id}/confirm</code></td>
-<td><strong>Xác nhận</strong> sau khi quét vị trí, sản phẩm, lô, số lượng; làm từng phần được</td>
+<td><strong>Xác nhận</strong> sau khi quét vị trí, sản phẩm, lô, số lượng; làm từng phần được. Tác vụ <code>PICK</code> có <code>serialsRequired</code>: kèm <code>serials[]</code> một serial mỗi đơn vị (mục 8.25)</td>
 <td><code>TASK_EXECUTE</code></td>
 <td>TSK-03, IN-06, OUT-04</td>
 </tr>
 <tr>
 <td>POST</td>
 <td><code>/tasks/{id}/short</code></td>
-<td>Báo thiếu hàng ở vị trí (tác vụ <code>PICK</code>): hệ thống phân bổ lại hoặc báo quản lý</td>
+<td>Báo thiếu hàng ở vị trí (tác vụ <code>PICK</code>): hệ thống phân bổ lại hoặc báo quản lý; phần tìm thấy kèm <code>serials[]</code> như khi xác nhận</td>
 <td><code>TASK_EXECUTE</code></td>
 <td>OUT-05</td>
 </tr>
@@ -4013,6 +4013,12 @@ HAVING b.qty_reserved &lt;&gt; COALESCE(SUM(r.qty), 0);</code></pre>
 <td>Bắt buộc nhập cân nặng khi đóng thùng</td>
 </tr>
 <tr>
+<td><code>outbound.serialAtPick</code></td>
+<td>boolean</td>
+<td>true</td>
+<td>Hàng có serial phải quét serial từng chiếc khi soạn; đóng gói chỉ nhận serial đã soạn cho đơn (mục 8.25)</td>
+</tr>
+<tr>
 <td><code>outbound.packingLocationCode</code></td>
 <td>string</td>
 <td><code>PACK-01</code></td>
@@ -4663,13 +4669,23 @@ RETURNING last_value;</code></pre>
 <td></td>
 </tr>
 <tr>
+<td>Soạn hàng (<code>POST /tasks/{id}/confirm</code>, <code>/short</code>), khi <code>{outbound.serialAtPick}</code> = true</td>
+<td>Một serial cho mỗi đơn vị lấy khỏi kệ (cả phần tìm thấy khi báo thiếu). Serial <code>IN_STOCK</code> (hoặc <code>MISSING</code>, nay đã tìm thấy) ở kho của tác vụ, cùng lô với tác vụ nếu serial đã biết lô (sai lô: <code>WRONG_LOT</code>). Serial chưa từng ghi nhận được tạo mới như khi đóng gói. Serial ghi theo dòng đơn; soạn gộp chia serial cho các đơn theo thứ tự quét</td>
+<td><code>PICKED</code></td>
+</tr>
+<tr>
 <td>Đóng gói (<code>POST /packages/{id}/scan</code>)</td>
-<td>Serial <code>IN_STOCK</code> ở đúng kho của đơn. Serial <strong>chưa từng ghi nhận</strong> vẫn được nhận và tạo mới: hàng vào kho trước khi bật theo dõi, tồn đầu kỳ, điều chỉnh tăng. Serial ghi theo dòng đơn và lô của thùng</td>
+<td>Đơn có serial đã soạn (<code>PICKED</code>) của sản phẩm: <strong>chỉ nhận các serial đó</strong>, sai thì <code>SERIAL_NOT_PICKED</code> kèm danh sách serial đang chờ. Serial đã soạn cho đơn khác <strong>cùng đợt</strong> (soạn gộp rồi chia, có thể chia nhầm máy) được nhận bằng cách đổi chỗ: một serial cùng lô của đơn này chuyển sang đơn kia. Đơn không có serial đã soạn (tắt cài đặt, soạn trước khi bật): serial <code>IN_STOCK</code> ở đúng kho của đơn; serial <strong>chưa từng ghi nhận</strong> vẫn được nhận và tạo mới (hàng vào kho trước khi bật theo dõi, tồn đầu kỳ, điều chỉnh tăng). Serial ghi theo dòng đơn và lô của thùng</td>
 <td><code>PACKED</code></td>
 </tr>
 <tr>
-<td>Bỏ hàng khỏi thùng, hủy đơn đã đóng gói</td>
-<td>Serial của dòng thùng đó</td>
+<td>Bỏ hàng khỏi thùng</td>
+<td>Serial đã soạn trở lại <code>PICKED</code> trên dòng đơn cũ (hàng vẫn ở bàn đóng gói); serial nhận lúc đóng gói về <code>IN_STOCK</code></td>
+<td><code>PICKED</code> / <code>IN_STOCK</code></td>
+</tr>
+<tr>
+<td>Hủy đơn đã soạn hoặc đã đóng gói</td>
+<td>Serial trong thùng và serial <code>PICKED</code> của đơn (sự kiện <code>UNPICKED</code>); hàng về kệ theo tác vụ <code>MOVE</code> (mục 8.9)</td>
 <td><code>IN_STOCK</code></td>
 </tr>
 <tr>
@@ -4695,7 +4711,8 @@ RETURNING last_value;</code></pre>
 </tbody></table></div>
 <p><strong>Kiểm tra hàng trả:</strong> dòng có serial chia thành nhiều phần (ví dụ 1 máy tốt nhập lại, 1 máy hỏng hủy) thì mỗi phần phải chỉ rõ serial của nó, số serial bằng số lượng của phần. Dòng chỉ có một phần thì mọi serial theo phần đó.</p>
 <p><strong>Lịch sử:</strong> mọi thay đổi ghi một dòng <code>serial_events</code> (sự kiện, trạng thái trước và sau, kho, chứng từ, người làm, thời điểm); bảng chỉ INSERT, trừ khi xóa dòng nhận một serial mới (serial đó coi như chưa từng có). Trang tra cứu serial (<code>/inventory/serials</code>) cho biết đơn vị đang ở đâu, đã giao theo đơn nào cho khách nào, phục vụ bảo hành và đổi trả.</p>
-<p>Serial đã đóng gói được in trên phiếu giao hàng (mục 8.8) và gửi trong <code>serials[]</code> của <code>GET /integrations/outbound-orders/{externalRef}</code> và webhook <code>outbound.shipped</code> (mục 7.4.9). Chưa có: quét serial khi soạn hàng.</p>
+<p><strong>Quét serial khi soạn hàng</strong> (từ bản 0.33, <code>{outbound.serialAtPick}</code>, mặc định bật): tác vụ <code>PICK</code> của hàng có serial trả <code>serialsRequired</code> = true; PDA hiện ô quét serial và chỉ cho xác nhận (hoặc báo thiếu) khi số serial bằng số lượng. Nhờ vậy serial rời kệ được ghi ngay lúc lấy hàng, và bàn đóng gói (<code>GET /outbound-orders/{id}/packing</code>, <code>pickedSerials</code> từng dòng) biết phải đóng đúng những máy nào. Tắt cài đặt thì serial chỉ quét khi đóng gói như trước.</p>
+<p>Serial đã đóng gói được in trên phiếu giao hàng (mục 8.8) và gửi trong <code>serials[]</code> của <code>GET /integrations/outbound-orders/{externalRef}</code> và webhook <code>outbound.shipped</code> (mục 7.4.9).</p>
 <h3 id="826-pallet-va-ma-lpn">8.26. Pallet và mã LPN</h3>
 <p>LPN (license plate number) là mã dán trên một pallet hoặc thùng hàng. Nhờ LPN, nhân viên cất hoặc chuyển cả pallet bằng hai lần quét (nhãn LPN, vị trí đến) thay vì quét từng mã hàng, từng lô.</p>
 <p><strong>Mô hình:</strong> <code>lpns</code> ghi pallet đang ở vị trí nào, <code>lpn_contents</code> ghi bên trong có gì (sản phẩm, lô, số lượng). Đây là <strong>lớp theo dõi đặt trên tồn kho theo vị trí</strong> (mục 8.1): tồn kho, giữ hàng, sổ giao dịch vẫn tính theo vị trí, sản phẩm, lô, trạng thái như cũ, nên mọi luồng hiện có chạy không đổi.</p>
@@ -5545,7 +5562,7 @@ RETURNING last_value;</code></pre>
 <tr>
 <td>4</td>
 <td><del>Quản lý serial từng sản phẩm</del></td>
-<td><strong>Đã xong</strong> ở bản 0.26 (mục 8.25). Kiểm kê theo serial xong ở bản 0.30 (mục 8.10). Serial trên phiếu giao và webhook xong ở bản 0.32. Còn có thể làm thêm: quét serial khi soạn hàng</td>
+<td><strong>Đã xong</strong> ở bản 0.26 (mục 8.25). Kiểm kê theo serial xong ở bản 0.30 (mục 8.10). Serial trên phiếu giao và webhook xong ở bản 0.32, quét serial khi soạn hàng ở bản 0.33</td>
 </tr>
 <tr>
 <td>5</td>
@@ -5683,6 +5700,11 @@ RETURNING last_value;</code></pre>
 <td>0.20</td>
 <td>12/12/2026</td>
 <td>Chuyển kho (INV-04): bảng <code>transfer_orders</code>, <code>transfer_order_lines</code>; xác nhận sinh đơn xuất <code>TRANSFER</code>, giao sinh phiếu nhập <code>TRANSFER</code> theo lô thực xuất; trạng thái đang vận chuyển, hao hụt khi đóng phiếu nhập thiếu; hủy theo đơn xuất; phiếu nhập chuyển kho không hủy được; nhận hàng tự lấy lô khi phiếu nhập chỉ báo một lô. Tiền tố <code>CK</code> (mục 8.14, 8.21, 7.4.4, 9.2)</td>
+</tr>
+<tr>
+<td>0.33</td>
+<td>13/12/2026</td>
+<td>Quét serial khi soạn hàng (<code>{outbound.serialAtPick}</code>, mặc định bật): xác nhận và báo thiếu tác vụ <code>PICK</code> nhận <code>serials[]</code>, serial chuyển <code>PICKED</code> theo dòng đơn; đóng gói chỉ nhận serial đã soạn (<code>SERIAL_NOT_PICKED</code>), đổi chỗ serial giữa các đơn cùng đợt; bỏ khỏi thùng trả về <code>PICKED</code>, hủy đơn nhả về <code>IN_STOCK</code> (<code>UNPICKED</code>). PDA soạn hàng có ô quét serial, bàn đóng gói hiện serial đã soạn (mục 8.13, 8.25)</td>
 </tr>
 <tr>
 <td>0.32</td>
@@ -6011,12 +6033,12 @@ qty|numeric(18,3)|NN|Theo đơn vị cơ sở|check (qty > 0)`,{u:[['lpn_id','pr
 t('serial_numbers','inv','Số serial của từng đơn vị hàng (sản phẩm bật track_serial): ghi nhận khi nhận, đóng gói, giao và trả.',`
 product_id|bigint|NN FK:products|
 serial_no|varchar(64)|NN|Viết hoa, bỏ khoảng trắng hai đầu
-status|varchar(20)|NN|IN_STOCK, PACKED, SHIPPED, IN_RETURN, SCRAPPED, RETURNED_TO_VENDOR, MISSING
+status|varchar(20)|NN|IN_STOCK, PICKED, PACKED, SHIPPED, IN_RETURN, SCRAPPED, RETURNED_TO_VENDOR, MISSING
 warehouse_id|bigint|NN FK:warehouses|Kho đang giữ, hoặc kho đã giao đi
 lot_id|bigint|FK:lots|
 receipt_line_id|bigint|FK:receipt_lines|Lần nhận gần nhất
 package_id|bigint|FK:packages|Thùng đang chứa hoặc đã giao
-outbound_order_line_id|bigint|FK:outbound_order_lines|Dòng đơn đã đóng gói hoặc đã giao
+outbound_order_line_id|bigint|FK:outbound_order_lines|Dòng đơn đã soạn, đã đóng gói hoặc đã giao
 return_order_line_id|bigint|FK:return_order_lines|Lần trả gần nhất
 return_line_result_id|bigint|FK:return_line_results|Kết quả kiểm tra hàng trả áp cho serial này
 received_at|timestamptz||Lần nhận gần nhất
@@ -6024,11 +6046,11 @@ shipped_at|timestamptz||Lần giao gần nhất
 version|bigint|NN|@Version (optimistic lock)|default 0`,{u:[['product_id','serial_no']],i:['status, warehouse_id','outbound_order_line_id','package_id','receipt_line_id','return_order_line_id']});
 t('serial_events','inv','Nhật ký từng serial (nhận, đóng gói, giao, trả…); chỉ INSERT.',`
 serial_id|bigint|NN FK:serial_numbers|
-event|varchar(20)|NN|RECEIVED, RECEIPT_REVERSED, PACKED, UNPACKED, SHIPPED, RETURNED, RETURN_REVERSED, RESTOCKED, SCRAPPED, RETURNED_TO_VENDOR
+event|varchar(20)|NN|RECEIVED, RECEIPT_REVERSED, PICKED, UNPICKED, PACKED, UNPACKED, SHIPPED, RETURNED, RETURN_REVERSED, RESTOCKED, SCRAPPED, RETURNED_TO_VENDOR, COUNT_FOUND, COUNT_MISSING
 from_status|varchar(20)||Trạng thái trước sự kiện
 to_status|varchar(20)||Trạng thái sau sự kiện
 warehouse_id|bigint|NN FK:warehouses|
-ref_type|varchar(30)||RECEIPT, PACKAGE, SHIPMENT, RETURN_ORDER
+ref_type|varchar(30)||RECEIPT, TASK, PACKAGE, SHIPMENT, RETURN_ORDER, OUTBOUND_ORDER, CYCLE_COUNT
 ref_id|bigint||
 ref_no|varchar(30)||Số chứng từ để hiển thị`,{i:['serial_id']});
 
@@ -6335,7 +6357,7 @@ for(const x of T)for(const c of x.c){const d=fkOf(c);if(!d||d===x.n)continue;con
 const nFk=T.reduce((a,x)=>a+x.c.filter(c=>fkOf(c)).length,0);
 const esc=s=>String(s).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const aid=n=>'t-'+n.replace(/_/g,'-');
-document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.32</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>192</b>dòng endpoint</span>`;
+document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.33</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>192</b>dòng endpoint</span>`;
 
 /* ---------- diagram ---------- */
 const CW=240,BW=190,BH=30,GAP=12,X0=20,Y0=58;const pos={};

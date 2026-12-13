@@ -518,6 +518,7 @@ Giá trị chung có `warehouse_id = NULL`; dòng có `warehouse_id` ghi đè ch
 | `outbound.allowLotSubstitution` | boolean | true | Cho đổi lô khi soạn (mục 8.7) |
 | `outbound.allowPartialShipment` | boolean | false | Cho giao đơn khi còn thiếu hàng |
 | `outbound.requirePackageWeight` | boolean | false | Bắt buộc nhập cân nặng khi đóng thùng |
+| `outbound.serialAtPick` | boolean | true | Hàng có serial phải quét serial từng chiếc khi soạn; đóng gói chỉ nhận serial đã soạn cho đơn (mục 8.25) |
 | `outbound.packingLocationCode` | string | `PACK-01` | Vị trí đóng gói mặc định |
 | `wave.maxOrders` | number | 30 | Số đơn tối đa trong một đợt |
 | `count.blindDefault` | boolean | true | Kiểm mù mặc định |
@@ -866,8 +867,10 @@ Sản phẩm bật `track_serial` (điện thoại, laptop, đồ điện máy c
 |---|---|---|
 | Nhận hàng (`POST /receipts/{id}/scan`) | Serial mới, hoặc serial đã giao đi / đã trả nhà cung cấp / thất lạc quay lại (hàng chuyển kho tới, hàng mua lại). Serial đang ở trong một kho: `SERIAL_NOT_AVAILABLE` | `IN_STOCK` |
 | Xóa dòng nhận | Serial mới bị xóa hẳn; serial quay lại trở về trạng thái và kho trước đó | |
-| Đóng gói (`POST /packages/{id}/scan`) | Serial `IN_STOCK` ở đúng kho của đơn. Serial **chưa từng ghi nhận** vẫn được nhận và tạo mới: hàng vào kho trước khi bật theo dõi, tồn đầu kỳ, điều chỉnh tăng. Serial ghi theo dòng đơn và lô của thùng | `PACKED` |
-| Bỏ hàng khỏi thùng, hủy đơn đã đóng gói | Serial của dòng thùng đó | `IN_STOCK` |
+| Soạn hàng (`POST /tasks/{id}/confirm`, `/short`), khi `{outbound.serialAtPick}` = true | Một serial cho mỗi đơn vị lấy khỏi kệ (cả phần tìm thấy khi báo thiếu). Serial `IN_STOCK` (hoặc `MISSING`, nay đã tìm thấy) ở kho của tác vụ, cùng lô với tác vụ nếu serial đã biết lô (sai lô: `WRONG_LOT`). Serial chưa từng ghi nhận được tạo mới như khi đóng gói. Serial ghi theo dòng đơn; soạn gộp chia serial cho các đơn theo thứ tự quét | `PICKED` |
+| Đóng gói (`POST /packages/{id}/scan`) | Đơn có serial đã soạn (`PICKED`) của sản phẩm: **chỉ nhận các serial đó**, sai thì `SERIAL_NOT_PICKED` kèm danh sách serial đang chờ. Serial đã soạn cho đơn khác **cùng đợt** (soạn gộp rồi chia, có thể chia nhầm máy) được nhận bằng cách đổi chỗ: một serial cùng lô của đơn này chuyển sang đơn kia. Đơn không có serial đã soạn (tắt cài đặt, soạn trước khi bật): serial `IN_STOCK` ở đúng kho của đơn; serial **chưa từng ghi nhận** vẫn được nhận và tạo mới (hàng vào kho trước khi bật theo dõi, tồn đầu kỳ, điều chỉnh tăng). Serial ghi theo dòng đơn và lô của thùng | `PACKED` |
+| Bỏ hàng khỏi thùng | Serial đã soạn trở lại `PICKED` trên dòng đơn cũ (hàng vẫn ở bàn đóng gói); serial nhận lúc đóng gói về `IN_STOCK` | `PICKED` / `IN_STOCK` |
+| Hủy đơn đã soạn hoặc đã đóng gói | Serial trong thùng và serial `PICKED` của đơn (sự kiện `UNPICKED`); hàng về kệ theo tác vụ `MOVE` (mục 8.9) | `IN_STOCK` |
 | Giao (`POST /shipments/{id}/ship`) | Mỗi dòng thùng có serial phải đủ một serial mỗi đơn vị (có thể thiếu nếu bật theo dõi sau khi đóng gói), thiếu thì `SERIAL_COUNT_MISMATCH` và phải mở lại thùng đóng lại | `SHIPPED` |
 | Khách trả (`POST /return-orders/{id}/receive`) | Phiếu trả có đơn gốc: serial phải đã giao theo đơn đó (`SERIAL_NOT_ON_ORDER`). Phiếu không có đơn gốc: serial lạ vẫn nhận, kèm cảnh báo `SERIAL_UNKNOWN`. Serial chưa giao: `SERIAL_NOT_AVAILABLE` | `IN_RETURN` |
 | Đóng phiếu trả | Theo cách xử lý: nhập lại kho `IN_STOCK`, hủy bỏ `SCRAPPED`, trả nhà cung cấp `RETURNED_TO_VENDOR` | |
@@ -877,7 +880,9 @@ Sản phẩm bật `track_serial` (điện thoại, laptop, đồ điện máy c
 
 **Lịch sử:** mọi thay đổi ghi một dòng `serial_events` (sự kiện, trạng thái trước và sau, kho, chứng từ, người làm, thời điểm); bảng chỉ INSERT, trừ khi xóa dòng nhận một serial mới (serial đó coi như chưa từng có). Trang tra cứu serial (`/inventory/serials`) cho biết đơn vị đang ở đâu, đã giao theo đơn nào cho khách nào, phục vụ bảo hành và đổi trả.
 
-Serial đã đóng gói được in trên phiếu giao hàng (mục 8.8) và gửi trong `serials[]` của `GET /integrations/outbound-orders/{externalRef}` và webhook `outbound.shipped` (mục 7.4.9). Chưa có: quét serial khi soạn hàng.
+**Quét serial khi soạn hàng** (từ bản 0.33, `{outbound.serialAtPick}`, mặc định bật): tác vụ `PICK` của hàng có serial trả `serialsRequired` = true; PDA hiện ô quét serial và chỉ cho xác nhận (hoặc báo thiếu) khi số serial bằng số lượng. Nhờ vậy serial rời kệ được ghi ngay lúc lấy hàng, và bàn đóng gói (`GET /outbound-orders/{id}/packing`, `pickedSerials` từng dòng) biết phải đóng đúng những máy nào. Tắt cài đặt thì serial chỉ quét khi đóng gói như trước.
+
+Serial đã đóng gói được in trên phiếu giao hàng (mục 8.8) và gửi trong `serials[]` của `GET /integrations/outbound-orders/{externalRef}` và webhook `outbound.shipped` (mục 7.4.9).
 
 ### 8.26. Pallet và mã LPN
 

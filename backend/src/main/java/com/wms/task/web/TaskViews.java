@@ -17,8 +17,11 @@ public class TaskViews {
 
     private final JdbcTemplate jdbc;
 
-    public TaskViews(JdbcTemplate jdbc) {
+    private final com.wms.system.service.SettingsService settings;
+
+    public TaskViews(JdbcTemplate jdbc, com.wms.system.service.SettingsService settings) {
         this.jdbc = jdbc;
+        this.settings = settings;
     }
 
     public TaskView of(WarehouseTask t) {
@@ -27,7 +30,7 @@ public class TaskViews {
 
     public List<TaskView> of(List<WarehouseTask> tasks) {
         Map<Long, String[]> products = lookup(tasks.stream().map(WarehouseTask::getProductId),
-                "select p.id, p.sku, p.name, u.code from products p join uoms u on u.id = p.base_uom_id where p.id in (%s)", 3);
+                "select p.id, p.sku, p.name, u.code, p.track_serial::text from products p join uoms u on u.id = p.base_uom_id where p.id in (%s)", 4);
         Map<Long, String[]> lots = lookup(tasks.stream().map(WarehouseTask::getLotId),
                 "select id, lot_no, expiry_date::text from lots where id in (%s)", 2);
         Map<Long, String[]> locs = lookup(tasks.stream().flatMap(t -> java.util.stream.Stream.of(t.getFromLocationId(), t.getToLocationId())),
@@ -44,7 +47,9 @@ public class TaskViews {
                     ids.stream().map(String::valueOf).collect(Collectors.joining(","))),
                     rs -> { batch.put(rs.getLong(1), rs.getInt(2)); });
         }
-        String[] none = new String[3];
+        String[] none = new String[4];
+        // Serial-tracked picks ask for one serial per unit while the warehouse captures serials at picking
+        Map<Long, Boolean> serialAtPick = new HashMap<>();
         return tasks.stream().map(t -> {
             String[] p = products.getOrDefault(t.getProductId(), none);
             String[] l = lots.getOrDefault(t.getLotId(), none);
@@ -55,7 +60,10 @@ public class TaskViews {
                     locs.getOrDefault(t.getToLocationId(), none)[0], t.getQty(), t.getDoneQty(), t.getRefType(),
                     t.getRefId(), t.getAssignedTo(), users.getOrDefault(t.getAssignedTo(), none)[0], t.getStartedAt(),
                     t.getCompletedAt(), t.getVersion(), t.getParentTaskId(), batch.get(t.getId()), t.getLpnId(),
-                    lpnNos.getOrDefault(t.getLpnId(), none)[0]);
+                    lpnNos.getOrDefault(t.getLpnId(), none)[0],
+                    t.getTaskType() == com.wms.task.domain.TaskType.PICK && "true".equals(p[3])
+                            && serialAtPick.computeIfAbsent(t.getWarehouseId(),
+                                    w -> settings.flag(com.wms.system.service.SettingsService.OUT_SERIAL_AT_PICK, w, true)));
         }).toList();
     }
 

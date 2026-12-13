@@ -370,12 +370,12 @@ qty|numeric(18,3)|NN|Theo đơn vị cơ sở|check (qty > 0)`,{u:[['lpn_id','pr
 t('serial_numbers','inv','Số serial của từng đơn vị hàng (sản phẩm bật track_serial): ghi nhận khi nhận, đóng gói, giao và trả.',`
 product_id|bigint|NN FK:products|
 serial_no|varchar(64)|NN|Viết hoa, bỏ khoảng trắng hai đầu
-status|varchar(20)|NN|IN_STOCK, PACKED, SHIPPED, IN_RETURN, SCRAPPED, RETURNED_TO_VENDOR, MISSING
+status|varchar(20)|NN|IN_STOCK, PICKED, PACKED, SHIPPED, IN_RETURN, SCRAPPED, RETURNED_TO_VENDOR, MISSING
 warehouse_id|bigint|NN FK:warehouses|Kho đang giữ, hoặc kho đã giao đi
 lot_id|bigint|FK:lots|
 receipt_line_id|bigint|FK:receipt_lines|Lần nhận gần nhất
 package_id|bigint|FK:packages|Thùng đang chứa hoặc đã giao
-outbound_order_line_id|bigint|FK:outbound_order_lines|Dòng đơn đã đóng gói hoặc đã giao
+outbound_order_line_id|bigint|FK:outbound_order_lines|Dòng đơn đã soạn, đã đóng gói hoặc đã giao
 return_order_line_id|bigint|FK:return_order_lines|Lần trả gần nhất
 return_line_result_id|bigint|FK:return_line_results|Kết quả kiểm tra hàng trả áp cho serial này
 received_at|timestamptz||Lần nhận gần nhất
@@ -383,11 +383,11 @@ shipped_at|timestamptz||Lần giao gần nhất
 version|bigint|NN|@Version (optimistic lock)|default 0`,{u:[['product_id','serial_no']],i:['status, warehouse_id','outbound_order_line_id','package_id','receipt_line_id','return_order_line_id']});
 t('serial_events','inv','Nhật ký từng serial (nhận, đóng gói, giao, trả…); chỉ INSERT.',`
 serial_id|bigint|NN FK:serial_numbers|
-event|varchar(20)|NN|RECEIVED, RECEIPT_REVERSED, PACKED, UNPACKED, SHIPPED, RETURNED, RETURN_REVERSED, RESTOCKED, SCRAPPED, RETURNED_TO_VENDOR
+event|varchar(20)|NN|RECEIVED, RECEIPT_REVERSED, PICKED, UNPICKED, PACKED, UNPACKED, SHIPPED, RETURNED, RETURN_REVERSED, RESTOCKED, SCRAPPED, RETURNED_TO_VENDOR, COUNT_FOUND, COUNT_MISSING
 from_status|varchar(20)||Trạng thái trước sự kiện
 to_status|varchar(20)||Trạng thái sau sự kiện
 warehouse_id|bigint|NN FK:warehouses|
-ref_type|varchar(30)||RECEIPT, PACKAGE, SHIPMENT, RETURN_ORDER
+ref_type|varchar(30)||RECEIPT, TASK, PACKAGE, SHIPMENT, RETURN_ORDER, OUTBOUND_ORDER, CYCLE_COUNT
 ref_id|bigint||
 ref_no|varchar(30)||Số chứng từ để hiển thị`,{i:['serial_id']});
 

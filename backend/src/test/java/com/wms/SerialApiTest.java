@@ -63,6 +63,8 @@ class SerialApiTest {
         location(zone("STAGING", "PAK"), packCode, null);
         jdbc.update("insert into settings (setting_key, warehouse_id, value) values ('outbound.packingLocationCode', ?, to_jsonb(?::text))",
                 wh, packCode);
+        // The flows below capture serials at packing; serialsScannedAtPicking turns capture at picking on
+        jdbc.update("insert into settings (setting_key, warehouse_id, value) values ('outbound.serialAtPick', ?, 'false'::jsonb)", wh);
         ean = OutboundFlowApiTest.ean13("8930099" + String.format("%05d", Math.abs(n.hashCode()) % 100000));
         phone = jdbc.queryForObject("""
                 insert into products (sku, name, base_uom_id, track_serial, barcode) values (?, 'Điện thoại', ?, true, ?) returning id""",
@@ -187,6 +189,87 @@ class SerialApiTest {
     }
 
     // ---- helpers
+
+    @Test
+    void serialsScannedAtPickingAreTheOnesPacked() throws Exception {
+        jdbc.update("update settings set value = 'true'::jsonb where setting_key = 'outbound.serialAtPick' and warehouse_id = ?", wh);
+        jdbc.update("insert into inventory_balances (warehouse_id, location_id, product_id, status, qty_on_hand) values (?, ?, ?, 'AVAILABLE', 5)",
+                wh, pickBin, phone);
+        for (String s : List.of("S1-", "S2-", "S3-")) {
+            jdbc.update("insert into serial_numbers (product_id, serial_no, status, warehouse_id) values (?, ?, 'IN_STOCK', ?)", phone, s + n, wh);
+        }
+        long a = allocatedOrder(2);
+        long b = allocatedOrder(1);
+        long wave = body(call(post("/api/v1/waves"), Map.of("warehouseId", wh, "orderIds", List.of(a, b), "pickMethod", "DISCRETE"))
+                .andExpect(status().isCreated())).get("id").asLong();
+        JsonNode rel = body(call(post("/api/v1/waves/" + wave + "/release"), null).andExpect(status().isOk()));
+        Map<Long, JsonNode> taskOf = new HashMap<>();
+        for (JsonNode id : rel.get("taskIds")) {
+            JsonNode t = body(call(get("/api/v1/tasks/" + id.asLong()), null));
+            taskOf.put(t.get("refId").asLong(), t);
+        }
+        JsonNode ta = taskOf.get(a);
+        assertThat(ta.get("serialsRequired").asBoolean()).isTrue();
+
+        // ---- picking: one serial per unit, in stock here; an unknown serial is captured
+        call(post("/api/v1/tasks/" + ta.get("id").asLong() + "/confirm"), pickBody(ta, 2, List.of()))
+                .andExpect(jsonPath("$.code").value("SERIAL_COUNT_MISMATCH"));
+        call(post("/api/v1/tasks/" + ta.get("id").asLong() + "/confirm"), pickBody(ta, 2, List.of("S1-" + n, "NEW-" + n)))
+                .andExpect(status().isOk());
+        assertThat(serialStatus("S1-" + n)).isEqualTo("PICKED");
+        assertThat(serialStatus("NEW-" + n)).isEqualTo("PICKED");
+        JsonNode tb = taskOf.get(b);
+        call(post("/api/v1/tasks/" + tb.get("id").asLong() + "/confirm"), pickBody(tb, 1, List.of("S1-" + n)))
+                .andExpect(jsonPath("$.code").value("SERIAL_NOT_AVAILABLE"));
+        call(post("/api/v1/tasks/" + tb.get("id").asLong() + "/confirm"), pickBody(tb, 1, List.of("S2-" + n))).andExpect(status().isOk());
+
+        // ---- packing: only picked serials; the packing screen lists them
+        JsonNode view = body(call(get("/api/v1/outbound-orders/" + a + "/packing"), null));
+        assertThat(view.get("lines").get(0).get("pickedSerials").toString()).contains("S1-" + n, "NEW-" + n);
+        long box = body(call(post("/api/v1/outbound-orders/" + a + "/packages"), null).andExpect(status().isCreated())).get("id").asLong();
+        String pack = "/api/v1/packages/" + box + "/scan";
+        call(post(pack), Map.of("barcode", ean, "serials", List.of("S3-" + n))).andExpect(jsonPath("$.code").value("SERIAL_NOT_PICKED"));
+        // A unit picked for another order of the wave is swapped with one of this order's
+        JsonNode p1 = body(call(post(pack), Map.of("barcode", ean, "serials", List.of("S2-" + n))).andExpect(status().isOk()));
+        assertThat(serialStatus("S2-" + n)).isEqualTo("PACKED");
+        assertThat(lineOrder("S1-" + n)).isEqualTo(b);
+        // Taken out of the carton it is picked again, still for this order
+        call(delete("/api/v1/packages/" + box + "/items/" + p1.get("items").get(0).get("id").asLong()), null).andExpect(status().isOk());
+        assertThat(serialStatus("S2-" + n)).isEqualTo("PICKED");
+        assertThat(lineOrder("S2-" + n)).isEqualTo(a);
+        call(post(pack), Map.of("barcode", ean, "qty", 2, "serials", List.of("S2-" + n, "NEW-" + n))).andExpect(status().isOk());
+
+        // ---- cancelling the other order puts its picked unit back in stock
+        long v = jdbc.queryForObject("select version from outbound_orders where id = ?", Long.class, b);
+        call(post("/api/v1/outbound-orders/" + b + "/cancel"), Map.of("version", v)).andExpect(status().isOk());
+        assertThat(serialStatus("S1-" + n)).isEqualTo("IN_STOCK");
+        assertThat(jdbc.queryForList("""
+                select e.event from serial_events e join serial_numbers s on s.id = e.serial_id
+                where s.product_id = ? and s.serial_no = ? order by e.id""", String.class, phone, "S1-" + n))
+                .containsExactly("PICKED", "UNPICKED");
+    }
+
+    Map<String, Object> pickBody(JsonNode task, int qty, List<String> serials) {
+        return Map.of("version", task.get("version").asLong(), "scannedLocation", "P-" + n, "scannedBarcode", ean, "qty", qty,
+                "serials", serials);
+    }
+
+    Long lineOrder(String serialNo) {
+        return jdbc.queryForObject("""
+                select l.outbound_order_id from serial_numbers s join outbound_order_lines l on l.id = s.outbound_order_line_id
+                where s.product_id = ? and s.serial_no = ?""", Long.class, phone, serialNo);
+    }
+
+    long allocatedOrder(int qty) throws Exception {
+        Map<String, Object> o = new HashMap<>();
+        o.put("warehouseId", wh);
+        o.put("shipToName", "Trần Thị Bình");
+        o.put("lines", List.of(Map.of("productId", phone, "uomId", ea, "orderedQty", qty)));
+        long id = body(call(post("/api/v1/outbound-orders"), o).andExpect(status().isCreated())).get("id").asLong();
+        call(post("/api/v1/outbound-orders/" + id + "/confirm"), null).andExpect(status().isOk());
+        call(post("/api/v1/outbound-orders/" + id + "/allocate"), Map.of("allowPartial", false)).andExpect(status().isOk());
+        return id;
+    }
 
     long pickedOrder(int qty) throws Exception {
         Map<String, Object> o = new HashMap<>();

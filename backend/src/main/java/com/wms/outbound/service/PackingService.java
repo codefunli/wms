@@ -172,7 +172,29 @@ public class PackingService {
         }
         // Serial-tracked products: one serial per unit, checked before anything is written
         List<SerialService.Serial> sx = Boolean.TRUE.equals(product.getTrackSerial())
-                ? serials.forPacking(product, o.getWarehouseId(), SerialService.parse(product, req.serials(), qty)) : List.of();
+                ? serials.forPacking(product, o.getWarehouseId(), ls.stream().map(OutboundOrderLine::getId).toList(), o.getWaveId(),
+                        SerialService.parse(product, req.serials(), qty))
+                : List.of();
+        if (!sx.isEmpty() && sx.get(0).status() == com.wms.inventory.domain.SerialStatus.PICKED) {
+            // Units scanned at picking go to the order line and lot they were picked for
+            for (SerialService.Serial x : sx) {
+                String k = x.outboundOrderLineId() + ":" + x.lotId();
+                Long lineId = x.outboundOrderLineId();
+                boolean fits = free.getOrDefault(k, BigDecimal.ZERO).compareTo(BigDecimal.ONE) >= 0
+                        && (sortedLeft == null || sortedLeft.getOrDefault(lineId, BigDecimal.ZERO).compareTo(BigDecimal.ONE) >= 0);
+                if (!fits) {
+                    throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.overPack", product.getSku(),
+                            free.getOrDefault(k, BigDecimal.ZERO), BigDecimal.ONE));
+                }
+                free.merge(k, BigDecimal.ONE.negate(), BigDecimal::add);
+                if (sortedLeft != null) {
+                    sortedLeft.merge(lineId, BigDecimal.ONE.negate(), BigDecimal::add);
+                }
+                addItem(p, product, lineId, x.lotId(), BigDecimal.ONE);
+                serials.pack(x, p.getId(), p.getPackageNo(), lineId, x.lotId());
+            }
+            return p;
+        }
         int nextSerial = 0;
         BigDecimal left = qty;
         for (Map.Entry<String, BigDecimal> e : free.entrySet()) {
@@ -189,20 +211,7 @@ public class PackingService {
                 continue;
             }
             Long lotId = (Long) keyOf.get(e.getKey())[1];
-            ShippingPackageItem item = items.findAll(Specs.<ShippingPackageItem>eq("packageId", p.getId())
-                    .and(Specs.eq("outboundOrderLineId", lineId))).stream()
-                    .filter(i -> Objects.equals(i.getLotId(), lotId)).findFirst().orElse(null);
-            if (item == null) {
-                item = new ShippingPackageItem();
-                item.setPackageId(p.getId());
-                item.setOutboundOrderLineId(lineId);
-                item.setProductId(product.getId());
-                item.setLotId(lotId);
-                item.setQty(take);
-                items.save(item);
-            } else {
-                item.setQty(item.getQty().add(take));
-            }
+            addItem(p, product, lineId, lotId, take);
             for (int k = 0; k < take.intValue() && nextSerial < sx.size(); k++) {
                 serials.pack(sx.get(nextSerial++), p.getId(), p.getPackageNo(), lineId, lotId);
             }
@@ -212,6 +221,24 @@ public class PackingService {
             throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.notSorted", product.getSku(), qty.subtract(left), qty));
         }
         return p;
+    }
+
+    /** Adds qty to the carton's item of this order line and lot (one item per line and lot). */
+    private void addItem(ShippingPackage p, Product product, Long lineId, Long lotId, BigDecimal qty) {
+        ShippingPackageItem item = items.findAll(Specs.<ShippingPackageItem>eq("packageId", p.getId())
+                .and(Specs.eq("outboundOrderLineId", lineId))).stream()
+                .filter(i -> Objects.equals(i.getLotId(), lotId)).findFirst().orElse(null);
+        if (item == null) {
+            item = new ShippingPackageItem();
+            item.setPackageId(p.getId());
+            item.setOutboundOrderLineId(lineId);
+            item.setProductId(product.getId());
+            item.setLotId(lotId);
+            item.setQty(qty);
+            items.save(item);
+        } else {
+            item.setQty(item.getQty().add(qty));
+        }
     }
 
     public ShippingPackage removeItem(Long packageId, Long itemId) {
@@ -306,6 +333,7 @@ public class PackingService {
         Map<Long, BigDecimal> packed = orders.packedByLine(o.getId());
         List<PackingLine> out = new ArrayList<>();
         boolean complete = !ls.isEmpty();
+        Map<Long, List<String>> picked = serials.pickedOf(ls.stream().map(OutboundOrderLine::getId).toList());
         for (OutboundOrderLine l : ls) {
             Product p = products.findById(l.getProductId()).orElseThrow();
             BigDecimal pk = packed.getOrDefault(l.getId(), BigDecimal.ZERO);
@@ -313,7 +341,7 @@ public class PackingService {
             complete &= toPack.signum() == 0;
             out.add(new PackingLine(l.getId(), l.getLineNo(), p.getId(), p.getSku(), p.getName(),
                     uoms.findById(p.getBaseUomId()).map(u -> u.getCode()).orElse(null), orders.orderedBase(l),
-                    l.getPickedQty(), pk, toPack, Boolean.TRUE.equals(p.getTrackSerial())));
+                    l.getPickedQty(), pk, toPack, Boolean.TRUE.equals(p.getTrackSerial()), picked.getOrDefault(l.getId(), List.of())));
         }
         List<PackageView> pv = packagesOf(o.getId()).stream().map(this::packageView).toList();
         return new PackingView(o.getId(), o.getOrderNo(), o.getStatus(), o.getVersion(), orders.partnerName(o.getCustomerId()),

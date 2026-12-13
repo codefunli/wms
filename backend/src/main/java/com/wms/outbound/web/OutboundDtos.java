@@ -138,7 +138,9 @@ public final class OutboundDtos {
 
     // ---------- picking
 
-    public record ShortRequest(Long version, @NotNull @PositiveOrZero BigDecimal pickedQty) {
+    /** serials: one per unit found, for a serial-tracked product when outbound.serialAtPick is on. */
+    public record ShortRequest(Long version, @NotNull @PositiveOrZero BigDecimal pickedQty,
+                               @jakarta.validation.constraints.Size(max = 1000) List<String> serials) {
     }
 
     public record ShortResult(Long taskId, BigDecimal pickedQty, BigDecimal missingQty, BigDecimal heldQty,
@@ -147,9 +149,10 @@ public final class OutboundDtos {
 
     // ---------- packing
 
+    /** pickedSerials: serials scanned at picking and not packed yet; the packer must pack exactly these. */
     public record PackingLine(Long lineId, Integer lineNo, Long productId, String sku, String productName,
                               String baseUomCode, BigDecimal orderedQty, BigDecimal pickedQty, BigDecimal packedQty,
-                              BigDecimal toPackQty, boolean trackSerial) {
+                              BigDecimal toPackQty, boolean trackSerial, List<String> pickedSerials) {
     }
 
     public record PackageItemView(Long id, Long lineId, Long productId, String sku, String productName, Long lotId,

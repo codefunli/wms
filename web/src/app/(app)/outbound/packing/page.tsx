@@ -161,7 +161,14 @@ function PackingStation() {
                   {view.lines.map((l) => (
                     <tr key={l.lineId} className={`border-t border-slate-100 ${l.toPackQty === 0 && l.pickedQty > 0 ? "bg-emerald-50/60" : ""}`}>
                       <Td className="text-slate-400">{l.lineNo}</Td>
-                      <Td><span className="font-mono">{l.sku}</span> · {l.productName}</Td>
+                      <Td>
+                        <span className="font-mono">{l.sku}</span> · {l.productName}
+                        {l.pickedSerials.length > 0 && (
+                          <div className="mt-0.5 text-xs text-slate-500">
+                            {t("pickedSerials")}: <span className="font-mono">{l.pickedSerials.join(", ")}</span>
+                          </div>
+                        )}
+                      </Td>
                       <Td right>{format.number(l.pickedQty, "qty")} {l.baseUomCode}</Td>
                       <Td right>{format.number(l.packedQty, "qty")}</Td>
                       <Td right className={l.toPackQty > 0 ? "text-lg font-semibold" : "text-emerald-600"}>{l.toPackQty > 0 ? format.number(l.toPackQty, "qty") : "✓"}</Td>

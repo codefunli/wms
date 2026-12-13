@@ -22,7 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Serial numbers of products with track_serial (design doc 8.25). Serials are captured where a unit enters or leaves
- * the warehouse: receipt, packing (and shipping), customer returns. Bin moves inside the warehouse are not tracked
+ * the warehouse: receipt, picking (setting outbound.serialAtPick), packing (and shipping), customer returns. Bin moves inside the warehouse are not tracked
  * per serial. Every change writes a serial_events row, which is also how a mistaken scan is undone exactly.
  */
 @Service
@@ -182,17 +182,113 @@ public class SerialService {
         return out;
     }
 
-    // ---------- packing and shipping
+    // ---------- picking
 
     /**
-     * Checks serials before packing. A known serial must be in stock in the order's warehouse. An unknown one is
-     * accepted: the unit came in without a serial (opening stock, adjustment, before tracking was switched on) and is
-     * captured now. Returns the serials (id null when unknown).
+     * Checks serials scanned at picking. A known serial must be in stock in the warehouse (or MISSING: it turned up)
+     * and, when its lot is known, be of the lot picked. An unknown one is accepted and captured, as at packing.
      */
-    public List<Serial> forPacking(Product p, Long warehouseId, List<String> serials) {
+    public List<Serial> forPicking(Product p, Long warehouseId, Long lotId, List<String> serials) {
         List<Serial> out = new ArrayList<>();
         for (String s : serials) {
             Serial x = find(p.getId(), s, true);
+            if (x == null) {
+                out.add(new Serial(null, p.getId(), s, null, warehouseId, lotId, null, null));
+                continue;
+            }
+            if (x.status() != SerialStatus.MISSING && (x.status() != SerialStatus.IN_STOCK || !x.warehouseId().equals(warehouseId))) {
+                throw notAvailable(p, x);
+            }
+            if (x.lotId() != null && lotId != null && !x.lotId().equals(lotId)) {
+                throw new ApiException(ErrorCode.WRONG_LOT, lotNo(x.lotId()) + " (" + x.serialNo() + ")", lotNo(lotId));
+            }
+            out.add(x);
+        }
+        return out;
+    }
+
+    /** A unit taken from the bin for an order line: PICKED until it is packed, or released when the order is cancelled. */
+    public void pick(Serial x, Long warehouseId, Long orderLineId, Long lotId, Long taskId, String taskNo) {
+        Long id = x.id();
+        if (id == null) {
+            id = jdbc.queryForObject("""
+                    insert into serial_numbers (product_id, serial_no, status, warehouse_id, lot_id, outbound_order_line_id, created_by)
+                    values (?, ?, 'PICKED', ?, ?, ?, ?) returning id""", Long.class,
+                    x.productId(), x.serialNo(), warehouseId, lotId, orderLineId, CurrentUser.idOrNull());
+        } else {
+            jdbc.update("""
+                    update serial_numbers set status = 'PICKED', warehouse_id = ?, outbound_order_line_id = ?, lot_id = ?, package_id = null,
+                      version = version + 1, updated_at = now(), updated_by = ? where id = ?""",
+                    warehouseId, orderLineId, lotId, CurrentUser.idOrNull(), id);
+        }
+        event(id, "PICKED", x.status(), SerialStatus.PICKED, warehouseId, "TASK", taskId, taskNo);
+    }
+
+    /** Order cancelled: units picked for it and not packed are back in stock (the goods go back by MOVE task). */
+    public void releasePicked(Collection<Long> orderLineIds, Long orderId, String orderNo) {
+        if (orderLineIds.isEmpty()) {
+            return;
+        }
+        for (Serial x : where("status = 'PICKED' and outbound_order_line_id in (" + ids(orderLineIds) + ")")) {
+            jdbc.update("""
+                    update serial_numbers set status = 'IN_STOCK', outbound_order_line_id = null, version = version + 1,
+                      updated_at = now(), updated_by = ? where id = ?""", CurrentUser.idOrNull(), x.id());
+            event(x.id(), "UNPICKED", SerialStatus.PICKED, SerialStatus.IN_STOCK, x.warehouseId(), "OUTBOUND_ORDER", orderId, orderNo);
+        }
+    }
+
+    /** Serials picked and not packed yet, per order line, for the packing screen. */
+    @Transactional(readOnly = true)
+    public Map<Long, List<String>> pickedOf(Collection<Long> orderLineIds) {
+        Map<Long, List<String>> out = new java.util.LinkedHashMap<>();
+        if (!orderLineIds.isEmpty()) {
+            jdbc.query("select outbound_order_line_id, serial_no from serial_numbers where status = 'PICKED' and outbound_order_line_id in ("
+                    + ids(orderLineIds) + ") order by serial_no", rs -> {
+                        out.computeIfAbsent(rs.getLong(1), k -> new ArrayList<>()).add(rs.getString(2));
+                    });
+        }
+        return out;
+    }
+
+    // ---------- packing and shipping
+
+    /**
+     * Checks serials before packing. When serials of the product were scanned at picking for the order (PICKED on one
+     * of orderLineIds), only those are packed: a unit picked for another order of the same wave (a batch pick shares
+     * units out by quantity, sorting may put another unit in the slot) is swapped with a unit of this order of the
+     * same lot; anything else is SERIAL_NOT_PICKED. Otherwise a known serial must be in stock in the order's
+     * warehouse, and an unknown one is accepted: the unit came in without a serial (opening stock, adjustment, before
+     * tracking was switched on) and is captured now. Returns the serials (id null when unknown) with the order line
+     * a picked one belongs to.
+     */
+    public List<Serial> forPacking(Product p, Long warehouseId, Collection<Long> orderLineIds, Long waveId, List<String> serials) {
+        List<Serial> waiting = where("status = 'PICKED' and outbound_order_line_id in (" + ids(orderLineIds) + ")");
+        Set<String> scanned = new java.util.HashSet<>(serials);
+        Set<Long> swapped = new java.util.HashSet<>();
+        List<Serial> out = new ArrayList<>();
+        for (String s : serials) {
+            Serial x = find(p.getId(), s, true);
+            if (!waiting.isEmpty()) {
+                if (x != null && x.status() == SerialStatus.PICKED && orderLineIds.contains(x.outboundOrderLineId())) {
+                    out.add(x);
+                    continue;
+                }
+                if (x != null && x.status() == SerialStatus.PICKED && waveId != null && waveId.equals(waveOf(x.outboundOrderLineId()))) {
+                    Serial y = waiting.stream().filter(w -> !scanned.contains(w.serialNo()) && !swapped.contains(w.id())
+                            && java.util.Objects.equals(w.lotId(), x.lotId())).findFirst().orElse(null);
+                    if (y != null) {
+                        // The other order gets this order's unit: both stay PICKED, only the order lines change hands
+                        swapped.add(y.id());
+                        jdbc.update("update serial_numbers set outbound_order_line_id = ?, version = version + 1, updated_at = now(), "
+                                + "updated_by = ? where id = ?", x.outboundOrderLineId(), CurrentUser.idOrNull(), y.id());
+                        out.add(new Serial(x.id(), x.productId(), x.serialNo(), x.status(), x.warehouseId(), x.lotId(),
+                                y.outboundOrderLineId(), x.packageId()));
+                        continue;
+                    }
+                }
+                List<String> expected = waiting.stream().map(Serial::serialNo).filter(w -> !scanned.contains(w)).limit(5).toList();
+                throw new ApiException(ErrorCode.SERIAL_NOT_PICKED, s, p.getSku(), expected.isEmpty() ? "—" : String.join(", ", expected));
+            }
             if (x == null) {
                 out.add(new Serial(null, p.getId(), s, null, warehouseId, null, null, null));
                 continue;
@@ -226,23 +322,31 @@ public class SerialService {
         event(id, "PACKED", x.status(), SerialStatus.PACKED, x.warehouseId(), "PACKAGE", packageId, packageNo);
     }
 
-    /** A carton line taken out again: its serials are back in stock. */
+    /**
+     * A carton line taken out again: serials scanned at picking go back to PICKED on their order line (the units are
+     * still at the packing table), the others back in stock.
+     */
     public void unpack(Long packageId, String packageNo, Long orderLineId, Long lotId) {
         unpack(packageId, packageNo, where("package_id = ? and outbound_order_line_id = ? and lot_id is not distinct from ? and status = 'PACKED'",
-                packageId, orderLineId, lotId));
+                packageId, orderLineId, lotId), true);
     }
 
     /** A carton removed with its order (cancellation): every serial in it is back in stock. */
     public void unpackAll(Long packageId, String packageNo) {
-        unpack(packageId, packageNo, where("package_id = ? and status = 'PACKED'", packageId));
+        unpack(packageId, packageNo, where("package_id = ? and status = 'PACKED'", packageId), false);
     }
 
-    private void unpack(Long packageId, String packageNo, List<Serial> xs) {
+    private void unpack(Long packageId, String packageNo, List<Serial> xs, boolean keepPicked) {
         for (Serial x : xs) {
-            jdbc.update("""
-                    update serial_numbers set status = 'IN_STOCK', package_id = null, outbound_order_line_id = null,
-                      version = version + 1, updated_at = now(), updated_by = ? where id = ?""", CurrentUser.idOrNull(), x.id());
-            event(x.id(), "UNPACKED", SerialStatus.PACKED, SerialStatus.IN_STOCK, x.warehouseId(), "PACKAGE", packageId, packageNo);
+            boolean picked = keepPicked && "PICKED".equals(jdbc.queryForList("""
+                    select from_status from serial_events where serial_id = ? and event = 'PACKED' order by id desc limit 1""",
+                    String.class, x.id()).stream().findFirst().orElse(null));
+            jdbc.update("update serial_numbers set status = ?, package_id = null"
+                            + (picked ? "" : ", outbound_order_line_id = null")
+                            + ", version = version + 1, updated_at = now(), updated_by = ? where id = ?",
+                    picked ? "PICKED" : "IN_STOCK", CurrentUser.idOrNull(), x.id());
+            event(x.id(), "UNPACKED", SerialStatus.PACKED, picked ? SerialStatus.PICKED : SerialStatus.IN_STOCK, x.warehouseId(),
+                    "PACKAGE", packageId, packageNo);
         }
     }
 
@@ -458,6 +562,20 @@ public class SerialService {
     }
 
     // ---------- helpers
+
+    private static String ids(Collection<Long> ids) {
+        return ids.isEmpty() ? "null" : ids.stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(","));
+    }
+
+    private Long waveOf(Long orderLineId) {
+        return jdbc.queryForList("""
+                select o.wave_id from outbound_order_lines l join outbound_orders o on o.id = l.outbound_order_id where l.id = ?""",
+                Long.class, orderLineId).stream().findFirst().orElse(null);
+    }
+
+    private String lotNo(Long lotId) {
+        return jdbc.queryForList("select lot_no from lots where id = ?", String.class, lotId).stream().findFirst().orElse("—");
+    }
 
     private Serial find(Long productId, String serialNo, boolean lock) {
         List<Serial> xs = jdbc.query("select id, product_id, serial_no, status, warehouse_id, lot_id, outbound_order_line_id, package_id "

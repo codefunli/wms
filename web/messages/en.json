@@ -304,7 +304,8 @@
     "scanSerial": "Scan serial",
     "scanSerialFor": "{sku}: scan serial {n}/{total}",
     "serialTwice": "Serial {serial} was already scanned.",
-    "deliveryNote": "Delivery note"
+    "deliveryNote": "Delivery note",
+    "pickedSerials": "Picked serials to pack"
   },
   "qc": {
     "pass": "Pass",
@@ -1208,7 +1209,9 @@
       "SCRAPPED": "Scrapped",
       "RETURNED_TO_VENDOR": "Returned to vendor",
       "COUNT_FOUND": "Found by a count",
-      "COUNT_MISSING": "Not found by a count"
+      "COUNT_MISSING": "Not found by a count",
+      "PICKED": "Picked",
+      "UNPICKED": "Released (order cancelled)"
     }
   },
   "lpn": {

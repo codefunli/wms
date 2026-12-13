@@ -27,6 +27,7 @@ public class SettingsService {
     public static final String OUT_ALLOW_LOT_SUBSTITUTION = "outbound.allowLotSubstitution";
     public static final String OUT_ALLOW_PARTIAL_SHIPMENT = "outbound.allowPartialShipment";
     public static final String OUT_REQUIRE_PACKAGE_WEIGHT = "outbound.requirePackageWeight";
+    public static final String OUT_SERIAL_AT_PICK = "outbound.serialAtPick";
     public static final String OUT_PACKING_LOCATION_CODE = "outbound.packingLocationCode";
     public static final String WAVE_MAX_ORDERS = "wave.maxOrders";
     public static final String COUNT_BLIND_DEFAULT = "count.blindDefault";

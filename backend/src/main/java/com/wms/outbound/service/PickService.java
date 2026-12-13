@@ -9,6 +9,7 @@ import com.wms.inventory.domain.StockStatus;
 import com.wms.inventory.domain.TxnType;
 import com.wms.inventory.service.DocRef;
 import com.wms.inventory.service.InventoryService;
+import com.wms.inventory.service.SerialService;
 import com.wms.inventory.service.StockKey;
 import com.wms.masterdata.domain.Location;
 import com.wms.masterdata.domain.Lot;
@@ -70,13 +71,15 @@ public class PickService implements TaskConfirmHandler {
     private final jakarta.persistence.EntityManager em;
 
     private final com.wms.inventory.service.CycleCountService counts;
+    private final SerialService serials;
 
     public PickService(jakarta.persistence.EntityManager em, OutboundOrderService orders, OutboundOrderLineRepository lines, ReservationRepository reservations,
                        AllocationService allocation, WaveService waves, TaskService taskService, WarehouseTaskRepository tasks,
                        InventoryService inventory, LocationRepository locations, LotRepository lots, ProductRepository products,
                        UomConversionService conversion, SettingsService settings, JdbcTemplate jdbc, Messages messages,
-                       com.wms.inventory.service.CycleCountService counts) {
+                       com.wms.inventory.service.CycleCountService counts, SerialService serials) {
         this.counts = counts;
+        this.serials = serials;
         this.orders = orders;
         this.lines = lines;
         this.reservations = reservations;
@@ -137,7 +140,7 @@ public class PickService implements TaskConfirmHandler {
         if (req.qty().compareTo(remaining) > 0) {
             throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.taskQtyExceeded", remaining, req.qty()));
         }
-        pick(o, t, r, req.qty());
+        pick(o, t, r, req.qty(), serialsFor(t, req.serials(), req.qty()));
         return t;
     }
 
@@ -151,12 +154,12 @@ public class PickService implements TaskConfirmHandler {
             throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.taskStatus", t.getTaskNo(), t.getTaskType()));
         }
         if (WaveService.BATCH_REF_TYPE.equals(t.getRefType())) {
-            return shortBatch(t, req.pickedQty());
+            return shortBatch(t, req.pickedQty(), req.serials());
         }
-        return shortOne(t, req.pickedQty());
+        return shortOne(t, req.pickedQty(), req.serials());
     }
 
-    private ShortResult shortOne(WarehouseTask t, BigDecimal found) {
+    private ShortResult shortOne(WarehouseTask t, BigDecimal found, List<String> scanned) {
         OutboundOrder o = orders.lock(t.getRefId());
         Reservation r = reservations.findById(t.getReservationId()).orElseThrow();
         BigDecimal remaining = t.getQty().subtract(t.getDoneQty());
@@ -164,7 +167,7 @@ public class PickService implements TaskConfirmHandler {
             throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.taskQtyExceeded", remaining, found));
         }
         if (found.signum() > 0) {
-            pick(o, t, r, found);
+            pick(o, t, r, found, serialsFor(t, scanned, found));
         }
         BigDecimal missing = remaining.subtract(found);
         if (missing.signum() == 0) {
@@ -240,12 +243,16 @@ public class PickService implements TaskConfirmHandler {
         if (req.qty().compareTo(remaining) > 0) {
             throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.taskQtyExceeded", remaining, req.qty()));
         }
-        pickBatch(t, req.qty());
+        pickBatch(t, req.qty(), serialsFor(t, req.serials(), req.qty()));
         return t;
     }
 
-    /** Shares qty out over the open children, most urgent order first; the parent counts it as done. */
-    private void pickBatch(WarehouseTask parent, BigDecimal qty) {
+    /**
+     * Shares qty out over the open children, most urgent order first; the parent counts it as done. Serials scanned
+     * go to the children in scan order (sorting may swap them between orders; packing settles that, design doc 8.25).
+     */
+    private void pickBatch(WarehouseTask parent, BigDecimal qty, List<SerialService.Serial> sx) {
+        int used = 0;
         List<WarehouseTask> open = openChildren(parent);
         Map<Long, OutboundOrder> locked = locked(open);
         BigDecimal left = qty;
@@ -255,7 +262,10 @@ public class PickService implements TaskConfirmHandler {
             }
             BigDecimal take = left.min(c.getQty().subtract(c.getDoneQty()));
             if (take.signum() > 0) {
-                pick(locked.get(c.getRefId()), c, reservations.findById(c.getReservationId()).orElseThrow(), take);
+                int n = sx.isEmpty() ? 0 : take.intValue();
+                pick(locked.get(c.getRefId()), c, reservations.findById(c.getReservationId()).orElseThrow(), take,
+                        sx.subList(used, used + n));
+                used += n;
                 left = left.subtract(take);
             }
         }
@@ -266,13 +276,13 @@ public class PickService implements TaskConfirmHandler {
      * Short on a batch pick: what was found goes to the most urgent orders; each order still missing goods gets
      * the normal short handling (release, hold for a count, re-allocate elsewhere). Totals are summed.
      */
-    private ShortResult shortBatch(WarehouseTask parent, BigDecimal found) {
+    private ShortResult shortBatch(WarehouseTask parent, BigDecimal found, List<String> scanned) {
         BigDecimal remaining = parent.getQty().subtract(parent.getDoneQty());
         if (found.compareTo(remaining) > 0) {
             throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.taskQtyExceeded", remaining, found));
         }
         if (found.signum() > 0) {
-            pickBatch(parent, found);
+            pickBatch(parent, found, serialsFor(parent, scanned, found));
         }
         BigDecimal missing = BigDecimal.ZERO;
         BigDecimal held = BigDecimal.ZERO;
@@ -280,7 +290,7 @@ public class PickService implements TaskConfirmHandler {
         BigDecimal shortQty = BigDecimal.ZERO;
         List<Long> newTasks = new ArrayList<>();
         for (WarehouseTask c : openChildren(parent)) {
-            ShortResult r = shortOne(c, BigDecimal.ZERO);
+            ShortResult r = shortOne(c, BigDecimal.ZERO, List.of());
             missing = missing.add(r.missingQty());
             held = held.add(r.heldQty());
             again = again.add(r.reallocatedQty());
@@ -307,8 +317,27 @@ public class PickService implements TaskConfirmHandler {
         return out;
     }
 
-    /** Moves qty from the bin to the packing location; the reservation follows the goods (split on partial picks). */
-    private void pick(OutboundOrder o, WarehouseTask t, Reservation r, BigDecimal qty) {
+    /**
+     * Serials scanned for qty units of the task's product, checked (design doc 8.25); none when the product is not
+     * serial-tracked or the warehouse does not capture serials at picking (outbound.serialAtPick).
+     */
+    private List<SerialService.Serial> serialsFor(WarehouseTask t, List<String> scanned, BigDecimal qty) {
+        Product p = products.findById(t.getProductId()).orElseThrow();
+        if (!Boolean.TRUE.equals(p.getTrackSerial()) || qty.signum() == 0
+                || !settings.flag(SettingsService.OUT_SERIAL_AT_PICK, t.getWarehouseId(), true)) {
+            return List.of();
+        }
+        return serials.forPicking(p, t.getWarehouseId(), t.getLotId(), SerialService.parse(p, scanned, qty));
+    }
+
+    /**
+     * Moves qty from the bin to the packing location; the reservation follows the goods (split on partial picks).
+     * Scanned serials become PICKED on the order line.
+     */
+    private void pick(OutboundOrder o, WarehouseTask t, Reservation r, BigDecimal qty, List<SerialService.Serial> sx) {
+        for (SerialService.Serial x : sx) {
+            serials.pick(x, t.getWarehouseId(), r.getOutboundOrderLineId(), t.getLotId(), t.getId(), t.getTaskNo());
+        }
         StockKey from = new StockKey(t.getWarehouseId(), t.getFromLocationId(), t.getProductId(), t.getLotId(), StockStatus.AVAILABLE);
         StockKey to = from.withLocation(t.getToLocationId());
         inventory.move(from, to, qty, true, TxnType.PICK, new DocRef(WaveService.REF_TYPE, o.getId(), r.getOutboundOrderLineId(), null));

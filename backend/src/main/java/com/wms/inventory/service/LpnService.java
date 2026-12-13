@@ -173,7 +173,7 @@ public class LpnService {
                 where lpn_id = ? and task_type = 'PUTAWAY' and status in ('PENDING', 'IN_PROGRESS') order by id""", l.id());
         if (!open.isEmpty()) {
             for (Map<String, Object> t : open) {
-                tasks.confirm((Long) t.get("id"), new ConfirmRequest((Long) t.get("version"), code, (BigDecimal) t.get("left_qty"), force, null, null));
+                tasks.confirm((Long) t.get("id"), new ConfirmRequest((Long) t.get("version"), code, (BigDecimal) t.get("left_qty"), force, null, null, null));
             }
         } else {
             ZoneType zone = ZoneType.valueOf((String) loc.get(0).get("zone_type"));

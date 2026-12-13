@@ -91,6 +91,7 @@ public class OutboundCancelService {
                 serials.unpackAll(p.getId(), p.getPackageNo());
                 packages.delete(p);
             }
+            serials.releasePicked(ls.stream().map(OutboundOrderLine::getId).toList(), o.getId(), o.getOrderNo());
         }
         o.setStatus(OutboundOrderStatus.CANCELLED);
         events.publishEvent(new OutboundOrderEvent(o.getId(), OutboundOrderEvent.Kind.CANCELLED));

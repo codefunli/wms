@@ -40,6 +40,8 @@ export type Task = {
   batchOrders?: number | null;
   /** Set on putaway tasks of goods received into an LPN. */
   lpnId?: number | null; lpnNo?: string | null;
+  /** Pick of a serial-tracked product while the warehouse captures serials at picking: one serial per unit. */
+  serialsRequired?: boolean;
 };
 export type Resolved = {
   productId: number; sku: string; name: string; uomId: number; uomCode: string; baseUomCode: string; factor: number;
@@ -132,7 +134,7 @@ export type ShippingPackage = {
 export type PackingView = {
   orderId: number; orderNo: string; status: string; version: number; customerName?: string; carrierName?: string;
   shipToName?: string; shipToAddress?: string; complete: boolean;
-  lines: { lineId: number; lineNo: number; productId: number; sku: string; productName: string; baseUomCode: string; orderedQty: number; pickedQty: number; packedQty: number; toPackQty: number; trackSerial: boolean }[];
+  lines: { lineId: number; lineNo: number; productId: number; sku: string; productName: string; baseUomCode: string; orderedQty: number; pickedQty: number; packedQty: number; toPackQty: number; trackSerial: boolean; pickedSerials: string[] }[];
   packages: ShippingPackage[];
 };
 

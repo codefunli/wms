@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { use, useState } from "react";
 import { feedback, ScanInput } from "@/components/scan-input";
+import { SerialCapture } from "@/components/serial-capture";
 import { api, errorText, newIdempotencyKey } from "@/lib/api";
 import type { Resolved, ShortResult, Task } from "@/lib/types";
 
@@ -13,6 +14,7 @@ import type { Resolved, ShortResult, Task } from "@/lib/types";
  * Picking on the PDA (design doc 9.6): 1 go to the bin and scan it, 2 scan the goods (each scan adds one unit,
  * or the case quantity / GS1 count), 3 confirm. The server repeats every check: bin, product, lot (FEFO), qty.
  * "Short" reports that the bin holds less than expected; the system holds the rest and re-allocates elsewhere.
+ * Serial-tracked goods (task.serialsRequired) need one serial scanned per unit picked (design doc 8.25).
  */
 export default function PdaPick({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -25,6 +27,7 @@ export default function PdaPick({ params }: { params: Promise<{ id: string }> })
   const [barcode, setBarcode] = useState<string | null>(null);
   const [lotNo, setLotNo] = useState<string | null>(null);
   const [count, setCount] = useState(0);
+  const [serials, setSerials] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [key, setKey] = useState(newIdempotencyKey);
@@ -79,11 +82,15 @@ export default function PdaPick({ params }: { params: Promise<{ id: string }> })
       const fresh = await ensureMine();
       const done = await api<Task>(`/tasks/${id}/confirm`, {
         method: "POST", idempotencyKey: key,
-        body: JSON.stringify({ version: fresh.version, scannedLocation: location, qty: count, force: false, scannedBarcode: barcode, lotNo }),
+        body: JSON.stringify({
+          version: fresh.version, scannedLocation: location, qty: count, force: false, scannedBarcode: barcode, lotNo,
+          serials: task.serialsRequired ? serials : undefined,
+        }),
       });
       feedback(true);
       setKey(newIdempotencyKey());
       setCount(0);
+      setSerials([]);
       setBarcode(null);
       qc.setQueryData(["task", task.id], done);
       await qc.invalidateQueries({ queryKey: ["tasks"] });
@@ -101,7 +108,10 @@ export default function PdaPick({ params }: { params: Promise<{ id: string }> })
     setError(null);
     try {
       const fresh = await ensureMine();
-      const r = await api<ShortResult>(`/tasks/${id}/short`, { method: "POST", body: JSON.stringify({ version: fresh.version, pickedQty: count }) });
+      const r = await api<ShortResult>(`/tasks/${id}/short`, { method: "POST", body: JSON.stringify({
+        version: fresh.version, pickedQty: count, serials: task.serialsRequired ? serials : undefined,
+      }) });
+      setSerials([]);
       setShortResult(r);
       setShortOpen(false);
       feedback(true);
@@ -128,6 +138,8 @@ export default function PdaPick({ params }: { params: Promise<{ id: string }> })
   const step = done ? 4 : !location ? 1 : 2;
   const stepClass = (n: number) => `rounded-xl bg-white p-3 shadow-sm ${step === n ? "ring-2 ring-slate-900" : ""} ${step < n ? "opacity-50" : ""}`;
   const over = count > remaining;
+  // Serial goods: as many serials as units, before confirming or reporting a shortage
+  const serialsOk = !task.serialsRequired || serials.length === count;
 
   return (
     <div className="space-y-3">
@@ -168,9 +180,10 @@ export default function PdaPick({ params }: { params: Promise<{ id: string }> })
               <input inputMode="decimal" value={count} onChange={(e) => setCount(Number(e.target.value) || 0)} className="pda-input text-center text-2xl font-bold" />
               <button onClick={() => setCount((c) => c + 1)} className="h-12 w-12 rounded-lg border border-slate-300 bg-white text-2xl">+</button>
             </div>
+            {task.serialsRequired && <SerialCapture serials={serials} needed={count} onChange={setSerials} disabled={busy} />}
             <div className="grid grid-cols-3 gap-2">
               <button onClick={() => setShortOpen(true)} className="h-14 rounded-lg border-2 border-amber-500 bg-amber-50 font-medium text-amber-900">{t("short")}</button>
-              <button disabled={busy || !(count > 0) || over} onClick={confirm} className="col-span-2 h-14 rounded-lg bg-emerald-600 text-lg font-semibold text-white disabled:opacity-50">{t("confirm")}</button>
+              <button disabled={busy || !(count > 0) || over || !serialsOk} onClick={confirm} className="col-span-2 h-14 rounded-lg bg-emerald-600 text-lg font-semibold text-white disabled:opacity-50">{t("confirm")}</button>
             </div>
           </div>
         )}
@@ -182,7 +195,7 @@ export default function PdaPick({ params }: { params: Promise<{ id: string }> })
           <p className="text-sm text-amber-800">{t("shortHint")}</p>
           <div className="grid grid-cols-2 gap-2">
             <button onClick={() => setShortOpen(false)} className="h-12 rounded-lg border border-slate-300 bg-white">{tc("cancel")}</button>
-            <button disabled={busy} onClick={reportShort} className="h-12 rounded-lg bg-amber-600 font-semibold text-white">{t("confirmShort")}</button>
+            <button disabled={busy || !serialsOk} onClick={reportShort} className="h-12 rounded-lg bg-amber-600 font-semibold text-white">{t("confirmShort")}</button>
           </div>
         </div>
       )}
