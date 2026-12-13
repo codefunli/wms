@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Phiên bản** | 0.35 |
+| **Phiên bản** | 0.36 |
 | **Cập nhật** | 12/12/2026 |
 | **Công nghệ** | Backend Spring Boot 3 (Java 21) · Frontend Next.js 15 · PostgreSQL 15+ |
 | **Trạng thái** | Đang triển khai. Đã xong: thiết kế, khung dự án, dữ liệu gốc, InventoryService, nhập kho (API và giao diện web + PDA), phân loại ABC, in nhãn GS1-128, chống gửi trùng, xuất kho (phân bổ, đợt soạn, soạn hàng, đóng gói, giao hàng; giao diện web + PDA). Tiếp theo: tồn kho, kiểm kê và điều chỉnh |
@@ -1125,7 +1125,7 @@ Index: `(serial_id)`
 | `wave_no` | varchar(30) | NOT NULL, UNIQUE |  |
 | `warehouse_id` | bigint | NOT NULL, FK → `warehouses` |  |
 | `status` | varchar(20) | NOT NULL; `default 'PLANNED'` | PLANNED, RELEASED, COMPLETED, CANCELLED |
-| `pick_method` | varchar(20) | NOT NULL; `default 'DISCRETE'` | DISCRETE, BATCH — soạn từng đơn hoặc soạn gộp rồi chia |
+| `pick_method` | varchar(20) | NOT NULL; `default 'DISCRETE'` | DISCRETE, BATCH, CLUSTER — soạn từng đơn, soạn gộp rồi chia, hoặc soạn theo cụm vào xe nhiều ngăn (mục 8.29) |
 | `released_at` | timestamptz |  |  |
 | `version` | bigint | NOT NULL; `default 0` | @Version (optimistic lock) |
 
@@ -1789,6 +1789,7 @@ Quy tắc phân quyền, khóa tài khoản và thu hồi phiên ở mục 8.19.
 | GET | `/waves/{id}` | Chi tiết đợt và tiến độ | `OUTBOUND_VIEW` | OUT-03 |
 | POST | `/waves/{id}/release` | Phát hành: **sinh tác vụ `PICK`** đã sắp theo lộ trình | `WAVE_MANAGE` | OUT-03, OUT-04 |
 | GET | `/waves/{id}/pick-list?format=pdf` | In danh sách soạn hàng; đợt soạn gộp in một dòng cho mỗi tác vụ gộp, cột đơn ghi `× n` | `OUTBOUND_VIEW` | OUT-04 |
+| GET | `/waves/{id}/cart-labels` | In nhãn ngăn xe (PDF A6, mỗi đơn một nhãn: số ngăn, số đơn và mã vạch) của đợt soạn gộp hoặc theo cụm đã phát lệnh (mục 8.29) | `OUTBOUND_VIEW` | OUT-04 |
 | GET | `/waves/{id}/sort` | Tường chia của đợt soạn gộp: mỗi đơn một ô (`slot`), số đã soạn, đã chia, còn chờ chia | `OUTBOUND_VIEW` | OUT-04 |
 | POST | `/waves/{id}/sort` | Quét một món ở trạm chia `{ barcode, qty?, lotNo? }`; trả ô (đơn) cần bỏ vào, có thể chia sang nhiều ô nếu số lượng vượt nhu cầu ô đầu | `OUTBOUND_PACK` | OUT-04 |
 | POST | `/waves/{id}/sort/{orderId}/remove` | **Lấy hàng ra khỏi ô** của đơn `{ barcode, qty? }`: trừ phần đã chia (chưa đóng gói), hàng trở lại chờ chia; trả `placements` với `qty` âm (mục 8.24) | `OUTBOUND_PACK` | OUT-06 |
@@ -2673,6 +2674,7 @@ Giá trị chung có `warehouse_id = NULL`; dòng có `warehouse_id` ghi đè ch
 | `outbound.serialAtPick` | boolean | true | Hàng có serial phải quét serial từng chiếc khi soạn; đóng gói chỉ nhận serial đã soạn cho đơn (mục 8.25) |
 | `outbound.packingLocationCode` | string | `PACK-01` | Vị trí đóng gói mặc định |
 | `wave.maxOrders` | number | 30 | Số đơn tối đa trong một đợt |
+| `wave.clusterMaxOrders` | number | 12 | Số ngăn của xe soạn theo cụm: số đơn tối đa của đợt `CLUSTER` (mục 8.29) |
 | `count.blindDefault` | boolean | true | Kiểm mù mặc định |
 | `count.freezeLocations` | boolean | false | Khóa vị trí đang kiểm |
 | `count.recountQty` | number | 0 | Ngưỡng lệch tuyệt đối để đếm lại |
@@ -3006,7 +3008,7 @@ Chứng từ đi qua đúng các service của màn hình, nên mọi quy tắc 
 | Ghi nhận | Trừ `sorted_qty`; hàng trở lại chờ chia, lần quét chia sau chỉ ô cần nó. Không chuyển tồn. Ghi audit log `SORT_REMOVE` (đợt, ô, SKU, số lượng) |
 | Màn hình | Ô số lớn màu cam "đã lấy ra khỏi ô", nhắc để hàng lại vào thùng chờ chia |
 
-Chưa có: soạn theo cụm nhiều thùng trên xe (cluster picking, chia ngay khi soạn) và đèn báo ô (put-to-light).
+Soạn theo cụm vào xe nhiều ngăn (không cần chia) ở mục 8.29. Chưa có: đèn báo ô (put-to-light).
 
 ### 8.25. Quản lý serial
 
@@ -3145,6 +3147,24 @@ Câu chữ do server soạn theo ngôn ngữ của người nhận (`users.local
 - Khóa VAPID ký mọi lần gửi (JWT ES256, RFC 8292). Server tự tạo cặp khóa lần đầu và lưu trong `push_vapid_keys`; môi trường thật nên đặt cố định qua `WMS_PUSH_VAPID_PUBLIC_KEY` / `WMS_PUSH_VAPID_PRIVATE_KEY` và `WMS_PUSH_SUBJECT` (mailto hoặc https của đơn vị vận hành). Đổi khóa thì mọi thiết bị phải bật lại.
 - **Đăng xuất gỡ thiết bị khỏi tài khoản** (máy dùng chung không nhận thông báo của người trước); trình duyệt vẫn giữ quyền, người sau bật lại không bị hỏi lần nữa. Một `endpoint` đăng ký lại bởi người khác thì chuyển sang người đó.
 - Cần trang chạy qua HTTPS (trên máy phát triển, `localhost` được coi là an toàn). iPhone/iPad chỉ nhận đẩy khi đã thêm WMS vào màn hình chính (iOS 16.4 trở lên).
+
+### 8.29. Soạn theo cụm (cluster picking)
+
+Cách soạn thứ ba của đợt soạn, `CLUSTER` (từ bản 0.36). Một người đẩy **xe nhiều ngăn**, mỗi ngăn đựng một thùng cho một đơn. Người soạn đi một vòng kệ, mỗi vị trí lấy một lần cho mọi đơn cần hàng ở đó, rồi bỏ thẳng vào ngăn của từng đơn. Hàng tới khu đóng gói đã tách sẵn theo đơn nên **không cần trạm chia** như soạn gộp (mục 8.24). Hợp với kho TMĐT có nhiều đơn nhỏ mà một người đi hết được trong một vòng.
+
+| Bước | Quy tắc |
+|---|---|
+| Tạo đợt | Như đợt thường, chọn cách soạn *Soạn theo cụm*. Số đơn không vượt số ngăn của xe `{wave.clusterMaxOrders}` (mặc định 12), vượt thì `INVALID_STATE` |
+| Phát lệnh | Như soạn gộp: mỗi đơn một ngăn `sort_slot` = 1, 2, … theo ưu tiên rồi id đơn; các lần lấy cùng vị trí, sản phẩm, lô của nhiều đơn gộp thành một tác vụ cha, mỗi đơn giữ tác vụ con; thứ tự theo lộ trình rắn bò (mục 8.6) |
+| Nhãn ngăn xe | `GET /waves/{id}/cart-labels`: PDF khổ A6, mỗi đơn một nhãn có **số ngăn chữ rất lớn**, số đơn và mã vạch Code 128 của số đơn, người nhận. Dán lên thùng ở ngăn tương ứng trước khi đi soạn. Ở bàn đóng gói, quét nhãn thùng này là mở đúng đơn |
+| Một xe, một người | Người đầu tiên nhận một tác vụ của đợt (`/tasks/next` hoặc nhận tay) **nhận luôn mọi tác vụ đang chờ của đợt**. `/tasks/next` trả tác vụ tiếp theo trên xe của mình (theo lộ trình) trước mọi tác vụ khác, và không giao cho người khác tác vụ của xe đang có người làm. Quản lý giao một tác vụ cho người khác thì cả xe chuyển theo; trả tác vụ về hàng đợi thì cả xe về |
+| Soạn | Như soạn gộp: quét vị trí, quét hàng, xác nhận tổng số; số lượng được chia cho các đơn theo ưu tiên rồi số ngăn (mục 8.24). Tác vụ trả `cartPuts` (ngăn, đơn, số cần, số đã lấy). PDA hiện trước các ngăn sẽ nhận hàng (*#2 × 3*) |
+| Bỏ vào ngăn | Soạn xong một vị trí, PDA hiện danh sách *số ngăn chữ lớn × số lượng*; người soạn bỏ hàng vào từng ngăn và quét nhãn thùng của ngăn (số đơn) hoặc gõ số ngăn. Sai ngăn thì báo lỗi; chỉ khi bỏ đủ mới qua lần soạn tiếp. Đây là bước kiểm tra trên PDA: sổ sách đã ghi hàng cho từng đơn từ lúc xác nhận soạn |
+| Báo thiếu | Như soạn gộp: số tìm thấy chia cho đơn gấp trước, phần thiếu xử lý theo từng đơn |
+| Danh sách soạn hàng | Cột đơn ghi ngăn và số lượng: `#1 ×5, #3 ×4` cho lần lấy dùng chung, `#2 PX-…` cho lần lấy của một đơn |
+| Đóng gói | Không cần chia: đơn của đợt theo cụm đóng gói như đơn soạn từng đơn. Trạm chia (`POST /waves/{id}/sort`) từ chối đợt theo cụm |
+
+Chưa có: đèn báo ngăn (put-to-light), xe có nhiều thùng cho một đơn lớn, gán mã xe cố định (hiện dùng nhãn thùng in theo đợt).
 ---
 
 ## 9. Thiết kế giao diện
@@ -4708,6 +4728,7 @@ create index ix_audit_logs_created_at_desc on audit_logs (created_at desc);
 | 0.18 | 12/12/2026 | Dữ liệu gốc: màn hình danh mục và đơn vị tính, đối tác, kho và khu, vị trí (sinh hàng loạt, khóa, in nhãn), lô hàng (tạm giữ, sửa ngày); sản phẩm thêm kích thước, ảnh, tồn tối đa, đơn vị quy đổi trên cùng hộp sửa; barcode không trùng giữa sản phẩm và đơn vị quy đổi. Nhập sản phẩm và vị trí từ Excel có chạy thử và báo lỗi từng dòng (mục 8.20, 7.4.2, 9.2) |
 | 0.19 | 12/12/2026 | Bổ sung hàng (TSK-04): kiểm tra định kỳ, sau phát hành đợt / đơn, sau mỗi lần soạn từ vị trí cố định và bấm tay; tính cả hàng đang mang tới; làm tròn theo thùng; nguồn FEFO ở khu lưu trữ; giữ hàng nguồn khi sinh tác vụ, trả lại khi hủy; báo thiếu khi kho không đủ; màn hình mức tồn và PDA 4 bước. Khóa cấu hình `replenish.intervalMinutes`, `replenish.roundToCase` (mục 8.11, 8.12, 8.13, 7.4.6, 9.2) |
 | 0.20 | 12/12/2026 | Chuyển kho (INV-04): bảng `transfer_orders`, `transfer_order_lines`; xác nhận sinh đơn xuất `TRANSFER`, giao sinh phiếu nhập `TRANSFER` theo lô thực xuất; trạng thái đang vận chuyển, hao hụt khi đóng phiếu nhập thiếu; hủy theo đơn xuất; phiếu nhập chuyển kho không hủy được; nhận hàng tự lấy lô khi phiếu nhập chỉ báo một lô. Tiền tố `CK` (mục 8.14, 8.21, 7.4.4, 9.2) |
+| 0.36 | 13/12/2026 | Soạn theo cụm (cluster picking): cách soạn `CLUSTER`, xe nhiều ngăn `{wave.clusterMaxOrders}`, một xe một người (nhận một tác vụ là nhận cả đợt), PDA hiện `cartPuts` và bắt quét nhãn ngăn khi bỏ hàng, nhãn ngăn xe A6 (`GET /waves/{id}/cart-labels`), danh sách soạn hàng ghi ngăn (mục 8.29) |
 | 0.35 | 13/12/2026 | Lấy hàng ra khỏi ô chia (`POST /waves/{id}/sort/{orderId}/remove`, nút *Lấy ra* trên tường chia, audit `SORT_REMOVE`). Đóng gói nhận serial vừa được nhả từ đơn cùng đợt đã hủy, đổi chỗ với serial đang chờ của đơn, bỏ giới hạn hủy đơn sau khi chia (mục 8.24, 8.25) |
 | 0.34 | 13/12/2026 | Xuất nguyên pallet: phân bổ ưu tiên giữ trọn pallet một mã hàng (`{outbound.fullPalletFirst}`), PDA *Lấy nguyên pallet* (`POST /tasks/{id}/pick-lpn`), bàn đóng gói *Đóng nguyên pallet* thành một kiện (`POST /outbound-orders/{id}/pallets`), pallet `SHIPPED` khi giao. Mã SSCC-18 cho LPN theo `{outbound.gs1CompanyPrefix}`, quét được ở mọi ô quét pallet; nhãn pallet A6 có GS1-128 `(00)`, nhãn giao hàng của kiện SSCC cũng vậy. Thêm `lpns.sscc`, `lpns.outbound_order_id`, `packages.lpn_id` (V21) (mục 8.13, 8.26) |
 | 0.33 | 13/12/2026 | Quét serial khi soạn hàng (`{outbound.serialAtPick}`, mặc định bật): xác nhận và báo thiếu tác vụ `PICK` nhận `serials[]`, serial chuyển `PICKED` theo dòng đơn; đóng gói chỉ nhận serial đã soạn (`SERIAL_NOT_PICKED`), đổi chỗ serial giữa các đơn cùng đợt; bỏ khỏi thùng trả về `PICKED`, hủy đơn nhả về `IN_STOCK` (`UNPICKED`). PDA soạn hàng có ô quét serial, bàn đóng gói hiện serial đã soạn (mục 8.13, 8.25) |

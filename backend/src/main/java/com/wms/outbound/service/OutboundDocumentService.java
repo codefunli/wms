@@ -130,11 +130,39 @@ public class OutboundDocumentService {
         return renderer.shippingZpl(shippingLabels(orderId, packageId), shippingCaptions());
     }
 
+    /**
+     * Tote labels of the cart slots of a released batch or cluster wave, one per order in slot order (design doc
+     * 8.29): the big slot number to find it on the cart, the order barcode to confirm a put and to open the order
+     * at the packing station.
+     */
+    public byte[] cartLabelsPdf(Wave w) {
+        List<OutboundOrder> os = orderRepo.findAll(Specs.<OutboundOrder>eq("waveId", w.getId())).stream()
+                .filter(o -> o.getSortSlot() != null).sorted(java.util.Comparator.comparing(OutboundOrder::getSortSlot)).toList();
+        if (os.isEmpty()) {
+            throw new com.wms.common.error.ApiException(com.wms.common.error.ErrorCode.INVALID_STATE,
+                    messages.get("state.waveNoSlots", w.getWaveNo()));
+        }
+        List<com.wms.common.label.LabelRenderer.CartSlotLabel> labels = new ArrayList<>();
+        for (OutboundOrder o : os) {
+            Map<String, Object> c = jdbc.queryForMap("""
+                    select count(*) as lines, coalesce(sum(ordered_qty), 0) as qty from outbound_order_lines where outbound_order_id = ?""",
+                    o.getId());
+            labels.add(new com.wms.common.label.LabelRenderer.CartSlotLabel(o.getSortSlot(), o.getOrderNo(), o.getShipToName(),
+                    messages.get("label.lines") + ": " + c.get("lines") + " · " + messages.get("label.units") + ": "
+                            + new BigDecimal(c.get("qty").toString()).stripTrailingZeros().toPlainString(), w.getWaveNo()));
+        }
+        return renderer.cartSlotPdf(labels, messages.get("label.cartSlot"));
+    }
+
     /** Pick list of a released wave in walk order (the order the tasks were created in), with a tick column. */
     public byte[] pickListPdf(Wave w) {
         List<OutboundOrder> os = orderRepo.findAll(Specs.<OutboundOrder>eq("waveId", w.getId()));
         Map<Long, String> orderNo = new HashMap<>();
         os.forEach(o -> orderNo.put(o.getId(), o.getOrderNo()));
+        // Cluster waves: the picker puts into cart slots, so the list says which slot gets how much
+        boolean cluster = w.getPickMethod() == com.wms.outbound.domain.PickMethod.CLUSTER;
+        Map<Long, Integer> slotOf = new HashMap<>();
+        os.forEach(o -> { if (o.getSortSlot() != null) slotOf.put(o.getId(), o.getSortSlot()); });
         // Batch waves: one row per batch pick (its children are not listed), plus the picks that were not grouped
         List<WarehouseTask> ts = os.isEmpty() ? List.of() : tasks.findAll(Specs.<WarehouseTask>eq("taskType", TaskType.PICK)
                 .and((r, q, cb) -> cb.or(
@@ -165,7 +193,8 @@ public class OutboundDocumentService {
             rows.add(List.of(String.valueOf(n++), loc.getCode(), p.getSku(), p.getName(), lot == null ? "" : lot.getLotNo(),
                     lot == null || lot.getExpiryDate() == null ? "" : lot.getExpiryDate().format(df),
                     left.stripTrailingZeros().toPlainString() + " " + uom,
-                    batchOrders.containsKey(t.getId()) ? "× " + batchOrders.get(t.getId()) : orderNo.get(t.getRefId()), t.getTaskNo(), ""));
+                    cluster ? slots(t, slotOf, orderNo) : batchOrders.containsKey(t.getId()) ? "× " + batchOrders.get(t.getId())
+                            : orderNo.get(t.getRefId()), t.getTaskNo(), ""));
         }
         String subtitle = warehouses.findById(w.getWarehouseId()).map(x -> x.getCode()).orElse("") + " · "
                 + messages.get("label.orders") + ": " + os.size() + " · " + messages.get("label.lines") + ": " + rows.size();
@@ -174,6 +203,18 @@ public class OutboundDocumentService {
                 messages.get("label.task"), "OK");
         return renderer.tablePdf(messages.get("label.pickList") + " " + w.getWaveNo(), subtitle, w.getWaveNo(), header,
                 new float[] {3, 9, 9, 22, 9, 9, 9, 12, 12, 3}, rows);
+    }
+
+    /** Cluster pick list cell: "#slot order" for one order, "#slot ×qty, …" for a pick shared by several orders. */
+    private String slots(WarehouseTask t, Map<Long, Integer> slotOf, Map<Long, String> orderNo) {
+        if (!WaveService.BATCH_REF_TYPE.equals(t.getRefType())) {
+            return "#" + slotOf.get(t.getRefId()) + " " + orderNo.get(t.getRefId());
+        }
+        return tasks.findAll(Specs.<WarehouseTask>eq("parentTaskId", t.getId())
+                        .and((r, q, cb) -> cb.notEqual(r.get("status"), WarehouseTaskStatus.CANCELLED))).stream()
+                .sorted(java.util.Comparator.comparing(c -> slotOf.getOrDefault(c.getRefId(), 0)))
+                .map(c -> "#" + slotOf.get(c.getRefId()) + " ×" + c.getQty().stripTrailingZeros().toPlainString())
+                .collect(java.util.stream.Collectors.joining(", "));
     }
 
     /**

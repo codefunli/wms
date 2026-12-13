@@ -249,6 +249,7 @@ Quy tắc phân quyền, khóa tài khoản và thu hồi phiên ở mục 8.19.
 | GET | `/waves/{id}` | Chi tiết đợt và tiến độ | `OUTBOUND_VIEW` | OUT-03 |
 | POST | `/waves/{id}/release` | Phát hành: **sinh tác vụ `PICK`** đã sắp theo lộ trình | `WAVE_MANAGE` | OUT-03, OUT-04 |
 | GET | `/waves/{id}/pick-list?format=pdf` | In danh sách soạn hàng; đợt soạn gộp in một dòng cho mỗi tác vụ gộp, cột đơn ghi `× n` | `OUTBOUND_VIEW` | OUT-04 |
+| GET | `/waves/{id}/cart-labels` | In nhãn ngăn xe (PDF A6, mỗi đơn một nhãn: số ngăn, số đơn và mã vạch) của đợt soạn gộp hoặc theo cụm đã phát lệnh (mục 8.29) | `OUTBOUND_VIEW` | OUT-04 |
 | GET | `/waves/{id}/sort` | Tường chia của đợt soạn gộp: mỗi đơn một ô (`slot`), số đã soạn, đã chia, còn chờ chia | `OUTBOUND_VIEW` | OUT-04 |
 | POST | `/waves/{id}/sort` | Quét một món ở trạm chia `{ barcode, qty?, lotNo? }`; trả ô (đơn) cần bỏ vào, có thể chia sang nhiều ô nếu số lượng vượt nhu cầu ô đầu | `OUTBOUND_PACK` | OUT-04 |
 | POST | `/waves/{id}/sort/{orderId}/remove` | **Lấy hàng ra khỏi ô** của đơn `{ barcode, qty? }`: trừ phần đã chia (chưa đóng gói), hàng trở lại chờ chia; trả `placements` với `qty` âm (mục 8.24) | `OUTBOUND_PACK` | OUT-06 |

@@ -291,7 +291,7 @@
     "askShip": "Ship {n} carton(s)? Stock will be issued.",
     "shippedNotice": "Shipped; the orders are now in status Shipped.",
     "pickMethod": "Pick method",
-    "pickMethodHint": "Discrete: one trip per order. Batch: pick once for all orders at the same bin, then sort into each order's slot at packing.",
+    "pickMethodHint": "Discrete: one trip per order. Batch: pick once for all orders at the same bin, then sort into each order's slot at packing. Cluster: one picker pushes a cart with one slot per order, picks each bin once and puts straight into the slots.",
     "sortStation": "Sort station",
     "toSort": "Left to sort",
     "sortHint": "Scan each item from the batch tote; the screen shows the slot (order) it goes to. A slot turns green when its order is fully picked and sorted, ready to pack.",
@@ -315,7 +315,8 @@
     "takeOutHint": "Taking goods out of slot {slot} ({order}): scan each item taken out. Packed goods cannot be taken out.",
     "scanTakeOut": "Scan item taken out of the slot",
     "takenOutOf": "Taken out of slot",
-    "sortAgain": "Put it back in the tote and sort it again"
+    "sortAgain": "Put it back in the tote and sort it again",
+    "cartLabels": "Cart slot labels"
   },
   "qc": {
     "pass": "Pass",
@@ -506,7 +507,12 @@
     "wholePallet": "Pick whole pallet",
     "palletHint": "Scan the pallet label in this bin. A pallet is picked whole only when it holds just what the order needs here; split it first otherwise.",
     "scanPallet": "Scan pallet label (LPN or SSCC)",
-    "palletPicked": "Pallet {lpn} picked whole ({n} tasks); take the whole pallet to packing."
+    "palletPicked": "Pallet {lpn} picked whole ({n} tasks); take the whole pallet to packing.",
+    "clusterPick": "Cluster pick · goes into {n} cart slots",
+    "stepPut": "Put into cart slots",
+    "scanSlot": "Scan the slot tote label (or type the slot number)",
+    "wrongSlot": "{code} is not a slot waiting for this pick",
+    "putDone": "Everything is in the cart. When the whole cart is picked, take it to packing."
   },
   "strategy": {
     "title": "Warehouse strategies",

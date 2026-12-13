@@ -32,6 +32,7 @@ public class SettingsService {
     public static final String GS1_COMPANY_PREFIX = "outbound.gs1CompanyPrefix";
     public static final String OUT_PACKING_LOCATION_CODE = "outbound.packingLocationCode";
     public static final String WAVE_MAX_ORDERS = "wave.maxOrders";
+    public static final String CLUSTER_MAX_ORDERS = "wave.clusterMaxOrders";
     public static final String COUNT_BLIND_DEFAULT = "count.blindDefault";
     public static final String COUNT_FREEZE_LOCATIONS = "count.freezeLocations";
     public static final String COUNT_RECOUNT_QTY = "count.recountQty";

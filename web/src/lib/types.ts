@@ -38,6 +38,8 @@ export type Task = {
   parentTaskId?: number | null;
   /** Set on a batch pick: how many orders it serves. */
   batchOrders?: number | null;
+  /** Cluster picking: which cart slot (order) gets how much of this pick; doneQty is what went in. */
+  cartPuts?: { slot: number; orderId: number; orderNo: string; qty: number; doneQty: number }[] | null;
   /** Set on putaway tasks of goods received into an LPN. */
   lpnId?: number | null; lpnNo?: string | null;
   /** Pick of a serial-tracked product while the warehouse captures serials at picking: one serial per unit. */
@@ -107,7 +109,7 @@ export type AllocationResult = {
 export type BulkAllocationItem = { orderId: number; orderNo: string; ok: boolean; fullyAllocated?: boolean; errorCode?: string; errorMessage?: string };
 
 export type Wave = {
-  id: number; waveNo: string; warehouseId: number; status: string; pickMethod: "DISCRETE" | "BATCH"; version: number;
+  id: number; waveNo: string; warehouseId: number; status: string; pickMethod: "DISCRETE" | "BATCH" | "CLUSTER"; version: number;
   releasedAt?: string; createdAt: string; orderCount: number; taskCount: number; tasksDone: number; orders: OutboundSummary[];
 };
 

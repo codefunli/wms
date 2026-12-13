@@ -63,8 +63,21 @@ public class TaskViews {
                     lpnNos.getOrDefault(t.getLpnId(), none)[0],
                     t.getTaskType() == com.wms.task.domain.TaskType.PICK && "true".equals(p[3])
                             && serialAtPick.computeIfAbsent(t.getWarehouseId(),
-                                    w -> settings.flag(com.wms.system.service.SettingsService.OUT_SERIAL_AT_PICK, w, true)));
+                                    w -> settings.flag(com.wms.system.service.SettingsService.OUT_SERIAL_AT_PICK, w, true)),
+                    cartPuts(t));
         }).toList();
+    }
+
+    /** Slots of a pick in a CLUSTER wave: its order's, or those of the orders of a batch pick; null otherwise. */
+    private List<TaskDtos.CartPut> cartPuts(WarehouseTask t) {
+        if (com.wms.task.service.TaskCarts.clusterWave(jdbc, t) == null) {
+            return null;
+        }
+        return jdbc.query("""
+                select o.sort_slot, o.id, o.order_no, c.qty, c.done_qty from tasks c join outbound_orders o on o.id = c.ref_id
+                where c.ref_type = 'OUTBOUND_ORDER' and c.status <> 'CANCELLED' and (c.parent_task_id = ? or (c.id = ? and c.parent_task_id is null))
+                order by o.sort_slot, c.id""", (rs, i) -> new TaskDtos.CartPut((Integer) rs.getObject(1), rs.getLong(2), rs.getString(3),
+                rs.getBigDecimal(4), rs.getBigDecimal(5)), t.getId(), t.getId());
     }
 
     private Map<Long, String[]> lookup(java.util.stream.Stream<Long> ids, String sql, int columns) {

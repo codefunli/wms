@@ -104,7 +104,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </tr>
 </thead><tbody><tr>
 <td><strong>Phiên bản</strong></td>
-<td>0.35</td>
+<td>0.36</td>
 </tr>
 <tr>
 <td><strong>Cập nhật</strong></td>
@@ -2160,6 +2160,13 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </tr>
 <tr>
 <td>GET</td>
+<td><code>/waves/{id}/cart-labels</code></td>
+<td>In nhãn ngăn xe (PDF A6, mỗi đơn một nhãn: số ngăn, số đơn và mã vạch) của đợt soạn gộp hoặc theo cụm đã phát lệnh (mục 8.29)</td>
+<td><code>OUTBOUND_VIEW</code></td>
+<td>OUT-04</td>
+</tr>
+<tr>
+<td>GET</td>
 <td><code>/waves/{id}/sort</code></td>
 <td>Tường chia của đợt soạn gộp: mỗi đơn một ô (<code>slot</code>), số đã soạn, đã chia, còn chờ chia</td>
 <td><code>OUTBOUND_VIEW</code></td>
@@ -4064,6 +4071,12 @@ HAVING b.qty_reserved &lt;&gt; COALESCE(SUM(r.qty), 0);</code></pre>
 <td>Số đơn tối đa trong một đợt</td>
 </tr>
 <tr>
+<td><code>wave.clusterMaxOrders</code></td>
+<td>number</td>
+<td>12</td>
+<td>Số ngăn của xe soạn theo cụm: số đơn tối đa của đợt <code>CLUSTER</code> (mục 8.29)</td>
+</tr>
+<tr>
 <td><code>count.blindDefault</code></td>
 <td>boolean</td>
 <td>true</td>
@@ -4678,7 +4691,7 @@ RETURNING last_value;</code></pre>
 <td>Ô số lớn màu cam &quot;đã lấy ra khỏi ô&quot;, nhắc để hàng lại vào thùng chờ chia</td>
 </tr>
 </tbody></table></div>
-<p>Chưa có: soạn theo cụm nhiều thùng trên xe (cluster picking, chia ngay khi soạn) và đèn báo ô (put-to-light).</p>
+<p>Soạn theo cụm vào xe nhiều ngăn (không cần chia) ở mục 8.29. Chưa có: đèn báo ô (put-to-light).</p>
 <h3 id="825-quan-ly-serial">8.25. Quản lý serial</h3>
 <p>Sản phẩm bật <code>track_serial</code> (điện thoại, laptop, đồ điện máy có bảo hành) được theo dõi <strong>từng đơn vị</strong> bằng số serial. Serial được ghi nhận ở những chỗ hàng vào hoặc ra khỏi kho: nhận hàng, đóng gói (và giao đi), khách trả hàng. Di chuyển trong kho (cất hàng, chuyển vị trí, soạn hàng) không theo dõi theo serial: tồn kho vẫn tính theo vị trí, sản phẩm, lô như mục 8.1.</p>
 <p><strong>Nhập serial:</strong></p>
@@ -4953,6 +4966,50 @@ RETURNING last_value;</code></pre>
 <li><strong>Đăng xuất gỡ thiết bị khỏi tài khoản</strong> (máy dùng chung không nhận thông báo của người trước); trình duyệt vẫn giữ quyền, người sau bật lại không bị hỏi lần nữa. Một <code>endpoint</code> đăng ký lại bởi người khác thì chuyển sang người đó.</li>
 <li>Cần trang chạy qua HTTPS (trên máy phát triển, <code>localhost</code> được coi là an toàn). iPhone/iPad chỉ nhận đẩy khi đã thêm WMS vào màn hình chính (iOS 16.4 trở lên).</li>
 </ul>
+<h3 id="829-soan-theo-cum-cluster-picking">8.29. Soạn theo cụm (cluster picking)</h3>
+<p>Cách soạn thứ ba của đợt soạn, <code>CLUSTER</code> (từ bản 0.36). Một người đẩy <strong>xe nhiều ngăn</strong>, mỗi ngăn đựng một thùng cho một đơn. Người soạn đi một vòng kệ, mỗi vị trí lấy một lần cho mọi đơn cần hàng ở đó, rồi bỏ thẳng vào ngăn của từng đơn. Hàng tới khu đóng gói đã tách sẵn theo đơn nên <strong>không cần trạm chia</strong> như soạn gộp (mục 8.24). Hợp với kho TMĐT có nhiều đơn nhỏ mà một người đi hết được trong một vòng.</p>
+<div class="tw"><table class="stack"><thead><tr>
+<th>Bước</th>
+<th>Quy tắc</th>
+</tr>
+</thead><tbody><tr>
+<td>Tạo đợt</td>
+<td>Như đợt thường, chọn cách soạn <em>Soạn theo cụm</em>. Số đơn không vượt số ngăn của xe <code>{wave.clusterMaxOrders}</code> (mặc định 12), vượt thì <code>INVALID_STATE</code></td>
+</tr>
+<tr>
+<td>Phát lệnh</td>
+<td>Như soạn gộp: mỗi đơn một ngăn <code>sort_slot</code> = 1, 2, … theo ưu tiên rồi id đơn; các lần lấy cùng vị trí, sản phẩm, lô của nhiều đơn gộp thành một tác vụ cha, mỗi đơn giữ tác vụ con; thứ tự theo lộ trình rắn bò (mục 8.6)</td>
+</tr>
+<tr>
+<td>Nhãn ngăn xe</td>
+<td><code>GET /waves/{id}/cart-labels</code>: PDF khổ A6, mỗi đơn một nhãn có <strong>số ngăn chữ rất lớn</strong>, số đơn và mã vạch Code 128 của số đơn, người nhận. Dán lên thùng ở ngăn tương ứng trước khi đi soạn. Ở bàn đóng gói, quét nhãn thùng này là mở đúng đơn</td>
+</tr>
+<tr>
+<td>Một xe, một người</td>
+<td>Người đầu tiên nhận một tác vụ của đợt (<code>/tasks/next</code> hoặc nhận tay) <strong>nhận luôn mọi tác vụ đang chờ của đợt</strong>. <code>/tasks/next</code> trả tác vụ tiếp theo trên xe của mình (theo lộ trình) trước mọi tác vụ khác, và không giao cho người khác tác vụ của xe đang có người làm. Quản lý giao một tác vụ cho người khác thì cả xe chuyển theo; trả tác vụ về hàng đợi thì cả xe về</td>
+</tr>
+<tr>
+<td>Soạn</td>
+<td>Như soạn gộp: quét vị trí, quét hàng, xác nhận tổng số; số lượng được chia cho các đơn theo ưu tiên rồi số ngăn (mục 8.24). Tác vụ trả <code>cartPuts</code> (ngăn, đơn, số cần, số đã lấy). PDA hiện trước các ngăn sẽ nhận hàng (<em>#2 × 3</em>)</td>
+</tr>
+<tr>
+<td>Bỏ vào ngăn</td>
+<td>Soạn xong một vị trí, PDA hiện danh sách <em>số ngăn chữ lớn × số lượng</em>; người soạn bỏ hàng vào từng ngăn và quét nhãn thùng của ngăn (số đơn) hoặc gõ số ngăn. Sai ngăn thì báo lỗi; chỉ khi bỏ đủ mới qua lần soạn tiếp. Đây là bước kiểm tra trên PDA: sổ sách đã ghi hàng cho từng đơn từ lúc xác nhận soạn</td>
+</tr>
+<tr>
+<td>Báo thiếu</td>
+<td>Như soạn gộp: số tìm thấy chia cho đơn gấp trước, phần thiếu xử lý theo từng đơn</td>
+</tr>
+<tr>
+<td>Danh sách soạn hàng</td>
+<td>Cột đơn ghi ngăn và số lượng: <code>#1 ×5, #3 ×4</code> cho lần lấy dùng chung, <code>#2 PX-…</code> cho lần lấy của một đơn</td>
+</tr>
+<tr>
+<td>Đóng gói</td>
+<td>Không cần chia: đơn của đợt theo cụm đóng gói như đơn soạn từng đơn. Trạm chia (<code>POST /waves/{id}/sort</code>) từ chối đợt theo cụm</td>
+</tr>
+</tbody></table></div>
+<p>Chưa có: đèn báo ngăn (put-to-light), xe có nhiều thùng cho một đơn lớn, gán mã xe cố định (hiện dùng nhãn thùng in theo đợt).</p>
 
 <h2 id="9-thiet-ke-giao-dien">9. Thiết kế giao diện</h2>
 <h3 id="91-nguyen-tac">9.1. Nguyên tắc</h3>
@@ -5789,6 +5846,11 @@ RETURNING last_value;</code></pre>
 <td>Chuyển kho (INV-04): bảng <code>transfer_orders</code>, <code>transfer_order_lines</code>; xác nhận sinh đơn xuất <code>TRANSFER</code>, giao sinh phiếu nhập <code>TRANSFER</code> theo lô thực xuất; trạng thái đang vận chuyển, hao hụt khi đóng phiếu nhập thiếu; hủy theo đơn xuất; phiếu nhập chuyển kho không hủy được; nhận hàng tự lấy lô khi phiếu nhập chỉ báo một lô. Tiền tố <code>CK</code> (mục 8.14, 8.21, 7.4.4, 9.2)</td>
 </tr>
 <tr>
+<td>0.36</td>
+<td>13/12/2026</td>
+<td>Soạn theo cụm (cluster picking): cách soạn <code>CLUSTER</code>, xe nhiều ngăn <code>{wave.clusterMaxOrders}</code>, một xe một người (nhận một tác vụ là nhận cả đợt), PDA hiện <code>cartPuts</code> và bắt quét nhãn ngăn khi bỏ hàng, nhãn ngăn xe A6 (<code>GET /waves/{id}/cart-labels</code>), danh sách soạn hàng ghi ngăn (mục 8.29)</td>
+</tr>
+<tr>
 <td>0.35</td>
 <td>13/12/2026</td>
 <td>Lấy hàng ra khỏi ô chia (<code>POST /waves/{id}/sort/{orderId}/remove</code>, nút <em>Lấy ra</em> trên tường chia, audit <code>SORT_REMOVE</code>). Đóng gói nhận serial vừa được nhả từ đơn cùng đợt đã hủy, đổi chỗ với serial đang chờ của đơn, bỏ giới hạn hủy đơn sau khi chia (mục 8.24, 8.25)</td>
@@ -6228,7 +6290,7 @@ t('waves','out','Đợt soạn hàng gom nhiều đơn.',`
 wave_no|varchar(30)|NN UQ|
 warehouse_id|bigint|NN FK:warehouses|
 status|varchar(20)|NN|PLANNED, RELEASED, COMPLETED, CANCELLED|default 'PLANNED'
-pick_method|varchar(20)|NN|DISCRETE, BATCH — soạn từng đơn hoặc soạn gộp rồi chia|default 'DISCRETE'
+pick_method|varchar(20)|NN|DISCRETE, BATCH, CLUSTER — soạn từng đơn, soạn gộp rồi chia, hoặc soạn theo cụm vào xe nhiều ngăn (mục 8.29)|default 'DISCRETE'
 released_at|timestamptz||
 version|bigint|NN|@Version (optimistic lock)|default 0`);
 t('outbound_orders','out','Đơn xuất kho (SO).',`
@@ -6457,7 +6519,7 @@ for(const x of T)for(const c of x.c){const d=fkOf(c);if(!d||d===x.n)continue;con
 const nFk=T.reduce((a,x)=>a+x.c.filter(c=>fkOf(c)).length,0);
 const esc=s=>String(s).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const aid=n=>'t-'+n.replace(/_/g,'-');
-document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.35</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>195</b>dòng endpoint</span>`;
+document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.36</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>196</b>dòng endpoint</span>`;
 
 /* ---------- diagram ---------- */
 const CW=240,BW=190,BH=30,GAP=12,X0=20,Y0=58;const pos={};

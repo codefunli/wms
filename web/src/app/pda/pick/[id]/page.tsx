@@ -15,6 +15,8 @@ import type { Resolved, ShortResult, Task } from "@/lib/types";
  * or the case quantity / GS1 count), 3 confirm. The server repeats every check: bin, product, lot (FEFO), qty.
  * "Short" reports that the bin holds less than expected; the system holds the rest and re-allocates elsewhere.
  * Serial-tracked goods (task.serialsRequired) need one serial scanned per unit picked (design doc 8.25).
+ * Cluster picking (design doc 8.29): the task lists the cart slots of its orders; once picked, the PDA asks to
+ * scan each slot's tote label (the order barcode, or the slot number) as the goods go in.
  * "Whole pallet" picks a pallet in the bin with one scan of its label when it holds only what the order needs
  * here (design doc 8.26); the pallet goes to the packing area as it is.
  */
@@ -37,6 +39,7 @@ export default function PdaPick({ params }: { params: Promise<{ id: string }> })
   const [shortResult, setShortResult] = useState<ShortResult | null>(null);
   const [palletMode, setPalletMode] = useState(false);
   const [palletDone, setPalletDone] = useState<string | null>(null);
+  const [putDone, setPutDone] = useState<number[]>([]);
 
   const { data: task } = useQuery({ queryKey: ["task", Number(id)], queryFn: () => api<Task>(`/tasks/${id}`) });
   const remaining = task ? task.qty - task.doneQty : 0;
@@ -158,6 +161,20 @@ export default function PdaPick({ params }: { params: Promise<{ id: string }> })
     }
   }
 
+  /** Cluster picking: a tote label (order number) or a slot number confirms the put into that slot. */
+  function scanSlot(code: string) {
+    const c = code.trim().toUpperCase();
+    const p = (task?.cartPuts ?? []).find((x) => x.doneQty > 0 && !putDone.includes(x.orderId)
+      && (x.orderNo.toUpperCase() === c || String(x.slot) === c.replace(/^0+/, "")));
+    if (!p) {
+      bad(t("wrongSlot", { code }));
+      return;
+    }
+    setError(null);
+    feedback(true);
+    setPutDone((d) => [...d, p.orderId]);
+  }
+
   if (!task) return <p className="p-4 text-slate-400">{tc("loading")}</p>;
   const done = task.status === "DONE";
   const step = done ? 4 : !location ? 1 : 2;
@@ -165,6 +182,8 @@ export default function PdaPick({ params }: { params: Promise<{ id: string }> })
   const over = count > remaining;
   // Serial goods: as many serials as units, before confirming or reporting a shortage
   const serialsOk = !task.serialsRequired || serials.length === count;
+  const puts = task.cartPuts ?? null;
+  const toPut = done && puts ? puts.filter((p) => p.doneQty > 0 && !putDone.includes(p.orderId)) : [];
 
   return (
     <div className="space-y-3">
@@ -173,7 +192,8 @@ export default function PdaPick({ params }: { params: Promise<{ id: string }> })
         <div>
           <div className="font-semibold">{t("pickTitle")}</div>
           <div className="text-sm text-slate-500">{task.taskNo}</div>
-          {task.batchOrders ? <div className="text-sm font-medium text-violet-700">{t("batchPick", { n: task.batchOrders })}</div> : null}
+          {puts ? <div className="text-sm font-medium text-sky-700">{t("clusterPick", { n: puts.length })}</div>
+            : task.batchOrders ? <div className="text-sm font-medium text-violet-700">{t("batchPick", { n: task.batchOrders })}</div> : null}
         </div>
       </div>
 
@@ -197,6 +217,13 @@ export default function PdaPick({ params }: { params: Promise<{ id: string }> })
           <span className="text-base">{task.uomCode}</span>
         </div>
         {lotNo && lotNo !== task.lotNo && !done && <p className="text-center text-sm text-amber-700">{t("otherLot", { lot: lotNo })}</p>}
+        {puts && !done && (
+          <div className="mt-2 flex flex-wrap gap-1.5 text-sm">
+            {puts.map((p) => (
+              <span key={p.orderId} className="rounded-md bg-sky-50 px-2 py-1 text-sky-900"><b>#{p.slot}</b> × {format.number(p.qty - p.doneQty, "qty")}</span>
+            ))}
+          </div>
+        )}
         {step === 2 && (
           <div className="mt-2 space-y-2">
             {palletMode ? (
@@ -213,7 +240,7 @@ export default function PdaPick({ params }: { params: Promise<{ id: string }> })
               <input inputMode="decimal" value={count} onChange={(e) => setCount(Number(e.target.value) || 0)} className="pda-input text-center text-2xl font-bold" />
               <button onClick={() => setCount((c) => c + 1)} className="h-12 w-12 rounded-lg border border-slate-300 bg-white text-2xl">+</button>
             </div>
-            {!palletMode && !task.batchOrders && count === 0 && (
+            {!palletMode && !task.batchOrders && !puts && count === 0 && (
               <button onClick={() => { setError(null); setPalletMode(true); }} className="h-11 w-full rounded-lg border-2 border-violet-400 bg-white font-medium text-violet-800">
                 ▦ {t("wholePallet")}
               </button>
@@ -246,9 +273,31 @@ export default function PdaPick({ params }: { params: Promise<{ id: string }> })
         </div>
       )}
 
-      {done && (
+      {done && puts && (
+        <div className={`space-y-2 rounded-xl bg-white p-3 shadow-sm ${toPut.length ? "ring-2 ring-sky-600" : ""}`}>
+          <div className="text-xs font-semibold uppercase text-slate-500">3 · {t("stepPut")} {toPut.length === 0 && <span className="text-emerald-600">✓</span>}</div>
+          <ul className="space-y-1">
+            {puts.filter((p) => p.doneQty > 0).map((p) => {
+              const ok = putDone.includes(p.orderId);
+              return (
+                <li key={p.orderId} className={`flex items-center gap-3 rounded-lg px-2 py-1 ${ok ? "bg-emerald-50 text-emerald-800" : "bg-sky-50"}`}>
+                  <span className="w-14 text-center text-4xl font-bold tabular-nums">{p.slot}</span>
+                  <span className="flex-1">
+                    <span className="text-lg font-semibold tabular-nums">× {format.number(p.doneQty, "qty")}</span>
+                    <span className="block font-mono text-xs text-slate-500">{p.orderNo}</span>
+                  </span>
+                  {ok && <span className="text-xl">✓</span>}
+                </li>
+              );
+            })}
+          </ul>
+          {toPut.length > 0 && <ScanInput onScan={scanSlot} placeholder={`▮▮▮  ${t("scanSlot")}`} state={error ? "error" : "idle"} />}
+        </div>
+      )}
+
+      {done && toPut.length === 0 && (
         <div className="space-y-2 rounded-xl bg-emerald-50 p-4">
-          <p className="font-semibold text-emerald-800">✓ {t("pickDone", { code: task.toLocationCode ?? "" })}</p>
+          <p className="font-semibold text-emerald-800">✓ {puts ? t("putDone") : t("pickDone", { code: task.toLocationCode ?? "" })}</p>
           {palletDone && <p className="text-sm text-emerald-800">{palletDone}</p>}
           <button onClick={nextTask} className="h-14 w-full rounded-xl bg-emerald-600 text-lg font-semibold text-white">{t("nextPick")}</button>
           <Link href="/pda" className="flex h-12 w-full items-center justify-center rounded-xl border border-slate-300 bg-white font-medium">{t("home")}</Link>

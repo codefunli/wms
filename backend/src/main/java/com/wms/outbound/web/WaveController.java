@@ -93,6 +93,16 @@ public class WaveController {
         return tx.run(() -> sorting.unsort(id, orderId, body));
     }
 
+    /** Tote labels of the cart slots (one per order) of a released batch or cluster wave (design doc 8.29). */
+    @GetMapping("/{id}/cart-labels")
+    @PreAuthorize("hasAuthority('OUTBOUND_VIEW')")
+    public ResponseEntity<byte[]> cartLabels(@PathVariable Long id) {
+        var w = waves.get(id);
+        return ResponseEntity.ok().contentType(MediaType.APPLICATION_PDF)
+                .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + w.getWaveNo() + "-cart.pdf\"")
+                .body(documents.cartLabelsPdf(w));
+    }
+
     @GetMapping("/{id}/pick-list")
     @PreAuthorize("hasAuthority('OUTBOUND_VIEW')")
     public ResponseEntity<byte[]> pickList(@PathVariable Long id) {

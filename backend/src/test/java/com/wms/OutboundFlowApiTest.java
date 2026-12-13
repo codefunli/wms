@@ -340,6 +340,80 @@ class OutboundFlowApiTest {
     }
 
     @Test
+    void clusterWaveIsPickedOnOneCartIntoOrderSlots() throws Exception {
+        String eanA = ean13("8930103" + String.format("%05d", Math.abs(n.hashCode()) % 100000));
+        String eanB = ean13("8930104" + String.format("%05d", Math.abs(n.hashCode()) % 100000));
+        long a = product("CA", false, false, eanA);
+        long b = product("CB", false, false, eanB);
+        stock(pickBin, a, null, 12);
+        stock(storageBin, b, null, 10);
+        long o1 = allocated(Map.of(a, 5));
+        long o2 = allocated(Map.of(a, 3, b, 2));
+        long o3 = allocated(Map.of(a, 4));
+
+        // The cart has as many slots as the setting says
+        jdbc.update("insert into settings (setting_key, warehouse_id, value) values ('wave.clusterMaxOrders', ?, '2'::jsonb)", wh);
+        call(post("/api/v1/waves"), Map.of("warehouseId", wh, "orderIds", List.of(o1, o2, o3), "pickMethod", "CLUSTER"))
+                .andExpect(jsonPath("$.code").value("INVALID_STATE"));
+        jdbc.update("delete from settings where setting_key = 'wave.clusterMaxOrders' and warehouse_id = ?", wh);
+        long wave = body(call(post("/api/v1/waves"), Map.of("warehouseId", wh, "orderIds", List.of(o1, o2, o3), "pickMethod", "CLUSTER"))
+                .andExpect(status().isCreated())).get("id").asLong();
+        JsonNode rel = body(call(post("/api/v1/waves/" + wave + "/release"), null).andExpect(status().isOk()));
+        assertThat(rel.get("tasksCreated").asInt()).isEqualTo(2);
+        long parent = jdbc.queryForObject("select id from tasks where ref_type = 'WAVE' and ref_id = ?", Long.class, wave);
+        long taskB = jdbc.queryForObject("select id from tasks where ref_type = 'OUTBOUND_ORDER' and ref_id = ? and product_id = ?",
+                Long.class, o2, b);
+
+        // ---- one cart, one picker: taking the first pick takes the whole wave
+        JsonNode first = body(call(post("/api/v1/tasks/next").param("warehouseId", String.valueOf(wh)).param("taskType", "PICK"), null)
+                .andExpect(status().isOk()));
+        assertThat(first.get("id").asLong()).isEqualTo(parent);
+        assertThat(jdbc.queryForObject("select assigned_to from tasks where id = ?", Long.class, taskB)).isEqualTo(data.adminId());
+        JsonNode puts = first.get("cartPuts");
+        assertThat(puts.findValues("slot")).extracting(JsonNode::asInt).containsExactly(1, 2, 3);
+        assertThat(puts.findValues("qty")).extracting(JsonNode::decimalValue).usingElementComparator(BigDecimal::compareTo)
+                .containsExactly(new BigDecimal("5"), new BigDecimal("3"), new BigDecimal("4"));
+        // A manager moves the cart to someone else, then back
+        long other = jdbc.queryForObject("""
+                insert into users (username, password_hash, full_name) values (?, 'x', 'Người soạn khác') returning id""", Long.class,
+                "picker-" + n.toLowerCase());
+        long v = body(call(get("/api/v1/tasks/" + parent), null)).get("version").asLong();
+        call(post("/api/v1/tasks/" + parent + "/assign"), Map.of("userId", other, "version", v)).andExpect(status().isOk());
+        assertThat(jdbc.queryForObject("select assigned_to from tasks where id = ?", Long.class, taskB)).isEqualTo(other);
+        // Nobody else is handed a task of that cart
+        call(post("/api/v1/tasks/next").param("warehouseId", String.valueOf(wh)).param("taskType", "PICK"), null)
+                .andExpect(status().isNoContent());
+        v = body(call(get("/api/v1/tasks/" + parent), null)).get("version").asLong();
+        call(post("/api/v1/tasks/" + parent + "/assign"), Map.of("userId", data.adminId(), "version", v)).andExpect(status().isOk());
+
+        // ---- picking puts straight into the slots: no sort station
+        confirm(parent, "P-" + n, eanA, null, 12).andExpect(status().isOk());
+        JsonNode done = body(call(get("/api/v1/tasks/" + parent), null));
+        assertThat(done.get("cartPuts").findValues("doneQty")).extracting(JsonNode::decimalValue).usingElementComparator(BigDecimal::compareTo)
+                .containsExactly(new BigDecimal("5"), new BigDecimal("3"), new BigDecimal("4"));
+        JsonNode next = body(call(post("/api/v1/tasks/next").param("warehouseId", String.valueOf(wh)).param("taskType", "PICK"), null)
+                .andExpect(status().isOk()));
+        assertThat(next.get("id").asLong()).isEqualTo(taskB);
+        assertThat(next.get("cartPuts").get(0).get("slot").asInt()).isEqualTo(2);
+        confirm(taskB, "S-" + n, eanB, null, 2).andExpect(status().isOk());
+        assertThat(orderStatus(o2)).isEqualTo("PICKED");
+        call(get("/api/v1/waves/" + wave + "/sort"), null).andExpect(status().isOk());
+        call(post("/api/v1/waves/" + wave + "/sort"), Map.of("barcode", eanA)).andExpect(jsonPath("$.code").value("INVALID_STATE"));
+        long box = body(call(post("/api/v1/outbound-orders/" + o1 + "/packages"), null).andExpect(status().isCreated())).get("id").asLong();
+        call(post("/api/v1/packages/" + box + "/scan"), Map.of("barcode", eanA, "qty", 5)).andExpect(status().isOk());
+
+        // ---- documents: tote labels per slot, the pick list says which slot gets how much
+        String no1 = jdbc.queryForObject("select order_no from outbound_orders where id = ?", String.class, o1);
+        byte[] labels = call(get("/api/v1/waves/" + wave + "/cart-labels"), null).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray();
+        assertThat(new PdfReader(labels).getNumberOfPages()).isEqualTo(3);
+        assertThat(new PdfTextExtractor(new PdfReader(labels)).getTextFromPage(1)).contains("1", no1);
+        byte[] list = call(get("/api/v1/waves/" + wave + "/pick-list"), null).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray();
+        assertThat(new PdfTextExtractor(new PdfReader(list)).getTextFromPage(1)).contains("#1 ×5", "#3 ×4");
+    }
+
+    @Test
     void cancellingAnOrderShrinksTheBatchAndCancellingTheBatchSplitsIt() throws Exception {
         String ean = ean13("8930103" + String.format("%05d", Math.abs(n.hashCode()) % 100000));
         long a = product("BC", false, false, ean);

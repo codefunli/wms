@@ -38,6 +38,10 @@ public class LabelRenderer {
      * Pallet label (A6, design doc 8.26): LPN code as Code 128, what the pallet holds, and with a GS1 company
      * prefix its SSCC-18 as GS1-128 (00), the logistic label receivers scan.
      */
+    /** Tote label of one cart slot of a cluster or batch wave: the slot number in big, the order and its barcode. */
+    public record CartSlotLabel(int slot, String orderNo, String customer, String detail, String waveNo) {
+    }
+
     public record LpnLabel(String lpnNo, String sscc, String warehouse, List<String> lines, String footer) {
     }
 
@@ -169,6 +173,30 @@ public class LabelRenderer {
             var tpl = bc.createTemplateWithBarcode(cb, Color.BLACK, Color.BLACK);
             cb.addTemplate(tpl, (w - tpl.getWidth()) / 2, 9 * MM);
             textCentered(cb, regular(), 8, w / 2, 4 * MM, nz(l.subtitle()));
+        });
+    }
+
+    /** A6 tote labels for a cart (design doc 8.29): scanning the order barcode confirms a put into that slot. */
+    public byte[] cartSlotPdf(List<CartSlotLabel> labels, String slotCaption) {
+        float w = 105 * MM, h = 148 * MM;
+        return pdf(new Rectangle(w, h), labels.size(), (cb, i) -> {
+            CartSlotLabel l = labels.get(i);
+            float x = 6 * MM, right = w - 6 * MM;
+            text(cb, regular(), 9, x, h - 9 * MM, slotCaption.toUpperCase() + " · " + nz(l.waveNo()));
+            String n = String.valueOf(l.slot());
+            textCentered(cb, bold(), fit(n, bold(), 150, right - x), w / 2, h - 62 * MM, n);
+            line(cb, x, h - 70 * MM, right);
+            textCentered(cb, bold(), fit(l.orderNo(), bold(), 20, right - x), w / 2, h - 80 * MM, l.orderNo());
+            Barcode128 code = new Barcode128();
+            code.setCode(l.orderNo());
+            code.setBarHeight(20 * MM);
+            code.setFont(null);
+            float natural = code.getBarcodeSize().getWidth();
+            code.setX(Math.min(1.6f, code.getX() * (right - x) / natural));
+            var tpl = code.createTemplateWithBarcode(cb, Color.BLACK, Color.BLACK);
+            cb.addTemplate(tpl, (w - tpl.getWidth()) / 2, h - 106 * MM);
+            text(cb, regular(), 11, x, 26 * MM, nz(l.customer()));
+            text(cb, regular(), 9, x, 19 * MM, nz(l.detail()));
         });
     }
 

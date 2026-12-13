@@ -468,7 +468,7 @@ t('waves','out','Đợt soạn hàng gom nhiều đơn.',`
 wave_no|varchar(30)|NN UQ|
 warehouse_id|bigint|NN FK:warehouses|
 status|varchar(20)|NN|PLANNED, RELEASED, COMPLETED, CANCELLED|default 'PLANNED'
-pick_method|varchar(20)|NN|DISCRETE, BATCH — soạn từng đơn hoặc soạn gộp rồi chia|default 'DISCRETE'
+pick_method|varchar(20)|NN|DISCRETE, BATCH, CLUSTER — soạn từng đơn, soạn gộp rồi chia, hoặc soạn theo cụm vào xe nhiều ngăn (mục 8.29)|default 'DISCRETE'
 released_at|timestamptz||
 version|bigint|NN|@Version (optimistic lock)|default 0`);
 t('outbound_orders','out','Đơn xuất kho (SO).',`

@@ -38,8 +38,8 @@ export default function WaveDetailPage({ params }: { params: Promise<{ id: strin
     queryFn: async () => {
       const own = (await Promise.all(wave!.orders.map((o) =>
         api<PageResponse<Task>>(`/tasks?refType=OUTBOUND_ORDER&refId=${o.id}&taskType=PICK&size=200`)))).flatMap((p) => p.content);
-      if (wave!.pickMethod !== "BATCH") return own;
-      // Batch waves: show each batch pick once instead of its per-order parts
+      if (wave!.pickMethod === "DISCRETE") return own;
+      // Batch and cluster waves: show each batch pick once instead of its per-order parts
       const batches = (await api<PageResponse<Task>>(`/tasks?refType=WAVE&refId=${wave!.id}&taskType=PICK&size=200`)).content;
       return [...batches, ...own.filter((k) => !k.parentTaskId)];
     },
@@ -74,6 +74,9 @@ export default function WaveDetailPage({ params }: { params: Promise<{ id: strin
         <div className="flex gap-2">
           {wave.status !== "PLANNED" && (
             <Button onClick={() => openPdf(`/waves/${wave.id}/pick-list`).catch((e) => setError(errorText(e, tc("error"))))}>🖨 {t("pickList")}</Button>
+          )}
+          {wave.pickMethod !== "DISCRETE" && wave.status !== "PLANNED" && (
+            <Button onClick={() => openPdf(`/waves/${wave.id}/cart-labels`).catch((e) => setError(errorText(e, tc("error"))))}>🏷 {t("cartLabels")}</Button>
           )}
           {wave.pickMethod === "BATCH" && wave.status !== "PLANNED" && (
             <LinkButton href={`/outbound/waves/${wave.id}/sort`} variant="primary">{t("sortStation")}</LinkButton>

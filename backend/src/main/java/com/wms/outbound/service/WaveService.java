@@ -115,6 +115,13 @@ public class WaveService {
         w.setWarehouseId(warehouseId);
         w.setStatus(WaveStatus.PLANNED);
         w.setPickMethod(method == null ? PickMethod.DISCRETE : method);
+        if (w.getPickMethod() == PickMethod.CLUSTER) {
+            // A cart has a fixed number of slots, one per order
+            int slots = settings.number(SettingsService.CLUSTER_MAX_ORDERS, warehouseId, BigDecimal.valueOf(12)).intValue();
+            if (new TreeSet<>(orderIds).size() > slots) {
+                throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.cartTooSmall", new TreeSet<>(orderIds).size(), slots));
+            }
+        }
         w = waves.saveAndFlush(w);
         for (Long id : new TreeSet<>(orderIds)) {
             OutboundOrder o = orders.lock(id);
@@ -140,7 +147,8 @@ public class WaveService {
         Location pack = packingLocation(w.getWarehouseId());
         List<OutboundOrder> os = orderRepo.findAll(Specs.<OutboundOrder>eq("waveId", w.getId()), Sort.by("priority", "id"));
         List<Pick> picks = new ArrayList<>();
-        boolean batch = w.getPickMethod() == PickMethod.BATCH;
+        // Batch and cluster waves both pick each bin once for all orders; cluster puts straight into cart slots
+        boolean batch = w.getPickMethod() == PickMethod.BATCH || w.getPickMethod() == PickMethod.CLUSTER;
         int slot = 0;
         for (OutboundOrder listed : os) {
             OutboundOrder o = orders.lock(listed.getId());

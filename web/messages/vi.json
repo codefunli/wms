@@ -291,7 +291,7 @@
     "askShip": "Xác nhận giao {n} thùng? Tồn kho sẽ bị trừ.",
     "shippedNotice": "Đã xuất kho, các đơn chuyển sang trạng thái Đã xuất.",
     "pickMethod": "Cách soạn",
-    "pickMethodHint": "Soạn từng đơn: mỗi đơn một lượt. Soạn gộp rồi chia: lấy một lần cho mọi đơn cùng vị trí, rồi chia vào ô của từng đơn ở khu đóng gói.",
+    "pickMethodHint": "Soạn từng đơn: mỗi đơn một lượt. Soạn gộp rồi chia: lấy một lần cho mọi đơn cùng vị trí, rồi chia vào ô của từng đơn ở khu đóng gói. Soạn theo cụm: một người đẩy xe nhiều ngăn (mỗi ngăn một đơn), lấy một lần ở mỗi vị trí và bỏ thẳng vào ngăn.",
     "sortStation": "Trạm chia hàng",
     "toSort": "Còn chờ chia",
     "sortHint": "Quét từng món lấy từ thùng soạn gộp; màn hình báo ô (đơn) cần bỏ vào. Ô chuyển xanh khi đơn đã soạn và chia đủ, có thể đóng gói.",
@@ -315,7 +315,8 @@
     "takeOutHint": "Lấy hàng ra khỏi ô {slot} ({order}): quét từng món lấy ra. Hàng đã đóng gói không lấy ra được.",
     "scanTakeOut": "Quét món lấy ra khỏi ô",
     "takenOutOf": "Đã lấy ra khỏi ô",
-    "sortAgain": "Để lại vào thùng chờ chia rồi quét chia lại"
+    "sortAgain": "Để lại vào thùng chờ chia rồi quét chia lại",
+    "cartLabels": "Nhãn ngăn xe"
   },
   "qc": {
     "pass": "Đạt",
@@ -506,7 +507,12 @@
     "wholePallet": "Lấy nguyên pallet",
     "palletHint": "Quét nhãn pallet ở vị trí này. Pallet chỉ được lấy nguyên khi chứa đúng hàng đơn cần ở đây; thừa thì tách pallet trước.",
     "scanPallet": "Quét nhãn pallet (LPN hoặc SSCC)",
-    "palletPicked": "Đã lấy nguyên pallet {lpn} ({n} tác vụ); đưa cả pallet tới khu đóng gói."
+    "palletPicked": "Đã lấy nguyên pallet {lpn} ({n} tác vụ); đưa cả pallet tới khu đóng gói.",
+    "clusterPick": "Soạn theo cụm · bỏ vào {n} ngăn xe",
+    "stepPut": "Bỏ vào ngăn xe",
+    "scanSlot": "Quét nhãn thùng của ngăn (hoặc gõ số ngăn)",
+    "wrongSlot": "{code} không phải ngăn đang chờ hàng này",
+    "putDone": "Đã bỏ hết vào ngăn xe. Soạn xong cả xe thì đẩy xe tới khu đóng gói."
   },
   "strategy": {
     "title": "Chiến lược kho",

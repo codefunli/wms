@@ -523,6 +523,7 @@ Giá trị chung có `warehouse_id = NULL`; dòng có `warehouse_id` ghi đè ch
 | `outbound.serialAtPick` | boolean | true | Hàng có serial phải quét serial từng chiếc khi soạn; đóng gói chỉ nhận serial đã soạn cho đơn (mục 8.25) |
 | `outbound.packingLocationCode` | string | `PACK-01` | Vị trí đóng gói mặc định |
 | `wave.maxOrders` | number | 30 | Số đơn tối đa trong một đợt |
+| `wave.clusterMaxOrders` | number | 12 | Số ngăn của xe soạn theo cụm: số đơn tối đa của đợt `CLUSTER` (mục 8.29) |
 | `count.blindDefault` | boolean | true | Kiểm mù mặc định |
 | `count.freezeLocations` | boolean | false | Khóa vị trí đang kiểm |
 | `count.recountQty` | number | 0 | Ngưỡng lệch tuyệt đối để đếm lại |
@@ -856,7 +857,7 @@ Chứng từ đi qua đúng các service của màn hình, nên mọi quy tắc 
 | Ghi nhận | Trừ `sorted_qty`; hàng trở lại chờ chia, lần quét chia sau chỉ ô cần nó. Không chuyển tồn. Ghi audit log `SORT_REMOVE` (đợt, ô, SKU, số lượng) |
 | Màn hình | Ô số lớn màu cam "đã lấy ra khỏi ô", nhắc để hàng lại vào thùng chờ chia |
 
-Chưa có: soạn theo cụm nhiều thùng trên xe (cluster picking, chia ngay khi soạn) và đèn báo ô (put-to-light).
+Soạn theo cụm vào xe nhiều ngăn (không cần chia) ở mục 8.29. Chưa có: đèn báo ô (put-to-light).
 
 ### 8.25. Quản lý serial
 
@@ -995,3 +996,21 @@ Câu chữ do server soạn theo ngôn ngữ của người nhận (`users.local
 - Khóa VAPID ký mọi lần gửi (JWT ES256, RFC 8292). Server tự tạo cặp khóa lần đầu và lưu trong `push_vapid_keys`; môi trường thật nên đặt cố định qua `WMS_PUSH_VAPID_PUBLIC_KEY` / `WMS_PUSH_VAPID_PRIVATE_KEY` và `WMS_PUSH_SUBJECT` (mailto hoặc https của đơn vị vận hành). Đổi khóa thì mọi thiết bị phải bật lại.
 - **Đăng xuất gỡ thiết bị khỏi tài khoản** (máy dùng chung không nhận thông báo của người trước); trình duyệt vẫn giữ quyền, người sau bật lại không bị hỏi lần nữa. Một `endpoint` đăng ký lại bởi người khác thì chuyển sang người đó.
 - Cần trang chạy qua HTTPS (trên máy phát triển, `localhost` được coi là an toàn). iPhone/iPad chỉ nhận đẩy khi đã thêm WMS vào màn hình chính (iOS 16.4 trở lên).
+
+### 8.29. Soạn theo cụm (cluster picking)
+
+Cách soạn thứ ba của đợt soạn, `CLUSTER` (từ bản 0.36). Một người đẩy **xe nhiều ngăn**, mỗi ngăn đựng một thùng cho một đơn. Người soạn đi một vòng kệ, mỗi vị trí lấy một lần cho mọi đơn cần hàng ở đó, rồi bỏ thẳng vào ngăn của từng đơn. Hàng tới khu đóng gói đã tách sẵn theo đơn nên **không cần trạm chia** như soạn gộp (mục 8.24). Hợp với kho TMĐT có nhiều đơn nhỏ mà một người đi hết được trong một vòng.
+
+| Bước | Quy tắc |
+|---|---|
+| Tạo đợt | Như đợt thường, chọn cách soạn *Soạn theo cụm*. Số đơn không vượt số ngăn của xe `{wave.clusterMaxOrders}` (mặc định 12), vượt thì `INVALID_STATE` |
+| Phát lệnh | Như soạn gộp: mỗi đơn một ngăn `sort_slot` = 1, 2, … theo ưu tiên rồi id đơn; các lần lấy cùng vị trí, sản phẩm, lô của nhiều đơn gộp thành một tác vụ cha, mỗi đơn giữ tác vụ con; thứ tự theo lộ trình rắn bò (mục 8.6) |
+| Nhãn ngăn xe | `GET /waves/{id}/cart-labels`: PDF khổ A6, mỗi đơn một nhãn có **số ngăn chữ rất lớn**, số đơn và mã vạch Code 128 của số đơn, người nhận. Dán lên thùng ở ngăn tương ứng trước khi đi soạn. Ở bàn đóng gói, quét nhãn thùng này là mở đúng đơn |
+| Một xe, một người | Người đầu tiên nhận một tác vụ của đợt (`/tasks/next` hoặc nhận tay) **nhận luôn mọi tác vụ đang chờ của đợt**. `/tasks/next` trả tác vụ tiếp theo trên xe của mình (theo lộ trình) trước mọi tác vụ khác, và không giao cho người khác tác vụ của xe đang có người làm. Quản lý giao một tác vụ cho người khác thì cả xe chuyển theo; trả tác vụ về hàng đợi thì cả xe về |
+| Soạn | Như soạn gộp: quét vị trí, quét hàng, xác nhận tổng số; số lượng được chia cho các đơn theo ưu tiên rồi số ngăn (mục 8.24). Tác vụ trả `cartPuts` (ngăn, đơn, số cần, số đã lấy). PDA hiện trước các ngăn sẽ nhận hàng (*#2 × 3*) |
+| Bỏ vào ngăn | Soạn xong một vị trí, PDA hiện danh sách *số ngăn chữ lớn × số lượng*; người soạn bỏ hàng vào từng ngăn và quét nhãn thùng của ngăn (số đơn) hoặc gõ số ngăn. Sai ngăn thì báo lỗi; chỉ khi bỏ đủ mới qua lần soạn tiếp. Đây là bước kiểm tra trên PDA: sổ sách đã ghi hàng cho từng đơn từ lúc xác nhận soạn |
+| Báo thiếu | Như soạn gộp: số tìm thấy chia cho đơn gấp trước, phần thiếu xử lý theo từng đơn |
+| Danh sách soạn hàng | Cột đơn ghi ngăn và số lượng: `#1 ×5, #3 ×4` cho lần lấy dùng chung, `#2 PX-…` cho lần lấy của một đơn |
+| Đóng gói | Không cần chia: đơn của đợt theo cụm đóng gói như đơn soạn từng đơn. Trạm chia (`POST /waves/{id}/sort`) từ chối đợt theo cụm |
+
+Chưa có: đèn báo ngăn (put-to-light), xe có nhiều thùng cho một đơn lớn, gán mã xe cố định (hiện dùng nhãn thùng in theo đợt).

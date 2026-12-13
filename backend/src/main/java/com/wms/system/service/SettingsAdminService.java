@@ -60,6 +60,7 @@ public class SettingsAdminService {
             new Definition(GS1_COMPANY_PREFIX, "outbound", Type.TEXT, "", null, null, null, false),
             new Definition(OUT_PACKING_LOCATION_CODE, "outbound", Type.TEXT, "PACK-01", null, null, null, true),
             num(WAVE_MAX_ORDERS, "outbound", 30, BigDecimal.ONE, new BigDecimal("500")),
+            num(CLUSTER_MAX_ORDERS, "outbound", 12, new BigDecimal("2"), new BigDecimal("60")),
             flag(COUNT_BLIND_DEFAULT, "count", true),
             flag(COUNT_FREEZE_LOCATIONS, "count", false),
             num(COUNT_RECOUNT_QTY, "count", 0, ZERO, null),

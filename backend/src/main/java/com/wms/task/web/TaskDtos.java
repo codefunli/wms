@@ -22,7 +22,12 @@ public final class TaskDtos {
                            Long fromLocationId, String fromLocationCode, Long toLocationId, String toLocationCode,
                            BigDecimal qty, BigDecimal doneQty, String refType, Long refId, Long assignedTo,
                            String assignedToName, Instant startedAt, Instant completedAt, Long version,
-                           Long parentTaskId, Integer batchOrders, Long lpnId, String lpnNo, boolean serialsRequired) {
+                           Long parentTaskId, Integer batchOrders, Long lpnId, String lpnNo, boolean serialsRequired,
+                           List<CartPut> cartPuts) {
+    }
+
+    /** Cluster picking: how much of the pick goes into which cart slot (order); doneQty is what was put there. */
+    public record CartPut(Integer slot, Long orderId, String orderNo, BigDecimal qty, BigDecimal doneQty) {
     }
 
     /**

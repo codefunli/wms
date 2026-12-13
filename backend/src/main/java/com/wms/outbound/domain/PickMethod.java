@@ -3,5 +3,6 @@ package com.wms.outbound.domain;
 
 public enum PickMethod {
     DISCRETE,
-    BATCH
+    BATCH,
+    CLUSTER
 }

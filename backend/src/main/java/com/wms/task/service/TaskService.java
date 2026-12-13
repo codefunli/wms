@@ -148,8 +148,23 @@ public class TaskService {
         if (warehouseId != null) {
             CurrentUser.requireWarehouse(warehouseId);
         }
+        // A cart already taken (cluster picking) is worked to the end first, in walk order
+        if (type == null || type == TaskType.PICK) {
+            List<Object> mineArgs = new java.util.ArrayList<>(List.of(me.id()));
+            String inWh = "";
+            if (warehouseId != null) {
+                inWh = " and t.warehouse_id = ?";
+                mineArgs.add(warehouseId);
+            }
+            List<Long> cart = jdbc.queryForList("select t.id from tasks t where t.status = 'ASSIGNED' and t.assigned_to = ? and "
+                    + "t.task_type = 'PICK' and t.parent_task_id is null" + inWh + " and " + TaskCarts.WAVE_OF
+                    + " is not null order by t.id limit 1", Long.class, mineArgs.toArray());
+            if (!cart.isEmpty()) {
+                return Optional.of(tasks.findById(cart.get(0)).orElseThrow());
+            }
+        }
         // Tasks inside a batch pick are worked through their parent, never handed out alone
-        StringBuilder sql = new StringBuilder("select id from tasks where status = 'PENDING' and parent_task_id is null");
+        StringBuilder sql = new StringBuilder("select t.id from tasks t where t.status = 'PENDING' and parent_task_id is null");
         List<Object> args = new java.util.ArrayList<>();
         if (warehouseId != null) {
             sql.append(" and warehouse_id = ?");
@@ -165,6 +180,9 @@ public class TaskService {
             sql.append(" and task_type = ?");
             args.add(type.name());
         }
+        // Never a task of a cart someone else is working (cluster picking)
+        sql.append(TaskCarts.notOthersCart("?"));
+        args.add(me.id());
         sql.append(" order by priority, id limit 1 for update skip locked");
         List<Long> ids = jdbc.queryForList(sql.toString(), Long.class, args.toArray());
         if (ids.isEmpty()) {
@@ -173,6 +191,7 @@ public class TaskService {
         WarehouseTask t = tasks.findById(ids.get(0)).orElseThrow();
         t.setAssignedTo(me.id());
         t.setStatus(WarehouseTaskStatus.ASSIGNED);
+        TaskCarts.follow(jdbc, t, me.id(), false);
         return Optional.of(t);
     }
 
@@ -180,6 +199,7 @@ public class TaskService {
         WarehouseTask t = open(id, version, EnumSet.of(WarehouseTaskStatus.PENDING));
         t.setAssignedTo(CurrentUser.require().id());
         t.setStatus(WarehouseTaskStatus.ASSIGNED);
+        TaskCarts.follow(jdbc, t, t.getAssignedTo(), false);
         return t;
     }
 
@@ -191,6 +211,7 @@ public class TaskService {
         }
         t.setAssignedTo(userId);
         t.setStatus(WarehouseTaskStatus.ASSIGNED);
+        TaskCarts.follow(jdbc, t, userId, true);
         if (!userId.equals(CurrentUser.idOrNull())) {
             notifications.notify(userId, t.getWarehouseId(), NotificationService.TASK_ASSIGNED,
                     java.util.Map.of("taskNo", t.getTaskNo(), "taskType", t.getTaskType().name()), "/pda/tasks/" + t.getId());
@@ -213,6 +234,7 @@ public class TaskService {
         // Partly done work stays done; the rest goes back to the queue
         t.setAssignedTo(null);
         t.setStatus(WarehouseTaskStatus.PENDING);
+        TaskCarts.follow(jdbc, t, null, false);
         return t;
     }
 
