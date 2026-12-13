@@ -10,11 +10,16 @@ import com.wms.inventory.domain.LpnStatus;
 import com.wms.inventory.service.LpnService;
 import com.wms.inventory.service.LpnService.LpnRow;
 import com.wms.inventory.service.LpnService.LpnView;
+import com.wms.inventory.service.LpnService.TransferItem;
+import com.wms.inventory.service.LpnService.TransferResult;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
+import java.math.BigDecimal;
 import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -34,6 +39,14 @@ import org.springframework.web.bind.annotation.RestController;
 public class LpnController {
 
     public record CreateRequest(@NotNull Long warehouseId, @Min(1) @Max(200) Integer count) {
+    }
+
+    public record TransferItemRequest(@NotNull Long productId, Long lotId, @NotNull @Positive BigDecimal qty) {
+    }
+
+    /** Goods onto another pallet in the same bin: no items = the whole pallet (merge). */
+    public record TransferRequest(@NotBlank @Size(max = 30) String toLpn,
+                                  @Valid @Size(max = 200) List<TransferItemRequest> items) {
     }
 
     public record MoveRequest(@NotBlank String toLocation, boolean force) {
@@ -85,6 +98,13 @@ public class LpnController {
     @PreAuthorize("hasAnyAuthority('INVENTORY_MOVE', 'TASK_EXECUTE')")
     public LpnView move(@PathVariable Long id, @Valid @RequestBody MoveRequest req) {
         return lpns.move(id, req.toLocation(), req.force());
+    }
+
+    @PostMapping("/{id}/transfer")
+    @PreAuthorize("hasAnyAuthority('INVENTORY_MOVE', 'TASK_EXECUTE')")
+    public TransferResult transfer(@PathVariable Long id, @Valid @RequestBody TransferRequest req) {
+        return lpns.transfer(id, req.toLpn(), req.items() == null ? null
+                : req.items().stream().map(i -> new TransferItem(i.productId(), i.lotId(), i.qty())).toList());
     }
 
     @GetMapping("/labels")

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Phiên bản** | 0.30 |
+| **Phiên bản** | 0.31 |
 | **Cập nhật** | 12/12/2026 |
 | **Công nghệ** | Backend Spring Boot 3 (Java 21) · Frontend Next.js 15 · PostgreSQL 15+ |
 | **Trạng thái** | Đang triển khai. Đã xong: thiết kế, khung dự án, dữ liệu gốc, InventoryService, nhập kho (API và giao diện web + PDA), phân loại ABC, in nhãn GS1-128, chống gửi trùng, xuất kho (phân bổ, đợt soạn, soạn hàng, đóng gói, giao hàng; giao diện web + PDA). Tiếp theo: tồn kho, kiểm kê và điều chỉnh |
@@ -1736,6 +1736,7 @@ Quy tắc phân quyền, khóa tài khoản và thu hồi phiên ở mục 8.19.
 | POST | `/lpns` | Tạo `count` mã LPN mới (tối đa 200) để in nhãn trước hoặc nút "Pallet mới" khi nhận hàng | `INBOUND_RECEIVE` hoặc `INVENTORY_MOVE` | IN-03 |
 | GET | `/lpns/{id}`, `/lpns/by-code?warehouseId=&code=` | Một LPN: vị trí, trạng thái, hàng bên trong, tác vụ cất hàng đang chờ kèm vị trí gợi ý, cờ `receiving` | `INVENTORY_VIEW` hoặc `TASK_EXECUTE` | INV-01 |
 | POST | `/lpns/{id}/move` | **Cất hoặc chuyển nguyên pallet** `{ toLocation, force }`: LPN có tác vụ cất hàng thì hoàn tất mọi tác vụ đó, ngược lại chuyển toàn bộ hàng bên trong | `INVENTORY_MOVE` hoặc `TASK_EXECUTE` | IN-05, INV-03 |
+| POST | `/lpns/{id}/transfer` | **Gộp / tách pallet:** `toLpn`, `items[]` (`productId`, `lotId`, `qty`; bỏ trống = chuyển hết). Pallet nhận cùng vị trí hoặc nhãn chưa dùng; tồn kho không đổi (mục 8.26) | `INVENTORY_MOVE` hoặc `TASK_EXECUTE` | INV-03 |
 | GET | `/lpns/labels?ids=&format=pdf\|zpl` | In nhãn LPN (mã vạch Code 128, hàng bên trong) | `INVENTORY_VIEW` hoặc `INBOUND_RECEIVE` | IN-03 |
 | POST | `/inventory/moves` | Chuyển vị trí (từ, đến, sản phẩm, lô, số lượng) | `INVENTORY_MOVE` | INV-03 |
 | POST | `/inventory/status-changes` | Đổi trạng thái tồn (ví dụ `AVAILABLE` → `QUARANTINE`) | `INVENTORY_ADJUST` | INV-05 |
@@ -3032,9 +3033,22 @@ LPN (license plate number) là mã dán trên một pallet hoặc thùng hàng. 
 | Pallet không có tác vụ | Chuyển toàn bộ hàng bên trong (giao dịch `MOVE`, `ref_type` = `LPN`), giữ nguyên trạng thái tồn; vị trí đến phải nhận được trạng thái đó |
 | Có hàng trong pallet đang được giữ cho đơn xuất | Từ chối: soạn hoặc bỏ phân bổ trước, giữ hàng không đi theo pallet |
 
+**Gộp và tách pallet (`POST /lpns/{id}/transfer`):** chuyển hàng từ pallet nguồn sang pallet nhận **trong cùng một vị trí**. Không gửi danh sách hàng thì chuyển hết (**gộp**: dồn hai pallet lẻ thành một); gửi `items[]` (sản phẩm, lô, số lượng) thì chỉ chuyển phần đó (**tách**: tách một phần sang pallet khác, ví dụ để chuyển đi chỗ khác hay giao riêng).
+
+| Quy tắc | Chi tiết |
+|---|---|
+| Pallet nhận | LPN `ACTIVE` ở cùng vị trí với pallet nguồn, hoặc nhãn `NEW` / `EMPTY` (được đặt tại vị trí đó và thành `ACTIVE`). Pallet ở vị trí khác: chuyển pallet về cùng chỗ trước. Không chuyển vào chính nó |
+| Không được tham gia | Pallet có phiếu nhận chưa hoàn tất hoặc còn tác vụ cất hàng đang mở: cất xong rồi mới gộp / tách |
+| Số lượng | Mỗi dòng lấy ra lớn hơn 0 và không quá số pallet đang có của sản phẩm, lô đó |
+| Tồn kho | **Không đổi**: hàng vẫn ở vị trí cũ, chỉ đổi pallet chứa nó, nên không sinh giao dịch kho và không ảnh hưởng hàng đã giữ cho đơn |
+| Pallet nguồn hết hàng | Chuyển `EMPTY`, nhãn dùng lại được |
+| Lịch sử | Ghi nhật ký kiểm toán `LPN_TRANSFER` (pallet nhận, gộp hay tách, các dòng đã chuyển) |
+
+Trên PDA, màn pallet có nút *Gộp / tách pallet*: quét pallet nguồn, nhập số lấy ra cho từng mã (để trống là chuyển hết), rồi quét LPN nhận. Trang quản lý LPN có cùng chức năng trong hộp chi tiết pallet. Muốn tách rồi chuyển phần tách đi nơi khác: tách sang nhãn mới, sau đó *Chuyển cả pallet* như trên.
+
 **Hàng rời pallet bằng luồng khác:** soạn hàng, điều chỉnh, kiểm kê, cất từng tác vụ, chuyển lẻ… chỉ làm giảm tồn tại vị trí. Trước khi giao dịch commit, ở mỗi (vị trí, sản phẩm, lô) vừa giảm, nếu tổng trong các pallet tại đó lớn hơn tồn thực có thì phần chênh được trừ khỏi pallet, **pallet ít hàng nhất trước** (pallet đã mở). Pallet hết hàng chuyển `EMPTY`. Hàng tăng thêm tại vị trí (kiểm kê thừa, nhập lẻ) là hàng rời, không tự vào pallet.
 
-Chưa có: xuất nguyên pallet (thùng giao hàng đã có mã riêng ở mục 8.17), gộp hoặc tách pallet, LPN lồng nhau (thùng trong pallet), mã SSCC-18 cho LPN. Kiểm kê theo pallet: mục 8.10.
+Chưa có: xuất nguyên pallet (thùng giao hàng đã có mã riêng ở mục 8.17), LPN lồng nhau (thùng trong pallet), mã SSCC-18 cho LPN. Kiểm kê theo pallet: mục 8.10.
 
 ### 8.27. Mã PIN mở khóa PDA
 
@@ -4608,7 +4622,7 @@ create index ix_audit_logs_created_at_desc on audit_logs (created_at desc);
 | 2 | ~~API key tích hợp~~ | **Đã xong**: refresh token ở 0.21 (mục 8.19); `api_clients`, `webhooks`, `webhook_deliveries` ở 0.23; giới hạn tần suất gọi cho mỗi client ở 0.24 (mục 8.23) |
 | 3 | ~~Cấu hình vị trí soạn hàng cố định~~ | Đã làm ở 0.13: bảng `pick_faces`, dùng cho luật cất hàng `FIXED_LOCATION` (mục 8.4, 8.11) |
 | 4 | ~~Quản lý serial từng sản phẩm~~ | **Đã xong** ở bản 0.26 (mục 8.25). Kiểm kê theo serial xong ở bản 0.30 (mục 8.10). Còn có thể làm thêm: serial trên phiếu giao và webhook |
-| 5 | ~~Quản lý pallet / LPN~~ | **Đã xong** ở bản 0.27 (mục 8.26): nhận vào pallet, cất và chuyển nguyên pallet. Kiểm kê theo LPN xong ở bản 0.30 (mục 8.10). Còn có thể làm thêm: gộp / tách pallet, SSCC-18 |
+| 5 | ~~Quản lý pallet / LPN~~ | **Đã xong** ở bản 0.27 (mục 8.26): nhận vào pallet, cất và chuyển nguyên pallet. Kiểm kê theo LPN xong ở bản 0.30 (mục 8.10), gộp / tách pallet ở bản 0.31. Còn có thể làm thêm: SSCC-18 |
 | 6 | Phân loại ABC dùng cho gợi ý vị trí | **Đã xong** ở bản 0.11: bảng `product_abc`, job đêm, ghi đè (mục 8.4) |
 | 7 | Chạy thử script DDL trên PostgreSQL 15+ | **Đã xong**: Flyway chạy V1 trên PostgreSQL 16.4, Hibernate kiểm tra khớp 38 bảng |
 | 8 | Wireframe các màn hình còn lại | Mục 9 có 4 màn hình web theo 3 mẫu trang và 3 màn hình PDA; các màn hình khác dựng theo mẫu khi code |
@@ -4639,6 +4653,7 @@ create index ix_audit_logs_created_at_desc on audit_logs (created_at desc);
 | 0.18 | 12/12/2026 | Dữ liệu gốc: màn hình danh mục và đơn vị tính, đối tác, kho và khu, vị trí (sinh hàng loạt, khóa, in nhãn), lô hàng (tạm giữ, sửa ngày); sản phẩm thêm kích thước, ảnh, tồn tối đa, đơn vị quy đổi trên cùng hộp sửa; barcode không trùng giữa sản phẩm và đơn vị quy đổi. Nhập sản phẩm và vị trí từ Excel có chạy thử và báo lỗi từng dòng (mục 8.20, 7.4.2, 9.2) |
 | 0.19 | 12/12/2026 | Bổ sung hàng (TSK-04): kiểm tra định kỳ, sau phát hành đợt / đơn, sau mỗi lần soạn từ vị trí cố định và bấm tay; tính cả hàng đang mang tới; làm tròn theo thùng; nguồn FEFO ở khu lưu trữ; giữ hàng nguồn khi sinh tác vụ, trả lại khi hủy; báo thiếu khi kho không đủ; màn hình mức tồn và PDA 4 bước. Khóa cấu hình `replenish.intervalMinutes`, `replenish.roundToCase` (mục 8.11, 8.12, 8.13, 7.4.6, 9.2) |
 | 0.20 | 12/12/2026 | Chuyển kho (INV-04): bảng `transfer_orders`, `transfer_order_lines`; xác nhận sinh đơn xuất `TRANSFER`, giao sinh phiếu nhập `TRANSFER` theo lô thực xuất; trạng thái đang vận chuyển, hao hụt khi đóng phiếu nhập thiếu; hủy theo đơn xuất; phiếu nhập chuyển kho không hủy được; nhận hàng tự lấy lô khi phiếu nhập chỉ báo một lô. Tiền tố `CK` (mục 8.14, 8.21, 7.4.4, 9.2) |
+| 0.31 | 13/12/2026 | Gộp và tách pallet: API `POST /lpns/{id}/transfer` chuyển hết hoặc một phần hàng sang pallet cùng vị trí (hoặc nhãn chưa dùng), tồn kho không đổi, ghi nhật ký kiểm toán `LPN_TRANSFER`; chế độ *Gộp / tách pallet* trên PDA và trong trang quản lý LPN (mục 8.26) |
 | 0.30 | 13/12/2026 | Kiểm kê theo pallet và serial: bảng `cycle_count_lpns`, `cycle_count_serials`, trạng thái serial `MISSING`; API `POST /cycle-counts/{id}/lpns`, `serials[]` khi đếm; xác nhận nguyên pallet hoặc mở ra đếm, pallet sai vị trí tự chuyển trên sổ; hoàn tất đưa serial tìm thấy về kho và đánh dấu serial thất lạc; màn duyệt liệt kê pallet và serial; mã lỗi `SERIAL_ALREADY_COUNTED`. Flyway V20 (mục 7.4.4, 8.10, 8.25, 9.2) |
 | 0.29 | 13/12/2026 | Thông báo đẩy (Web Push): bảng `push_subscriptions`, `push_vapid_keys`; API `/push/*`; service worker `/sw.js`; trang thông báo đẩy trên web và PDA; chỉ đẩy khi người dùng không mở trang; nội dung mã hóa RFC 8291, ký VAPID; đăng xuất gỡ thiết bị; mã lỗi `PUSH_SUBSCRIPTION_INVALID`. Flyway V19 (mục 7.4.4, 8.28, 9.2) |
 | 0.28 | 13/12/2026 | Chốt in nhãn bằng PDF: bỏ mục mở in thẳng ra máy in mạng và font ZPL có dấu (mục 11). Mã PIN mở khóa PDA: cột `users.pin_hash`, `pin_set_at`, `refresh_tokens.locked_at`, `pin_failures`; API `/auth/lock`, `/auth/unlock`, `/auth/me/pin`; PDA tự khóa sau `auth.pdaLockMinutes` phút, nút khóa, màn khóa bàn phím số, trang đặt PIN; sai quá `auth.maxPinAttempts` lần thì thu hồi phiên; mã lỗi `PIN_WEAK`, `PIN_NOT_SET`, `PIN_INVALID`, `PIN_ATTEMPTS_EXCEEDED`, `SESSION_LOCKED`. Flyway V18 (mục 7.4.4, 8.27, 9.6) |

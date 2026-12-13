@@ -104,7 +104,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </tr>
 </thead><tbody><tr>
 <td><strong>Phiên bản</strong></td>
-<td>0.30</td>
+<td>0.31</td>
 </tr>
 <tr>
 <td><strong>Cập nhật</strong></td>
@@ -1833,6 +1833,13 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <td><strong>Cất hoặc chuyển nguyên pallet</strong> <code>{ toLocation, force }</code>: LPN có tác vụ cất hàng thì hoàn tất mọi tác vụ đó, ngược lại chuyển toàn bộ hàng bên trong</td>
 <td><code>INVENTORY_MOVE</code> hoặc <code>TASK_EXECUTE</code></td>
 <td>IN-05, INV-03</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/lpns/{id}/transfer</code></td>
+<td><strong>Gộp / tách pallet:</strong> <code>toLpn</code>, <code>items[]</code> (<code>productId</code>, <code>lotId</code>, <code>qty</code>; bỏ trống = chuyển hết). Pallet nhận cùng vị trí hoặc nhãn chưa dùng; tồn kho không đổi (mục 8.26)</td>
+<td><code>INVENTORY_MOVE</code> hoặc <code>TASK_EXECUTE</code></td>
+<td>INV-03</td>
 </tr>
 <tr>
 <td>GET</td>
@@ -4698,8 +4705,39 @@ RETURNING last_value;</code></pre>
 <td>Từ chối: soạn hoặc bỏ phân bổ trước, giữ hàng không đi theo pallet</td>
 </tr>
 </tbody></table></div>
+<p><strong>Gộp và tách pallet (<code>POST /lpns/{id}/transfer</code>):</strong> chuyển hàng từ pallet nguồn sang pallet nhận <strong>trong cùng một vị trí</strong>. Không gửi danh sách hàng thì chuyển hết (<strong>gộp</strong>: dồn hai pallet lẻ thành một); gửi <code>items[]</code> (sản phẩm, lô, số lượng) thì chỉ chuyển phần đó (<strong>tách</strong>: tách một phần sang pallet khác, ví dụ để chuyển đi chỗ khác hay giao riêng).</p>
+<div class="tw"><table class="stack"><thead><tr>
+<th>Quy tắc</th>
+<th>Chi tiết</th>
+</tr>
+</thead><tbody><tr>
+<td>Pallet nhận</td>
+<td>LPN <code>ACTIVE</code> ở cùng vị trí với pallet nguồn, hoặc nhãn <code>NEW</code> / <code>EMPTY</code> (được đặt tại vị trí đó và thành <code>ACTIVE</code>). Pallet ở vị trí khác: chuyển pallet về cùng chỗ trước. Không chuyển vào chính nó</td>
+</tr>
+<tr>
+<td>Không được tham gia</td>
+<td>Pallet có phiếu nhận chưa hoàn tất hoặc còn tác vụ cất hàng đang mở: cất xong rồi mới gộp / tách</td>
+</tr>
+<tr>
+<td>Số lượng</td>
+<td>Mỗi dòng lấy ra lớn hơn 0 và không quá số pallet đang có của sản phẩm, lô đó</td>
+</tr>
+<tr>
+<td>Tồn kho</td>
+<td><strong>Không đổi</strong>: hàng vẫn ở vị trí cũ, chỉ đổi pallet chứa nó, nên không sinh giao dịch kho và không ảnh hưởng hàng đã giữ cho đơn</td>
+</tr>
+<tr>
+<td>Pallet nguồn hết hàng</td>
+<td>Chuyển <code>EMPTY</code>, nhãn dùng lại được</td>
+</tr>
+<tr>
+<td>Lịch sử</td>
+<td>Ghi nhật ký kiểm toán <code>LPN_TRANSFER</code> (pallet nhận, gộp hay tách, các dòng đã chuyển)</td>
+</tr>
+</tbody></table></div>
+<p>Trên PDA, màn pallet có nút <em>Gộp / tách pallet</em>: quét pallet nguồn, nhập số lấy ra cho từng mã (để trống là chuyển hết), rồi quét LPN nhận. Trang quản lý LPN có cùng chức năng trong hộp chi tiết pallet. Muốn tách rồi chuyển phần tách đi nơi khác: tách sang nhãn mới, sau đó <em>Chuyển cả pallet</em> như trên.</p>
 <p><strong>Hàng rời pallet bằng luồng khác:</strong> soạn hàng, điều chỉnh, kiểm kê, cất từng tác vụ, chuyển lẻ… chỉ làm giảm tồn tại vị trí. Trước khi giao dịch commit, ở mỗi (vị trí, sản phẩm, lô) vừa giảm, nếu tổng trong các pallet tại đó lớn hơn tồn thực có thì phần chênh được trừ khỏi pallet, <strong>pallet ít hàng nhất trước</strong> (pallet đã mở). Pallet hết hàng chuyển <code>EMPTY</code>. Hàng tăng thêm tại vị trí (kiểm kê thừa, nhập lẻ) là hàng rời, không tự vào pallet.</p>
-<p>Chưa có: xuất nguyên pallet (thùng giao hàng đã có mã riêng ở mục 8.17), gộp hoặc tách pallet, LPN lồng nhau (thùng trong pallet), mã SSCC-18 cho LPN. Kiểm kê theo pallet: mục 8.10.</p>
+<p>Chưa có: xuất nguyên pallet (thùng giao hàng đã có mã riêng ở mục 8.17), LPN lồng nhau (thùng trong pallet), mã SSCC-18 cho LPN. Kiểm kê theo pallet: mục 8.10.</p>
 <h3 id="827-ma-pin-mo-khoa-pda">8.27. Mã PIN mở khóa PDA</h3>
 <p>PDA dùng chung trong ca, để trên xe nâng hoặc kệ. Sau một lúc không dùng, máy phải khóa để người khác không thao tác bằng tài khoản đang mở, nhưng người dùng quay lại không phải gõ cả mật khẩu trên bàn phím nhỏ: chỉ cần mã PIN.</p>
 <p><strong>Đặt PIN:</strong> trang <code>/pda/pin</code>, hỏi lại mật khẩu hiện tại (người mượn máy đang mở không đặt được PIN). PIN gồm 4–6 chữ số, không được là một số lặp (1111) hay dãy liên tiếp tăng hoặc giảm (1234, 4321), lỗi <code>PIN_WEAK</code>. Lưu BCrypt trong <code>users.pin_hash</code>. Quên PIN thì đăng nhập bằng mật khẩu rồi đặt lại.</p>
@@ -5478,7 +5516,7 @@ RETURNING last_value;</code></pre>
 <tr>
 <td>5</td>
 <td><del>Quản lý pallet / LPN</del></td>
-<td><strong>Đã xong</strong> ở bản 0.27 (mục 8.26): nhận vào pallet, cất và chuyển nguyên pallet. Kiểm kê theo LPN xong ở bản 0.30 (mục 8.10). Còn có thể làm thêm: gộp / tách pallet, SSCC-18</td>
+<td><strong>Đã xong</strong> ở bản 0.27 (mục 8.26): nhận vào pallet, cất và chuyển nguyên pallet. Kiểm kê theo LPN xong ở bản 0.30 (mục 8.10), gộp / tách pallet ở bản 0.31. Còn có thể làm thêm: SSCC-18</td>
 </tr>
 <tr>
 <td>6</td>
@@ -5611,6 +5649,11 @@ RETURNING last_value;</code></pre>
 <td>0.20</td>
 <td>12/12/2026</td>
 <td>Chuyển kho (INV-04): bảng <code>transfer_orders</code>, <code>transfer_order_lines</code>; xác nhận sinh đơn xuất <code>TRANSFER</code>, giao sinh phiếu nhập <code>TRANSFER</code> theo lô thực xuất; trạng thái đang vận chuyển, hao hụt khi đóng phiếu nhập thiếu; hủy theo đơn xuất; phiếu nhập chuyển kho không hủy được; nhận hàng tự lấy lô khi phiếu nhập chỉ báo một lô. Tiền tố <code>CK</code> (mục 8.14, 8.21, 7.4.4, 9.2)</td>
+</tr>
+<tr>
+<td>0.31</td>
+<td>13/12/2026</td>
+<td>Gộp và tách pallet: API <code>POST /lpns/{id}/transfer</code> chuyển hết hoặc một phần hàng sang pallet cùng vị trí (hoặc nhãn chưa dùng), tồn kho không đổi, ghi nhật ký kiểm toán <code>LPN_TRANSFER</code>; chế độ <em>Gộp / tách pallet</em> trên PDA và trong trang quản lý LPN (mục 8.26)</td>
 </tr>
 <tr>
 <td>0.30</td>
@@ -6253,7 +6296,7 @@ for(const x of T)for(const c of x.c){const d=fkOf(c);if(!d||d===x.n)continue;con
 const nFk=T.reduce((a,x)=>a+x.c.filter(c=>fkOf(c)).length,0);
 const esc=s=>String(s).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const aid=n=>'t-'+n.replace(/_/g,'-');
-document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.30</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>190</b>dòng endpoint</span>`;
+document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.31</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>191</b>dòng endpoint</span>`;
 
 /* ---------- diagram ---------- */
 const CW=240,BW=190,BH=30,GAP=12,X0=20,Y0=58;const pos={};

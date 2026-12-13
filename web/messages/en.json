@@ -1242,7 +1242,18 @@
     "putawayTo": "Put away to",
     "moveTo": "Move to",
     "putaway": "Put whole pallet away",
-    "move": "Move whole pallet"
+    "move": "Move whole pallet",
+    "transferTitle": "Merge / split onto another pallet",
+    "transferHint": "Only with a pallet in the same bin, or an unused label (it is placed in this bin). Leave quantities empty to move everything (merge).",
+    "transferQty": "Take out",
+    "toLpn": "Receiving pallet",
+    "scanToLpn": "Scan the receiving LPN",
+    "mergeAll": "Move everything (merge)",
+    "splitSelected": "Move entered quantities (split)",
+    "transferMode": "Merge / split pallet",
+    "moveMode": "Move whole pallet",
+    "merged": "{from} merged into {to}.",
+    "split": "{n, plural, one {# item} other {# items}} split from {from} onto {to}."
   },
   "pin": {
     "title": "Unlock PIN",

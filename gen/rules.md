@@ -890,9 +890,22 @@ LPN (license plate number) là mã dán trên một pallet hoặc thùng hàng. 
 | Pallet không có tác vụ | Chuyển toàn bộ hàng bên trong (giao dịch `MOVE`, `ref_type` = `LPN`), giữ nguyên trạng thái tồn; vị trí đến phải nhận được trạng thái đó |
 | Có hàng trong pallet đang được giữ cho đơn xuất | Từ chối: soạn hoặc bỏ phân bổ trước, giữ hàng không đi theo pallet |
 
+**Gộp và tách pallet (`POST /lpns/{id}/transfer`):** chuyển hàng từ pallet nguồn sang pallet nhận **trong cùng một vị trí**. Không gửi danh sách hàng thì chuyển hết (**gộp**: dồn hai pallet lẻ thành một); gửi `items[]` (sản phẩm, lô, số lượng) thì chỉ chuyển phần đó (**tách**: tách một phần sang pallet khác, ví dụ để chuyển đi chỗ khác hay giao riêng).
+
+| Quy tắc | Chi tiết |
+|---|---|
+| Pallet nhận | LPN `ACTIVE` ở cùng vị trí với pallet nguồn, hoặc nhãn `NEW` / `EMPTY` (được đặt tại vị trí đó và thành `ACTIVE`). Pallet ở vị trí khác: chuyển pallet về cùng chỗ trước. Không chuyển vào chính nó |
+| Không được tham gia | Pallet có phiếu nhận chưa hoàn tất hoặc còn tác vụ cất hàng đang mở: cất xong rồi mới gộp / tách |
+| Số lượng | Mỗi dòng lấy ra lớn hơn 0 và không quá số pallet đang có của sản phẩm, lô đó |
+| Tồn kho | **Không đổi**: hàng vẫn ở vị trí cũ, chỉ đổi pallet chứa nó, nên không sinh giao dịch kho và không ảnh hưởng hàng đã giữ cho đơn |
+| Pallet nguồn hết hàng | Chuyển `EMPTY`, nhãn dùng lại được |
+| Lịch sử | Ghi nhật ký kiểm toán `LPN_TRANSFER` (pallet nhận, gộp hay tách, các dòng đã chuyển) |
+
+Trên PDA, màn pallet có nút *Gộp / tách pallet*: quét pallet nguồn, nhập số lấy ra cho từng mã (để trống là chuyển hết), rồi quét LPN nhận. Trang quản lý LPN có cùng chức năng trong hộp chi tiết pallet. Muốn tách rồi chuyển phần tách đi nơi khác: tách sang nhãn mới, sau đó *Chuyển cả pallet* như trên.
+
 **Hàng rời pallet bằng luồng khác:** soạn hàng, điều chỉnh, kiểm kê, cất từng tác vụ, chuyển lẻ… chỉ làm giảm tồn tại vị trí. Trước khi giao dịch commit, ở mỗi (vị trí, sản phẩm, lô) vừa giảm, nếu tổng trong các pallet tại đó lớn hơn tồn thực có thì phần chênh được trừ khỏi pallet, **pallet ít hàng nhất trước** (pallet đã mở). Pallet hết hàng chuyển `EMPTY`. Hàng tăng thêm tại vị trí (kiểm kê thừa, nhập lẻ) là hàng rời, không tự vào pallet.
 
-Chưa có: xuất nguyên pallet (thùng giao hàng đã có mã riêng ở mục 8.17), gộp hoặc tách pallet, LPN lồng nhau (thùng trong pallet), mã SSCC-18 cho LPN. Kiểm kê theo pallet: mục 8.10.
+Chưa có: xuất nguyên pallet (thùng giao hàng đã có mã riêng ở mục 8.17), LPN lồng nhau (thùng trong pallet), mã SSCC-18 cho LPN. Kiểm kê theo pallet: mục 8.10.
 
 ### 8.27. Mã PIN mở khóa PDA
 

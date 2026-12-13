@@ -8,13 +8,15 @@ import { Suspense, useCallback, useEffect, useState } from "react";
 import { feedback, ScanInput } from "@/components/scan-input";
 import { StatusBadge } from "@/components/status-badge";
 import { api, errorText, openPdf } from "@/lib/api";
+import { contentKey, transferLpn } from "@/lib/lpn";
 import type { Lpn } from "@/lib/types";
 import { useWarehouseId } from "@/lib/warehouse";
 
 /**
  * Pallet (LPN) screen on the PDA (design doc 8.26): 1 scan the LPN label, see what it holds and where it should go,
  * 2 scan the destination bin. An LPN waiting for putaway completes all its putaway tasks at once; any other LPN
- * is moved as a whole.
+ * is moved as a whole. In merge / split mode step 2 scans the receiving pallet instead: quantities entered are split
+ * off, none entered moves everything (merge).
  */
 function PdaLpn() {
   const t = useTranslations("lpn");
@@ -27,6 +29,8 @@ function PdaLpn() {
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [mode, setMode] = useState<"move" | "transfer">("move");
+  const [take, setTake] = useState<Record<string, string>>({});
 
   const load = useCallback(async (code: string) => {
     if (warehouseId == null) return;
@@ -36,6 +40,8 @@ function PdaLpn() {
       const l = await api<Lpn>(`/lpns/by-code?${new URLSearchParams({ warehouseId: String(warehouseId), code: code.trim() })}`);
       feedback(true);
       setLpn(l);
+      setMode("move");
+      setTake({});
     } catch (e) {
       feedback(false);
       setLpn(null);
@@ -64,6 +70,28 @@ function PdaLpn() {
     }
   }
 
+  async function transferTo(code: string) {
+    if (!lpn) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await transferLpn(lpn, code, take);
+      const n = Object.values(take).filter((v) => Number(v) > 0).length;
+      feedback(true);
+      setDone(n ? t("split", { n, from: r.from.lpnNo, to: r.to.lpnNo }) : t("merged", { from: r.from.lpnNo, to: r.to.lpnNo }));
+      setLpn(null);
+      setTake({});
+      setMode("move");
+    } catch (e) {
+      feedback(false);
+      setError(errorText(e, tc("error")));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const canTransfer = !!lpn && lpn.status === "ACTIVE" && !lpn.receiving && lpn.putaway.length === 0;
+  const transfer = canTransfer && mode === "transfer";
   const suggested = lpn?.putaway.find((p) => p.suggestedLocationCode)?.suggestedLocationCode;
   const step = lpn ? 2 : 1;
   const stepClass = (n: number) => `rounded-xl bg-white p-3 shadow-sm ${step === n ? "ring-2 ring-slate-900" : ""} ${step < n ? "opacity-50" : ""}`;
@@ -90,7 +118,14 @@ function PdaLpn() {
               {lpn.contents.map((c) => (
                 <li key={`${c.productId}-${c.lotId}`} className="flex justify-between px-2 py-1.5">
                   <span><span className="font-mono">{c.sku}</span>{c.lotNo && <span className="text-slate-500"> · {c.lotNo}</span>}</span>
-                  <b className="tabular-nums">{format.number(c.qty, "qty")} {c.uomCode}</b>
+                  <span className="flex items-center gap-2">
+                    <b className="tabular-nums">{format.number(c.qty, "qty")} {c.uomCode}</b>
+                    {transfer && (
+                      <input aria-label={`${t("transferQty")} ${c.sku}`} type="number" inputMode="decimal" min={0} placeholder="—"
+                        className="h-9 w-20 rounded border border-slate-300 px-2 text-right tabular-nums"
+                        value={take[contentKey(c)] ?? ""} onChange={(e) => setTake((x) => ({ ...x, [contentKey(c)]: e.target.value }))} />
+                    )}
+                  </span>
                 </li>
               ))}
             </ul>
@@ -102,6 +137,23 @@ function PdaLpn() {
         )}
       </div>
 
+      {canTransfer && (
+        <div className="flex overflow-hidden rounded-lg border border-slate-300 text-sm">
+          {(["move", "transfer"] as const).map((m) => (
+            <button key={m} onClick={() => { setMode(m); setTake({}); setError(null); }} className={`flex-1 py-2 ${mode === m ? "bg-slate-900 text-white" : "bg-white"}`}>
+              {t(m === "move" ? "moveMode" : "transferMode")}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {transfer ? (
+        <div className={stepClass(2)}>
+          <div className="text-xs uppercase text-slate-500">2 · {t("scanToLpn")}</div>
+          <p className="mt-1 text-xs text-slate-500">{t("transferHint")}</p>
+          <div className="mt-2"><ScanInput onScan={transferTo} placeholder={`▮▮▮  ${t("scanToLpn")}`} disabled={busy} state={error ? "error" : "idle"} /></div>
+        </div>
+      ) : (
       <div className={stepClass(2)}>
         <div className="text-xs uppercase text-slate-500">2 · {lpn?.putaway.length ? t("scanPutaway") : t("scanDestination")}</div>
         {lpn && (
@@ -111,6 +163,7 @@ function PdaLpn() {
           </div>
         )}
       </div>
+      )}
 
       {lpn && (
         <button onClick={() => openPdf(`/lpns/labels?ids=${lpn.id}&format=pdf`)} className="h-12 w-full rounded-lg border border-slate-300 bg-white font-medium">

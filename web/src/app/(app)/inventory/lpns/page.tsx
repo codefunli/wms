@@ -6,6 +6,7 @@ import { Suspense, useState } from "react";
 import { StatusBadge } from "@/components/status-badge";
 import { Button, Card, ErrorText, Modal, Pager, Td, Th, inputClass } from "@/components/ui";
 import { api, errorText, openPdf, type PageResponse } from "@/lib/api";
+import { contentKey, transferLpn } from "@/lib/lpn";
 import { useEnumLabel } from "@/lib/enums";
 import { getUser } from "@/lib/session";
 import type { Lpn, LpnRow } from "@/lib/types";
@@ -15,7 +16,8 @@ const STATUSES = ["", "NEW", "ACTIVE", "EMPTY"];
 
 /**
  * License plates (design doc 8.26): pallets and cases with their contents and location. Labels can be printed
- * ahead for receiving; a pallet is moved here or, usually, on the PDA with two scans.
+ * ahead for receiving; a pallet is moved here or, usually, on the PDA with two scans, and merged with or split onto
+ * another pallet in the same bin.
  */
 function Lpns() {
   const t = useTranslations("lpn");
@@ -103,6 +105,9 @@ function LpnDialog({ id, onClose }: { id: number; onClose: () => void }) {
   const qc = useQueryClient();
   const perms = getUser()?.permissions ?? [];
   const [to, setTo] = useState("");
+  const [toLpn, setToLpn] = useState("");
+  const [take, setTake] = useState<Record<string, string>>({});
+  const [done, setDone] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const { data: l } = useQuery({ queryKey: ["lpn", id], queryFn: () => api<Lpn>(`/lpns/${id}`) });
@@ -122,6 +127,29 @@ function LpnDialog({ id, onClose }: { id: number; onClose: () => void }) {
     }
   }
 
+  async function transfer() {
+    if (!l) return;
+    setBusy(true);
+    setError(null);
+    setDone(null);
+    try {
+      const r = await transferLpn(l, toLpn, take);
+      const n = Object.values(take).filter((v) => Number(v) > 0).length;
+      setDone(n ? t("split", { n, from: r.from.lpnNo, to: r.to.lpnNo }) : t("merged", { from: r.from.lpnNo, to: r.to.lpnNo }));
+      qc.setQueryData(["lpn", id], r.from);
+      setTake({});
+      setToLpn("");
+      await qc.invalidateQueries({ queryKey: ["lpns"] });
+    } catch (e) {
+      setError(errorText(e, tc("error")));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const canTransfer = l?.status === "ACTIVE" && !l.receiving && l.putaway.length === 0 && (perms.includes("INVENTORY_MOVE") || perms.includes("TASK_EXECUTE"));
+  const anyTake = Object.values(take).some((v) => Number(v) > 0);
+
   return (
     <Modal wide title={l ? `LPN ${l.lpnNo}` : tc("loading")} onClose={onClose}>
       {l && (
@@ -133,7 +161,7 @@ function LpnDialog({ id, onClose }: { id: number; onClose: () => void }) {
             <Button className="ml-auto" onClick={() => openPdf(`/lpns/labels?ids=${l.id}&format=pdf`)}>🖨 {t("printLabel")}</Button>
           </div>
           <table className="w-full">
-            <thead className="text-slate-500"><tr><Th>{t("product")}</Th><Th>{t("lot")}</Th><Th right>{t("qty")}</Th></tr></thead>
+            <thead className="text-slate-500"><tr><Th>{t("product")}</Th><Th>{t("lot")}</Th><Th right>{t("qty")}</Th>{canTransfer && <Th right>{t("transferQty")}</Th>}</tr></thead>
             <tbody>
               {l.contents.length === 0 && <tr><td colSpan={3} className="px-2 py-3 text-center text-slate-400">{t("noContents")}</td></tr>}
               {l.contents.map((c) => (
@@ -141,6 +169,12 @@ function LpnDialog({ id, onClose }: { id: number; onClose: () => void }) {
                   <Td><span className="font-mono">{c.sku}</span> · {c.productName}</Td>
                   <Td mono>{c.lotNo ?? "—"}{c.expiryDate && <span className="ml-1 font-sans text-xs text-slate-500">{format.dateTime(new Date(c.expiryDate), "date")}</span>}</Td>
                   <Td right><b>{format.number(c.qty, "qty")}</b> {c.uomCode}</Td>
+                  {canTransfer && (
+                    <Td right>
+                      <input aria-label={`${t("transferQty")} ${c.sku}`} inputMode="decimal" className={`${inputClass} w-24 text-right`} placeholder="—"
+                        value={take[contentKey(c)] ?? ""} onChange={(e) => setTake((x) => ({ ...x, [contentKey(c)]: e.target.value }))} />
+                    </Td>
+                  )}
                 </tr>
               ))}
             </tbody>
@@ -163,6 +197,20 @@ function LpnDialog({ id, onClose }: { id: number; onClose: () => void }) {
               <Button variant="primary" disabled={busy || !to.trim()} onClick={move}>{l.putaway.length ? t("putaway") : t("move")}</Button>
             </div>
           )}
+          {canTransfer && (
+            <div className="rounded-lg border border-slate-200 p-3">
+              <div className="mb-1 text-xs font-semibold uppercase text-slate-500">{t("transferTitle")}</div>
+              <p className="mb-2 text-xs text-slate-500">{t("transferHint")}</p>
+              <div className="flex flex-wrap items-end gap-2">
+                <label className="flex-1">
+                  <span className="text-slate-500">{t("toLpn")}</span>
+                  <input className={`${inputClass} font-mono`} value={toLpn} onChange={(e) => setToLpn(e.target.value.toUpperCase())} placeholder="LP-…" />
+                </label>
+                <Button variant="primary" disabled={busy || !toLpn.trim()} onClick={transfer}>{t(anyTake ? "splitSelected" : "mergeAll")}</Button>
+              </div>
+            </div>
+          )}
+          {done && <p className="rounded bg-emerald-50 p-2 text-emerald-800">✓ {done}</p>}
           <ErrorText>{error}</ErrorText>
         </div>
       )}

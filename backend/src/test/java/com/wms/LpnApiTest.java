@@ -157,6 +157,55 @@ class LpnApiTest {
 
     // ---- helpers
 
+    @Test
+    void palletsInOneBinAreMergedAndSplitWithoutMovingStock() throws Exception {
+        jdbc.update("insert into inventory_balances (warehouse_id, location_id, product_id, status, qty_on_hand) values (?, ?, ?, 'AVAILABLE', 10)", wh, s1, a);
+        jdbc.update("insert into inventory_balances (warehouse_id, location_id, product_id, status, qty_on_hand) values (?, ?, ?, 'AVAILABLE', 6)", wh, s1, b);
+        jdbc.update("insert into inventory_balances (warehouse_id, location_id, product_id, status, qty_on_hand) values (?, ?, ?, 'AVAILABLE', 2)", wh, s2, a);
+        long p1 = pallet(s1, Map.of(a, 7, b, 6));
+        long p2 = pallet(s1, Map.of(a, 3));
+        long p3 = pallet(s2, Map.of(a, 2));
+        long fresh = pallet(null, Map.of());
+        String no = "/api/v1/lpns/";
+        long txns = jdbc.queryForObject("select count(*) from inventory_transactions", Long.class);
+
+        // ---- split: part of pallet 1 onto an unused label, which is placed in the same bin
+        JsonNode split = body(call(post(no + p1 + "/transfer"), Map.of("toLpn", lpnNo(fresh).toLowerCase(),
+                "items", List.of(Map.of("productId", b, "qty", 4)))).andExpect(status().isOk()));
+        assertThat(split.at("/to/status").asText()).isEqualTo("ACTIVE");
+        assertThat(split.at("/to/locationCode").asText()).isEqualTo("S1-" + n);
+        assertThat(content(p1, b)).isEqualByComparingTo("2");
+        assertThat(content(fresh, b)).isEqualByComparingTo("4");
+        call(post(no + p1 + "/transfer"), Map.of("toLpn", lpnNo(fresh), "items", List.of(Map.of("productId", b, "qty", 3))))
+                .andExpect(jsonPath("$.code").value("INVALID_STATE"));
+        call(post(no + p1 + "/transfer"), Map.of("toLpn", lpnNo(p1))).andExpect(jsonPath("$.code").value("INVALID_STATE"));
+        // Not across bins
+        call(post(no + p3 + "/transfer"), Map.of("toLpn", lpnNo(p1))).andExpect(jsonPath("$.code").value("INVALID_STATE"));
+
+        // ---- merge: everything of pallet 2 onto pallet 1; pallet 2 is empty and free again
+        JsonNode merged = body(call(post(no + p2 + "/transfer"), Map.of("toLpn", lpnNo(p1))).andExpect(status().isOk()));
+        assertThat(merged.at("/from/status").asText()).isEqualTo("EMPTY");
+        assertThat(merged.at("/from/locationCode").isMissingNode() || merged.at("/from/locationCode").isNull()).isTrue();
+        assertThat(content(p1, a)).isEqualByComparingTo("10");
+        assertThat(content(p1, b)).isEqualByComparingTo("2");
+        // Stock itself did not move
+        assertThat(onHand(s1, a)).isEqualByComparingTo("10");
+        assertThat(jdbc.queryForObject("select count(*) from inventory_transactions", Long.class)).isEqualTo(txns);
+        assertThat(jdbc.queryForObject("select count(*) from audit_logs where action = 'LPN_TRANSFER' and entity_id = ?", Long.class, p2)).isEqualTo(1);
+    }
+
+    long pallet(Long location, Map<Long, Integer> contents) {
+        String no = "LP-" + n + "-" + jdbc.queryForObject("select count(*) + 1 from lpns", Long.class);
+        long id = jdbc.queryForObject("insert into lpns (lpn_no, warehouse_id, location_id, status) values (?, ?, ?, ?) returning id", Long.class,
+                no, wh, location, contents.isEmpty() ? "NEW" : "ACTIVE");
+        contents.forEach((p, q) -> jdbc.update("insert into lpn_contents (lpn_id, product_id, qty) values (?, ?, ?)", id, p, q));
+        return id;
+    }
+
+    String lpnNo(long id) {
+        return jdbc.queryForObject("select lpn_no from lpns where id = ?", String.class, id);
+    }
+
     long allocatedOrder(long productId, int qty) throws Exception {
         Map<String, Object> o = new HashMap<>();
         o.put("warehouseId", wh);

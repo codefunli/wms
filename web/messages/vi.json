@@ -1242,7 +1242,18 @@
     "putawayTo": "Cất vào vị trí",
     "moveTo": "Chuyển tới vị trí",
     "putaway": "Cất cả pallet",
-    "move": "Chuyển cả pallet"
+    "move": "Chuyển cả pallet",
+    "transferTitle": "Gộp / tách sang pallet khác",
+    "transferHint": "Chỉ với pallet cùng vị trí, hoặc nhãn chưa dùng (sẽ đặt tại vị trí này). Để trống số lượng để chuyển hết (gộp pallet).",
+    "transferQty": "Lấy ra",
+    "toLpn": "Pallet nhận",
+    "scanToLpn": "Quét LPN nhận",
+    "mergeAll": "Chuyển hết (gộp)",
+    "splitSelected": "Chuyển số đã nhập (tách)",
+    "transferMode": "Gộp / tách pallet",
+    "moveMode": "Chuyển cả pallet",
+    "merged": "Đã gộp {from} vào {to}.",
+    "split": "Đã tách {n, plural, other {# mã}} từ {from} sang {to}."
   },
   "pin": {
     "title": "Mã PIN mở khóa",

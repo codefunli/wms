@@ -10,13 +10,16 @@ import com.wms.inventory.domain.LpnStatus;
 import com.wms.inventory.domain.StockStatus;
 import com.wms.inventory.domain.TxnType;
 import com.wms.masterdata.domain.ZoneType;
+import com.wms.system.service.AuditService;
 import com.wms.task.web.TaskDtos.ConfirmRequest;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -60,9 +63,19 @@ public class LpnService {
     private final com.wms.task.service.TaskService tasks;
     private final LpnTracker tracker;
     private final Messages messages;
+    private final AuditService audit;
+
+    /** Part of a pallet to take: one product / lot and its quantity. */
+    public record TransferItem(Long productId, Long lotId, BigDecimal qty) {
+    }
+
+    public record TransferResult(LpnView from, LpnView to) {
+    }
 
     public LpnService(JdbcTemplate jdbc, DocumentNumberService numbers, InventoryService inventory,
-                      @Lazy com.wms.task.service.TaskService tasks, LpnTracker tracker, Messages messages) {
+                      @Lazy com.wms.task.service.TaskService tasks, LpnTracker tracker, Messages messages,
+                      AuditService audit) {
+        this.audit = audit;
         this.jdbc = jdbc;
         this.numbers = numbers;
         this.inventory = inventory;
@@ -171,6 +184,91 @@ public class LpnService {
         jdbc.update("update lpns set location_id = ?, version = version + 1, updated_at = now(), updated_by = ? where id = ?",
                 to, CurrentUser.idOrNull(), l.id());
         return view(l.id());
+    }
+
+    // ---------- merging and splitting
+
+    /**
+     * Moves goods from one pallet onto another in the same bin (design doc 8.26): no items = everything (merge),
+     * some items = split. Stock does not move, only which pallet holds it, so reservations are untouched. The target
+     * may be an active pallet in the same bin or an unused / empty label, which is placed in the bin. A pallet still
+     * being received or waiting for putaway cannot take part. A source left with nothing becomes EMPTY.
+     */
+    public TransferResult transfer(Long id, String toCode, List<TransferItem> items) {
+        Lpn from = locked(id);
+        Lpn to = byNo(from.warehouseId(), toCode, true);
+        if (to.id().equals(from.id())) {
+            throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.lpnSame", from.lpnNo()));
+        }
+        if (from.status() != LpnStatus.ACTIVE) {
+            throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.lpnEmpty", from.lpnNo()));
+        }
+        if (to.status() == LpnStatus.ACTIVE && !to.locationId().equals(from.locationId())) {
+            throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.lpnOtherLocation", to.lpnNo(), locationCode(to.locationId()),
+                    locationCode(from.locationId())));
+        }
+        for (Lpn l : List.of(from, to)) {
+            busy(l);
+        }
+        List<Map<String, Object>> contents = jdbc.queryForList(
+                "select id, product_id, lot_id, qty from lpn_contents where lpn_id = ? order by id for update", from.id());
+        List<TransferItem> take = new ArrayList<>();
+        if (items == null || items.isEmpty()) {
+            contents.forEach(c -> take.add(new TransferItem((Long) c.get("product_id"), (Long) c.get("lot_id"), (BigDecimal) c.get("qty"))));
+        } else {
+            Map<String, BigDecimal> asked = new LinkedHashMap<>();
+            for (TransferItem it : items) {
+                if (it.qty() == null || it.qty().signum() <= 0) {
+                    throw new ApiException(ErrorCode.INVALID_QUANTITY, it.qty());
+                }
+                asked.merge(it.productId() + "/" + it.lotId(), it.qty(), BigDecimal::add);
+            }
+            for (Map.Entry<String, BigDecimal> e : asked.entrySet()) {
+                String[] k = e.getKey().split("/");
+                Long productId = Long.valueOf(k[0]);
+                Long lotId = "null".equals(k[1]) ? null : Long.valueOf(k[1]);
+                BigDecimal have = contents.stream().filter(c -> productId.equals(c.get("product_id")) && Objects.equals(lotId, c.get("lot_id")))
+                        .map(c -> (BigDecimal) c.get("qty")).findFirst().orElse(BigDecimal.ZERO);
+                if (have.compareTo(e.getValue()) < 0) {
+                    String sku = jdbc.queryForObject("select sku from products where id = ?", String.class, productId);
+                    throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.lpnContentShort", from.lpnNo(), sku,
+                            have.stripTrailingZeros().toPlainString(), e.getValue().stripTrailingZeros().toPlainString()));
+                }
+                take.add(new TransferItem(productId, lotId, e.getValue()));
+            }
+        }
+        if (to.status() != LpnStatus.ACTIVE) {
+            jdbc.update("update lpns set status = 'ACTIVE', location_id = ?, version = version + 1, updated_at = now(), updated_by = ? where id = ?",
+                    from.locationId(), CurrentUser.idOrNull(), to.id());
+        } else {
+            jdbc.update("update lpns set version = version + 1, updated_at = now(), updated_by = ? where id = ?", CurrentUser.idOrNull(), to.id());
+        }
+        for (TransferItem it : take) {
+            takeOut(from.id(), it.productId(), it.lotId(), it.qty());
+            add(to.id(), it.productId(), it.lotId(), it.qty());
+        }
+        jdbc.update("update lpns set version = version + 1, updated_at = now(), updated_by = ? where id = ? and status = 'ACTIVE'",
+                CurrentUser.idOrNull(), from.id());
+        Map<String, Object> what = new LinkedHashMap<>();
+        what.put("to", to.lpnNo());
+        what.put("merge", items == null || items.isEmpty());
+        what.put("items", take);
+        audit.log("LPN_TRANSFER", "LPN", from.id(), null, what);
+        return new TransferResult(view(from.id()), view(to.id()));
+    }
+
+    /** A pallet still being received or with open putaway tasks is handled as a whole until it is put away. */
+    private void busy(Lpn l) {
+        if (Boolean.TRUE.equals(jdbc.queryForObject("""
+                select exists (select 1 from receipt_lines rl join receipts r on r.id = rl.receipt_id
+                where rl.lpn_id = ? and r.status = 'IN_PROGRESS')""", Boolean.class, l.id()))) {
+            throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.lpnReceiving", l.lpnNo()));
+        }
+        if (Boolean.TRUE.equals(jdbc.queryForObject("""
+                select exists (select 1 from tasks where lpn_id = ? and task_type = 'PUTAWAY' and status in ('PENDING', 'ASSIGNED', 'IN_PROGRESS'))""",
+                Boolean.class, l.id()))) {
+            throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.lpnPutawayOpen", l.lpnNo()));
+        }
     }
 
     private void moveContent(Lpn l, Long productId, Long lotId, BigDecimal qty, Long to, String toCode, ZoneType zone) {
