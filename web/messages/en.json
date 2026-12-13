@@ -512,7 +512,10 @@
     "stepPut": "Put into cart slots",
     "scanSlot": "Scan the slot tote label (or type the slot number)",
     "wrongSlot": "{code} is not a slot waiting for this pick",
-    "putDone": "Everything is in the cart. When the whole cart is picked, take it to packing."
+    "putDone": "Everything is in the cart. When the whole cart is picked, take it to packing.",
+    "taskCancelled": "This task was cancelled",
+    "taskCancelledHint": "The order was cancelled or the task was withdrawn. Do not pick or put away for it; if you already hold the goods, tell the warehouse supervisor.",
+    "nextTaskBack": "Back to tasks"
   },
   "strategy": {
     "title": "Warehouse strategies",

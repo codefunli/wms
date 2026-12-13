@@ -302,7 +302,7 @@ sequenceDiagram
   API-->>NV: task DONE + next task
 ```
 
-**Kiểm đột xuất sau khi báo thiếu** (từ bản 0.14, `{count.spotOnShortPick}` = true): hệ thống lập ngay phiếu kiểm kê `SPOT` cho đúng vị trí và sản phẩm, bắt đầu luôn và đưa tác vụ `COUNT` vào hàng đợi với ưu tiên 3. Khi hoàn tất: phần hàng thật sự mất được trừ từ `HOLD` trước qua phiếu điều chỉnh (mục 8.10); phần `HOLD` còn lại mà người đếm đã thấy được chuyển về `AVAILABLE` (giao dịch `STATUS_CHANGE`, lý do `COUNT_CONFIRMED`). Nếu vị trí đang thuộc một phiếu kiểm kê khác chưa xong thì không lập thêm.
+**Kiểm đột xuất sau khi báo thiếu** (từ bản 0.14, `{count.spotOnShortPick}` = true): hệ thống lập ngay phiếu kiểm kê `SPOT` cho đúng vị trí và sản phẩm, bắt đầu luôn và đưa tác vụ `COUNT` vào hàng đợi với ưu tiên 3. Khi hoàn tất: phần hàng thật sự mất được trừ từ `HOLD` trước qua phiếu điều chỉnh (mục 8.10); phần `HOLD` còn lại mà người đếm đã thấy được chuyển về `AVAILABLE` (giao dịch `STATUS_CHANGE`, lý do `COUNT_CONFIRMED`). Chỉ nhả phần do báo thiếu giữ lại (giao dịch lý do `SHORT_PICK` chưa được phiếu kiểm nào nhả hay trừ); hàng người dùng tự chuyển sang `HOLD` (nghi lỗi chất lượng…) vẫn giữ nguyên sau kiểm kê (sửa ở bản 0.38). Nếu vị trí đang thuộc một phiếu kiểm kê khác chưa xong thì không lập thêm.
 
 ### 8.8. Đóng gói và giao hàng
 

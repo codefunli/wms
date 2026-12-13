@@ -8,6 +8,7 @@ import { use, useState } from "react";
 import { feedback, ScanInput } from "@/components/scan-input";
 import { api, errorText, newIdempotencyKey } from "@/lib/api";
 import type { Resolved, Task } from "@/lib/types";
+import { TaskCancelled } from "../../task-cancelled";
 
 /**
  * Replenishment on the PDA (TSK-04), one question per step: 1 go to the storage bin and scan it, 2 take the goods
@@ -118,6 +119,7 @@ export default function PdaReplenish({ params }: { params: Promise<{ id: string 
   }
 
   if (!task) return <p className="p-4 text-slate-400">{tc("loading")}</p>;
+  if (task.status === "CANCELLED") return <TaskCancelled taskNo={task.taskNo} back="/pda/replenish" />;
   const done = task.status === "DONE";
   const step = done ? 5 : !binOk ? 1 : !goodsOk ? 2 : !face ? 3 : 4;
   const stepClass = (n: number) => `rounded-xl bg-white p-3 shadow-sm ${step === n ? "ring-2 ring-slate-900" : ""} ${step < n ? "opacity-50" : ""}`;

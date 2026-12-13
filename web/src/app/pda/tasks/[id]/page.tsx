@@ -11,6 +11,7 @@ import { api, ApiError, errorText, newIdempotencyKey } from "@/lib/api";
 import { getUser } from "@/lib/session";
 import type { Resolved, Suggestion, Task } from "@/lib/types";
 import { taskHref } from "@/lib/task-route";
+import { TaskCancelled } from "../../task-cancelled";
 
 /**
  * Putaway on the PDA, one question per step (design doc 9.6): 1 scan the goods, 2 scan the destination bin
@@ -122,6 +123,7 @@ export default function PdaTask({ params }: { params: Promise<{ id: string }> })
   }
 
   if (!task) return <p className="p-4 text-slate-400">{tc("loading")}</p>;
+  if (task.status === "CANCELLED") return <TaskCancelled taskNo={task.taskNo} back="/pda/putaway" />;
   const done = task.status === "DONE";
   const step = done ? 4 : !goodsOk ? 1 : !location ? 2 : 3;
   const stepClass = (n: number) => `rounded-xl bg-white p-3 shadow-sm ${step === n ? "ring-2 ring-slate-900" : ""} ${step < n ? "opacity-50" : ""}`;

@@ -721,7 +721,7 @@ public class CycleCountService {
     /**
      * REVIEW → COMPLETED. Differences become a COUNT_DIFF adjustment: lines within {count.autoApproveQty} are
      * posted at once, the rest wait for approval. Stock put on HOLD after a short pick that the count found
-     * again is released back to AVAILABLE.
+     * again is released back to AVAILABLE; stock put on HOLD by hand is not.
      */
     public CycleCount complete(Long id, Long version) {
         CycleCount c = lockedOpen(id, version, CycleCountStatus.REVIEW);
@@ -759,9 +759,11 @@ public class CycleCountService {
                             left, BigDecimal.ZERO);
                 }
             }
-            // The count saw the goods: held stock beyond the loss is sellable again
+            // The count saw the goods: stock held by short picks, beyond the loss, is sellable again. Stock a user put
+            // on HOLD by hand stays held.
             BigDecimal held = qty(l, StockStatus.HOLD);
-            BigDecimal release = held.subtract(loss.min(held));
+            BigDecimal lostFromHold = loss.min(held);
+            BigDecimal release = held.subtract(lostFromHold).min(heldByShortPicks(l).subtract(lostFromHold).max(BigDecimal.ZERO));
             if (release.signum() > 0) {
                 StockKey key = new StockKey(c.getWarehouseId(), l.getLocationId(), l.getProductId(), l.getLotId(), StockStatus.HOLD);
                 inventory.move(key, key.withStatus(StockStatus.AVAILABLE), release, false, TxnType.STATUS_CHANGE,
@@ -850,6 +852,21 @@ public class CycleCountService {
                 where location_id = ? and product_id = ? and lot_id is not distinct from ? and status = ?""", BigDecimal.class,
                 l.getLocationId(), l.getProductId(), l.getLotId(), s.name());
         return v == null ? BigDecimal.ZERO : v;
+    }
+
+    /**
+     * What short picks put on HOLD at the line's bin and the counts have not settled yet: held by SHORT_PICK, less
+     * what earlier counts released (COUNT_CONFIRMED) or wrote off from HOLD (COUNT_DIFF).
+     */
+    private BigDecimal heldByShortPicks(CycleCountLine l) {
+        BigDecimal v = jdbc.queryForObject("""
+                select coalesce(sum(case when reason_code = 'SHORT_PICK' and to_status = 'HOLD' then qty
+                                         when reason_code in ('COUNT_CONFIRMED', 'COUNT_DIFF') and from_status = 'HOLD' then -qty
+                                         else 0 end), 0)
+                from inventory_transactions
+                where from_location_id = ? and product_id = ? and lot_id is not distinct from ?""", BigDecimal.class,
+                l.getLocationId(), l.getProductId(), l.getLotId());
+        return v == null ? BigDecimal.ZERO : v.max(BigDecimal.ZERO);
     }
 
     private BigDecimal free(CycleCountLine l) {

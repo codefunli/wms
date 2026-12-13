@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Phiên bản** | 0.37 |
+| **Phiên bản** | 0.38 |
 | **Cập nhật** | 12/12/2026 |
 | **Công nghệ** | Backend Spring Boot 3 (Java 21) · Frontend Next.js 15 · PostgreSQL 15+ |
 | **Trạng thái** | Đang triển khai. Đã xong: thiết kế, khung dự án, dữ liệu gốc, InventoryService, nhập kho (API và giao diện web + PDA), phân loại ABC, in nhãn GS1-128, chống gửi trùng, xuất kho (phân bổ, đợt soạn, soạn hàng, đóng gói, giao hàng; giao diện web + PDA). Tiếp theo: tồn kho, kiểm kê và điều chỉnh |
@@ -2465,7 +2465,7 @@ sequenceDiagram
   API-->>NV: task DONE + next task
 ```
 
-**Kiểm đột xuất sau khi báo thiếu** (từ bản 0.14, `{count.spotOnShortPick}` = true): hệ thống lập ngay phiếu kiểm kê `SPOT` cho đúng vị trí và sản phẩm, bắt đầu luôn và đưa tác vụ `COUNT` vào hàng đợi với ưu tiên 3. Khi hoàn tất: phần hàng thật sự mất được trừ từ `HOLD` trước qua phiếu điều chỉnh (mục 8.10); phần `HOLD` còn lại mà người đếm đã thấy được chuyển về `AVAILABLE` (giao dịch `STATUS_CHANGE`, lý do `COUNT_CONFIRMED`). Nếu vị trí đang thuộc một phiếu kiểm kê khác chưa xong thì không lập thêm.
+**Kiểm đột xuất sau khi báo thiếu** (từ bản 0.14, `{count.spotOnShortPick}` = true): hệ thống lập ngay phiếu kiểm kê `SPOT` cho đúng vị trí và sản phẩm, bắt đầu luôn và đưa tác vụ `COUNT` vào hàng đợi với ưu tiên 3. Khi hoàn tất: phần hàng thật sự mất được trừ từ `HOLD` trước qua phiếu điều chỉnh (mục 8.10); phần `HOLD` còn lại mà người đếm đã thấy được chuyển về `AVAILABLE` (giao dịch `STATUS_CHANGE`, lý do `COUNT_CONFIRMED`). Chỉ nhả phần do báo thiếu giữ lại (giao dịch lý do `SHORT_PICK` chưa được phiếu kiểm nào nhả hay trừ); hàng người dùng tự chuyển sang `HOLD` (nghi lỗi chất lượng…) vẫn giữ nguyên sau kiểm kê (sửa ở bản 0.38). Nếu vị trí đang thuộc một phiếu kiểm kê khác chưa xong thì không lập thêm.
 
 ### 8.8. Đóng gói và giao hàng
 
@@ -4770,6 +4770,7 @@ create index ix_audit_logs_created_at_desc on audit_logs (created_at desc);
 | 0.18 | 12/12/2026 | Dữ liệu gốc: màn hình danh mục và đơn vị tính, đối tác, kho và khu, vị trí (sinh hàng loạt, khóa, in nhãn), lô hàng (tạm giữ, sửa ngày); sản phẩm thêm kích thước, ảnh, tồn tối đa, đơn vị quy đổi trên cùng hộp sửa; barcode không trùng giữa sản phẩm và đơn vị quy đổi. Nhập sản phẩm và vị trí từ Excel có chạy thử và báo lỗi từng dòng (mục 8.20, 7.4.2, 9.2) |
 | 0.19 | 12/12/2026 | Bổ sung hàng (TSK-04): kiểm tra định kỳ, sau phát hành đợt / đơn, sau mỗi lần soạn từ vị trí cố định và bấm tay; tính cả hàng đang mang tới; làm tròn theo thùng; nguồn FEFO ở khu lưu trữ; giữ hàng nguồn khi sinh tác vụ, trả lại khi hủy; báo thiếu khi kho không đủ; màn hình mức tồn và PDA 4 bước. Khóa cấu hình `replenish.intervalMinutes`, `replenish.roundToCase` (mục 8.11, 8.12, 8.13, 7.4.6, 9.2) |
 | 0.20 | 12/12/2026 | Chuyển kho (INV-04): bảng `transfer_orders`, `transfer_order_lines`; xác nhận sinh đơn xuất `TRANSFER`, giao sinh phiếu nhập `TRANSFER` theo lô thực xuất; trạng thái đang vận chuyển, hao hụt khi đóng phiếu nhập thiếu; hủy theo đơn xuất; phiếu nhập chuyển kho không hủy được; nhận hàng tự lấy lô khi phiếu nhập chỉ báo một lô. Tiền tố `CK` (mục 8.14, 8.21, 7.4.4, 9.2) |
+| 0.38 | 13/12/2026 | Kiểm thử lại toàn bộ (test tự động, luồng nghiệp vụ trên hệ thống thật, mọi màn hình). Sửa lỗi: hoàn tất phiếu kiểm kê từng nhả cả hàng `HOLD` do người dùng đặt tay; nay chỉ nhả phần do báo thiếu giữ (mục 8.7). Màn hình PDA soạn, cất, bổ sung hàng: tác vụ bị hủy (đơn hủy khi đang làm) hiện thông báo "Tác vụ đã bị hủy" thay vì vẫn cho quét, cập nhật ngay qua realtime |
 | 0.37 | 13/12/2026 | Chạy nhiều backend cùng lúc: tin realtime đi qua kênh Redis `wms:realtime` tới mọi backend (`wms.realtime.bus`), job theo giờ (ABC, cảnh báo tồn kho, dọn token, dọn webhook) chỉ chạy trên một máy nhờ bảng `scheduled_locks` (V22). Đã thử với 2 backend (mục 8.30) |
 | 0.36 | 13/12/2026 | Soạn theo cụm (cluster picking): cách soạn `CLUSTER`, xe nhiều ngăn `{wave.clusterMaxOrders}`, một xe một người (nhận một tác vụ là nhận cả đợt), PDA hiện `cartPuts` và bắt quét nhãn ngăn khi bỏ hàng, nhãn ngăn xe A6 (`GET /waves/{id}/cart-labels`), danh sách soạn hàng ghi ngăn (mục 8.29) |
 | 0.35 | 13/12/2026 | Lấy hàng ra khỏi ô chia (`POST /waves/{id}/sort/{orderId}/remove`, nút *Lấy ra* trên tường chia, audit `SORT_REMOVE`). Đóng gói nhận serial vừa được nhả từ đơn cùng đợt đã hủy, đổi chỗ với serial đang chờ của đơn, bỏ giới hạn hủy đơn sau khi chia (mục 8.24, 8.25) |

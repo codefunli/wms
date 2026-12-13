@@ -104,7 +104,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </tr>
 </thead><tbody><tr>
 <td><strong>Phiên bản</strong></td>
-<td>0.37</td>
+<td>0.38</td>
 </tr>
 <tr>
 <td><strong>Cập nhật</strong></td>
@@ -3604,7 +3604,7 @@ line.setAllocatedQty(line.getOrderedQtyBase().subtract(remaining));</code></pre>
     API--&gt;&gt;QL: notify order short
   end
   API--&gt;&gt;NV: task DONE + next task</pre>
-<p><strong>Kiểm đột xuất sau khi báo thiếu</strong> (từ bản 0.14, <code>{count.spotOnShortPick}</code> = true): hệ thống lập ngay phiếu kiểm kê <code>SPOT</code> cho đúng vị trí và sản phẩm, bắt đầu luôn và đưa tác vụ <code>COUNT</code> vào hàng đợi với ưu tiên 3. Khi hoàn tất: phần hàng thật sự mất được trừ từ <code>HOLD</code> trước qua phiếu điều chỉnh (mục 8.10); phần <code>HOLD</code> còn lại mà người đếm đã thấy được chuyển về <code>AVAILABLE</code> (giao dịch <code>STATUS_CHANGE</code>, lý do <code>COUNT_CONFIRMED</code>). Nếu vị trí đang thuộc một phiếu kiểm kê khác chưa xong thì không lập thêm.</p>
+<p><strong>Kiểm đột xuất sau khi báo thiếu</strong> (từ bản 0.14, <code>{count.spotOnShortPick}</code> = true): hệ thống lập ngay phiếu kiểm kê <code>SPOT</code> cho đúng vị trí và sản phẩm, bắt đầu luôn và đưa tác vụ <code>COUNT</code> vào hàng đợi với ưu tiên 3. Khi hoàn tất: phần hàng thật sự mất được trừ từ <code>HOLD</code> trước qua phiếu điều chỉnh (mục 8.10); phần <code>HOLD</code> còn lại mà người đếm đã thấy được chuyển về <code>AVAILABLE</code> (giao dịch <code>STATUS_CHANGE</code>, lý do <code>COUNT_CONFIRMED</code>). Chỉ nhả phần do báo thiếu giữ lại (giao dịch lý do <code>SHORT_PICK</code> chưa được phiếu kiểm nào nhả hay trừ); hàng người dùng tự chuyển sang <code>HOLD</code> (nghi lỗi chất lượng…) vẫn giữ nguyên sau kiểm kê (sửa ở bản 0.38). Nếu vị trí đang thuộc một phiếu kiểm kê khác chưa xong thì không lập thêm.</p>
 <h3 id="88-dong-goi-va-giao-hang">8.8. Đóng gói và giao hàng</h3>
 <div class="tw"><table class="stack"><thead><tr>
 <th>Quy tắc</th>
@@ -5879,6 +5879,11 @@ RETURNING last_value;</code></pre>
 <td>Chuyển kho (INV-04): bảng <code>transfer_orders</code>, <code>transfer_order_lines</code>; xác nhận sinh đơn xuất <code>TRANSFER</code>, giao sinh phiếu nhập <code>TRANSFER</code> theo lô thực xuất; trạng thái đang vận chuyển, hao hụt khi đóng phiếu nhập thiếu; hủy theo đơn xuất; phiếu nhập chuyển kho không hủy được; nhận hàng tự lấy lô khi phiếu nhập chỉ báo một lô. Tiền tố <code>CK</code> (mục 8.14, 8.21, 7.4.4, 9.2)</td>
 </tr>
 <tr>
+<td>0.38</td>
+<td>13/12/2026</td>
+<td>Kiểm thử lại toàn bộ (test tự động, luồng nghiệp vụ trên hệ thống thật, mọi màn hình). Sửa lỗi: hoàn tất phiếu kiểm kê từng nhả cả hàng <code>HOLD</code> do người dùng đặt tay; nay chỉ nhả phần do báo thiếu giữ (mục 8.7). Màn hình PDA soạn, cất, bổ sung hàng: tác vụ bị hủy (đơn hủy khi đang làm) hiện thông báo &quot;Tác vụ đã bị hủy&quot; thay vì vẫn cho quét, cập nhật ngay qua realtime</td>
+</tr>
+<tr>
 <td>0.37</td>
 <td>13/12/2026</td>
 <td>Chạy nhiều backend cùng lúc: tin realtime đi qua kênh Redis <code>wms:realtime</code> tới mọi backend (<code>wms.realtime.bus</code>), job theo giờ (ABC, cảnh báo tồn kho, dọn token, dọn webhook) chỉ chạy trên một máy nhờ bảng <code>scheduled_locks</code> (V22). Đã thử với 2 backend (mục 8.30)</td>
@@ -6562,7 +6567,7 @@ for(const x of T)for(const c of x.c){const d=fkOf(c);if(!d||d===x.n)continue;con
 const nFk=T.reduce((a,x)=>a+x.c.filter(c=>fkOf(c)).length,0);
 const esc=s=>String(s).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const aid=n=>'t-'+n.replace(/_/g,'-');
-document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.37</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>196</b>dòng endpoint</span>`;
+document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.38</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>196</b>dòng endpoint</span>`;
 
 /* ---------- diagram ---------- */
 const CW=240,BW=190,BH=30,GAP=12,X0=20,Y0=58;const pos={};

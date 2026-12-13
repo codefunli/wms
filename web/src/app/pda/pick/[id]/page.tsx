@@ -9,6 +9,7 @@ import { feedback, ScanInput } from "@/components/scan-input";
 import { SerialCapture } from "@/components/serial-capture";
 import { api, errorText, newIdempotencyKey } from "@/lib/api";
 import type { Resolved, ShortResult, Task } from "@/lib/types";
+import { TaskCancelled } from "../../task-cancelled";
 
 /**
  * Picking on the PDA (design doc 9.6): 1 go to the bin and scan it, 2 scan the goods (each scan adds one unit,
@@ -176,6 +177,7 @@ export default function PdaPick({ params }: { params: Promise<{ id: string }> })
   }
 
   if (!task) return <p className="p-4 text-slate-400">{tc("loading")}</p>;
+  if (task.status === "CANCELLED") return <TaskCancelled taskNo={task.taskNo} back="/pda/pick" />;
   const done = task.status === "DONE";
   const step = done ? 4 : !location ? 1 : 2;
   const stepClass = (n: number) => `rounded-xl bg-white p-3 shadow-sm ${step === n ? "ring-2 ring-slate-900" : ""} ${step < n ? "opacity-50" : ""}`;

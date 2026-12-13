@@ -142,7 +142,11 @@ class CountAdjustmentApiTest {
         long milk = product("MILK", true);
         long lot = data.lot(milk, "L-" + n);
         stock(a, milk, lot, "AVAILABLE", 20);
-        stock(a, milk, lot, "HOLD", 10); // put on hold by a short pick
+        stock(a, milk, lot, "HOLD", 10); // 7 put on hold by a short pick, 3 by hand (say, a suspected quality problem)
+        jdbc.update("""
+                insert into inventory_transactions (txn_no, txn_type, warehouse_id, product_id, lot_id, from_location_id, to_location_id,
+                  from_status, to_status, qty, ref_type, reason_code, performed_by)
+                values (?, 'STATUS_CHANGE', ?, ?, ?, ?, ?, 'AVAILABLE', 'HOLD', 7, 'TASK', 'SHORT_PICK', 1)""", "GD-SP-" + n, wh, milk, lot, a, a);
         jdbc.update("insert into settings (setting_key, warehouse_id, value) values ('count.autoApproveQty', ?, '2'::jsonb)", wh);
 
         long id = body(call(post("/api/v1/cycle-counts"), admin, Map.of("warehouseId", wh, "countType", "SPOT", "locationId", a, "blind", false)))
@@ -158,9 +162,10 @@ class CountAdjustmentApiTest {
         call(post("/api/v1/cycle-counts/" + id + "/submit"), admin, null).andExpect(status().isOk());
         JsonNode done = body(call(post("/api/v1/cycle-counts/" + id + "/complete"), admin, null).andExpect(status().isOk()));
         assertThat(done.get("adjustments").get(0).get("status").asText()).isEqualTo("APPROVED");
-        // 1 missing came out of HOLD; the other 9 held were seen, so they are sellable again
-        assertThat(onHand(a, milk, "HOLD")).isEqualByComparingTo("0");
-        assertThat(onHand(a, milk, "AVAILABLE")).isEqualByComparingTo("29");
+        // 1 missing came out of the short pick's HOLD; its other 6 were seen, so they are sellable again; the 3 held by
+        // hand stay held
+        assertThat(onHand(a, milk, "HOLD")).isEqualByComparingTo("3");
+        assertThat(onHand(a, milk, "AVAILABLE")).isEqualByComparingTo("26");
     }
 
     @Test

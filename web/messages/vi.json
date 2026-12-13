@@ -512,7 +512,10 @@
     "stepPut": "Bỏ vào ngăn xe",
     "scanSlot": "Quét nhãn thùng của ngăn (hoặc gõ số ngăn)",
     "wrongSlot": "{code} không phải ngăn đang chờ hàng này",
-    "putDone": "Đã bỏ hết vào ngăn xe. Soạn xong cả xe thì đẩy xe tới khu đóng gói."
+    "putDone": "Đã bỏ hết vào ngăn xe. Soạn xong cả xe thì đẩy xe tới khu đóng gói.",
+    "taskCancelled": "Tác vụ đã bị hủy",
+    "taskCancelledHint": "Đơn hàng đã hủy hoặc tác vụ đã được thu hồi. Không lấy hay cất hàng theo tác vụ này; nếu đã cầm hàng trên tay, báo quản lý kho.",
+    "nextTaskBack": "Về danh sách tác vụ"
   },
   "strategy": {
     "title": "Chiến lược kho",
