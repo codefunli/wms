@@ -1014,3 +1014,20 @@ Cách soạn thứ ba của đợt soạn, `CLUSTER` (từ bản 0.36). Một ng
 | Đóng gói | Không cần chia: đơn của đợt theo cụm đóng gói như đơn soạn từng đơn. Trạm chia (`POST /waves/{id}/sort`) từ chối đợt theo cụm |
 
 Chưa có: đèn báo ngăn (put-to-light), xe có nhiều thùng cho một đơn lớn, gán mã xe cố định (hiện dùng nhãn thùng in theo đợt).
+
+### 8.30. Chạy nhiều backend
+
+Từ bản 0.37, có thể chạy nhiều backend cùng lúc sau một load balancer (để chịu tải hoặc dự phòng), dùng chung PostgreSQL và Redis. Backend không giữ trạng thái phiên: access token tự chứa, refresh token nằm trong cơ sở dữ liệu. Những phần trước đây chỉ đúng với một máy:
+
+| Phần | Cách làm khi có nhiều backend |
+|---|---|
+| Tin realtime (STOMP, mục 7.4.8 và 8.22) | Mỗi backend giữ broker trong bộ nhớ cho các WebSocket nối vào nó. Tin phát ra (sau commit) được đăng lên kênh Redis pub/sub `wms:realtime` dạng `{ d: kênh, u: người nhận, p: nội dung }`; mọi backend nghe kênh này và giao cho các kết nối của mình, kể cả tin riêng `/user/queue/notifications`. Redis lỗi thì tin vẫn tới các kết nối của chính backend đó (màn hình vẫn tự tải lại định kỳ). Cấu hình `wms.realtime.bus` (`WMS_REALTIME_BUS`): `redis` (mặc định) hoặc `memory` (một máy, môi trường test) |
+| Job theo giờ | Bảng `scheduled_locks`: khi đến giờ, mọi backend cùng chạy cron nhưng chỉ máy đầu tiên lấy được dòng của job mới chạy, các máy khác bỏ qua. Dòng được giữ **ít nhất 5 phút** (máy có đồng hồ chậm vài giây không chạy lại) và **nhiều nhất** theo từng job (máy chết giữa chừng không khóa job mãi). Áp dụng cho: phân loại ABC ban đêm (giữ tối đa 2 giờ), cảnh báo tồn kho buổi sáng, dọn refresh token, dọn lịch sử webhook (tối đa 30 phút) |
+| Job gửi webhook | Đã an toàn: lấy các lần gửi đến hạn bằng `FOR UPDATE SKIP LOCKED` và giữ chỗ (mục 8.23) |
+| Job bổ sung ô soạn hàng | Đã an toàn: khóa theo kho (`pg_advisory_xact_lock`) và tính cả hàng đang trên đường tới ô, nên chạy trên hai máy không sinh tác vụ trùng (mục 8.11) |
+| Idempotency-Key, giới hạn tần suất API tích hợp | Đã dùng Redis chung (mục 7.1, 8.23) |
+| Thông báo đẩy (Web Push) | Gửi từ backend tạo thông báo, một lần (mục 8.28) |
+
+**Đã thử:** hai backend (cổng 8088 và 8089) cùng chạy; một WebSocket nối vào backend này nhận đủ tin `TASKS_CHANGED` khi phát lệnh và hủy đơn qua backend kia (theo cả hai chiều, không trùng); đặt cảnh báo tồn kho chạy mỗi phút trên cả hai máy thì chỉ một máy chạy và mỗi người nhận một thông báo.
+
+**Khi triển khai:** load balancer chuyển tiếp WebSocket (`/ws`, header `Upgrade`); không cần sticky session. Mọi backend phải cùng `WMS_JWT_SECRET`.

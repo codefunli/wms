@@ -316,7 +316,7 @@ Kết nối `wss://<host>/ws` (STOMP 1.2, WebSocket thuần). Bắt tay HTTP kh�
 | `/topic/warehouses/{id}/alerts` | Được vào kho, có `INVENTORY_VIEW` | `{"type":"ALERTS","counts":{"LOW_STOCK":n,"EXPIRING":n}}` từ job cảnh báo 07:00 | SYS-05 |
 | `/user/queue/notifications` | Người đã đăng nhập (chỉ nhận của mình) | Thông báo riêng vừa lưu: `id`, `code`, `params`, `link`, `createdAt` (mục 8.22) | SYS-05 |
 
-Tin chỉ gửi sau khi giao dịch commit; giao dịch rollback thì không gửi gì. Tin chỉ mang mã và id, màn hình tự tải lại dữ liệu. Một backend dùng broker trong bộ nhớ; chạy nhiều backend sau load balancer thì thay bằng broker relay (RabbitMQ / ActiveMQ), giữ nguyên tên kênh.
+Tin chỉ gửi sau khi giao dịch commit; giao dịch rollback thì không gửi gì. Tin chỉ mang mã và id, màn hình tự tải lại dữ liệu. Mỗi backend giữ broker STOMP trong bộ nhớ cho các kết nối của nó; tin phát ra ở một backend đi qua kênh Redis `wms:realtime` tới mọi backend, mỗi backend giao cho kết nối của mình, nên chạy nhiều backend sau load balancer vẫn nhận đủ tin (mục 8.30).
 
 | Method | Path | Mô tả | Quyền | Mã CN |
 |---|---|---|---|---|

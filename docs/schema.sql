@@ -949,6 +949,19 @@ create table push_vapid_keys (
   updated_by bigint
 );
 
+-- Locks so each clock-driven job runs on one backend only
+create table scheduled_locks (
+  id bigint generated always as identity primary key,
+  name varchar(80) not null,
+  locked_until timestamptz not null,
+  locked_at timestamptz not null,
+  locked_by varchar(160) not null,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+
 -- Refresh tokens per login session (hash only, rotated on use)
 create table refresh_tokens (
   id bigint generated always as identity primary key,

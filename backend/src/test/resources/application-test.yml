@@ -3,6 +3,8 @@ wms:
     enabled: false
   idempotency:
     store: memory
+  realtime:
+    bus: memory
   auth:
     admin-username: admin
     admin-password: admin-test-pass

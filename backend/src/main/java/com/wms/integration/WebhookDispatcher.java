@@ -143,7 +143,6 @@ public class WebhookDispatcher {
     }
 
     /** Finished deliveries are kept 30 days for the delivery log. */
-    @Scheduled(cron = "0 55 2 * * *", zone = "Asia/Ho_Chi_Minh")
     public void cleanUp() {
         jdbc.update("delete from webhook_deliveries where status in ('SUCCEEDED', 'DEAD') and created_at < now() - interval '30 days'");
     }

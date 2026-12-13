@@ -16,7 +16,6 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -170,7 +169,6 @@ public class RefreshTokenService {
     }
 
     /** Removes tokens that can no longer be used; a month of history is kept to answer "who was signed in". */
-    @Scheduled(cron = "0 45 2 * * *", zone = "Asia/Ho_Chi_Minh")
     public void cleanUp() {
         int n = jdbc.update("""
                 delete from refresh_tokens

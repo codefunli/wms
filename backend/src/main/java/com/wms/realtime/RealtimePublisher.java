@@ -6,14 +6,13 @@ import java.util.Map;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * Sends realtime messages only after the transaction commits, so a screen never refreshes before the data it would
- * read is visible, and a rolled-back change sends nothing. Task changes of one transaction are folded into one
+ * read is visible, and a rolled-back change sends nothing. Messages reach every backend through the RealtimeBus. Task changes of one transaction are folded into one
  * message per warehouse. Messages carry codes and ids; screens reload what they show (design doc 9.8).
  */
 @Component
@@ -22,10 +21,10 @@ public class RealtimePublisher {
     private static final Logger log = LoggerFactory.getLogger(RealtimePublisher.class);
     private static final Object TASKS_KEY = new Object();
 
-    private final SimpMessagingTemplate broker;
+    private final RealtimeBus bus;
 
-    public RealtimePublisher(SimpMessagingTemplate broker) {
-        this.broker = broker;
+    public RealtimePublisher(RealtimeBus bus) {
+        this.bus = bus;
     }
 
     /** A task was created or changed status / assignee in this warehouse. */
@@ -62,7 +61,7 @@ public class RealtimePublisher {
     public void toUser(Long userId, Object payload) {
         afterCommit(() -> {
             try {
-                broker.convertAndSendToUser(String.valueOf(userId), "/queue/notifications", payload);
+                bus.publish("/queue/notifications", String.valueOf(userId), payload);
             } catch (RuntimeException e) {
                 log.warn("Realtime notification to user {} failed: {}", userId, e.toString());
             }
@@ -76,7 +75,7 @@ public class RealtimePublisher {
 
     private void send(String destination, Object payload) {
         try {
-            broker.convertAndSend(destination, payload);
+            bus.publish(destination, null, payload);
         } catch (RuntimeException e) {
             // Realtime is a convenience: screens also poll, so a failed push must never break the business action
             log.warn("Realtime message to {} failed: {}", destination, e.toString());

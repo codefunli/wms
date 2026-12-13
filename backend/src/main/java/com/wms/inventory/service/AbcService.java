@@ -17,7 +17,6 @@ import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -53,7 +52,6 @@ public class AbcService {
     }
 
     /** Nightly run for every active warehouse (01:30 business time by default). */
-    @Scheduled(cron = "${wms.abc.cron:0 30 1 * * *}", zone = "Asia/Ho_Chi_Minh")
     public void recalculateAll() {
         for (Long wh : jdbc.queryForList("select id from warehouses where is_active", Long.class)) {
             try {

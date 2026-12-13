@@ -8,7 +8,6 @@ import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -38,7 +37,6 @@ public class StockAlertJob {
         this.tx = new TransactionTemplate(txManager);
     }
 
-    @Scheduled(cron = "${wms.alerts.cron:0 0 7 * * *}", zone = "Asia/Ho_Chi_Minh")
     public void run() {
         for (Long wh : jdbc.queryForList("select id from warehouses where is_active order by id", Long.class)) {
             try {

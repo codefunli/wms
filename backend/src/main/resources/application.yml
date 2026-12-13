@@ -47,6 +47,9 @@ wms:
     admin-password: ${WMS_ADMIN_PASSWORD:}
   cors:
     allowed-origins: ${WMS_CORS_ORIGINS:http://localhost:3000}
+  realtime:
+    # redis: realtime messages reach the browsers of every backend instance; memory: single instance only (tests)
+    bus: ${WMS_REALTIME_BUS:redis}
   idempotency:
     # redis: shared by all backend instances; memory: single instance only (tests)
     store: ${WMS_IDEMPOTENCY_STORE:redis}

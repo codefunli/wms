@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Phiên bản** | 0.36 |
+| **Phiên bản** | 0.37 |
 | **Cập nhật** | 12/12/2026 |
 | **Công nghệ** | Backend Spring Boot 3 (Java 21) · Frontend Next.js 15 · PostgreSQL 15+ |
 | **Trạng thái** | Đang triển khai. Đã xong: thiết kế, khung dự án, dữ liệu gốc, InventoryService, nhập kho (API và giao diện web + PDA), phân loại ABC, in nhãn GS1-128, chống gửi trùng, xuất kho (phân bổ, đợt soạn, soạn hàng, đóng gói, giao hàng; giao diện web + PDA). Tiếp theo: tồn kho, kiểm kê và điều chỉnh |
@@ -1265,7 +1265,7 @@ Hàng nằm trong từng thùng.
 
 Index: `(package_id)`
 
-### 6.8. Tác vụ & hệ thống (17 bảng)
+### 6.8. Tác vụ & hệ thống (18 bảng)
 
 #### `tasks`
 
@@ -1422,6 +1422,18 @@ Cặp khóa VAPID của server ký mọi thông báo đẩy; tạo một lần (
 | `id` | bigint | PK |  |
 | `public_key` | varchar(100) | NOT NULL | Khóa công khai P-256 (base64url, 65 byte) |
 | `private_key` | varchar(100) | NOT NULL | Khóa bí mật (base64url, 32 byte) |
+
+#### `scheduled_locks`
+
+Khóa job định kỳ: khi chạy nhiều backend, mỗi job theo giờ chỉ chạy trên một máy (mục 8.30). Không có cột audit.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `name` | varchar(80) | PK | Tên job: abc, stockAlerts, refreshTokenCleanUp, webhookCleanUp |
+| `locked_until` | timestamptz | NOT NULL | Máy khác không chạy job này trước thời điểm này |
+| `locked_at` | timestamptz | NOT NULL | Lúc máy giữ khóa bắt đầu chạy |
+| `locked_by` | varchar(160) | NOT NULL | Máy đang hoặc vừa chạy (tiến trình, mã ngẫu nhiên) |
 
 #### `refresh_tokens`
 
@@ -1856,7 +1868,7 @@ Kết nối `wss://<host>/ws` (STOMP 1.2, WebSocket thuần). Bắt tay HTTP kh�
 | `/topic/warehouses/{id}/alerts` | Được vào kho, có `INVENTORY_VIEW` | `{"type":"ALERTS","counts":{"LOW_STOCK":n,"EXPIRING":n}}` từ job cảnh báo 07:00 | SYS-05 |
 | `/user/queue/notifications` | Người đã đăng nhập (chỉ nhận của mình) | Thông báo riêng vừa lưu: `id`, `code`, `params`, `link`, `createdAt` (mục 8.22) | SYS-05 |
 
-Tin chỉ gửi sau khi giao dịch commit; giao dịch rollback thì không gửi gì. Tin chỉ mang mã và id, màn hình tự tải lại dữ liệu. Một backend dùng broker trong bộ nhớ; chạy nhiều backend sau load balancer thì thay bằng broker relay (RabbitMQ / ActiveMQ), giữ nguyên tên kênh.
+Tin chỉ gửi sau khi giao dịch commit; giao dịch rollback thì không gửi gì. Tin chỉ mang mã và id, màn hình tự tải lại dữ liệu. Mỗi backend giữ broker STOMP trong bộ nhớ cho các kết nối của nó; tin phát ra ở một backend đi qua kênh Redis `wms:realtime` tới mọi backend, mỗi backend giao cho kết nối của mình, nên chạy nhiều backend sau load balancer vẫn nhận đủ tin (mục 8.30).
 
 | Method | Path | Mô tả | Quyền | Mã CN |
 |---|---|---|---|---|
@@ -3165,6 +3177,23 @@ Cách soạn thứ ba của đợt soạn, `CLUSTER` (từ bản 0.36). Một ng
 | Đóng gói | Không cần chia: đơn của đợt theo cụm đóng gói như đơn soạn từng đơn. Trạm chia (`POST /waves/{id}/sort`) từ chối đợt theo cụm |
 
 Chưa có: đèn báo ngăn (put-to-light), xe có nhiều thùng cho một đơn lớn, gán mã xe cố định (hiện dùng nhãn thùng in theo đợt).
+
+### 8.30. Chạy nhiều backend
+
+Từ bản 0.37, có thể chạy nhiều backend cùng lúc sau một load balancer (để chịu tải hoặc dự phòng), dùng chung PostgreSQL và Redis. Backend không giữ trạng thái phiên: access token tự chứa, refresh token nằm trong cơ sở dữ liệu. Những phần trước đây chỉ đúng với một máy:
+
+| Phần | Cách làm khi có nhiều backend |
+|---|---|
+| Tin realtime (STOMP, mục 7.4.8 và 8.22) | Mỗi backend giữ broker trong bộ nhớ cho các WebSocket nối vào nó. Tin phát ra (sau commit) được đăng lên kênh Redis pub/sub `wms:realtime` dạng `{ d: kênh, u: người nhận, p: nội dung }`; mọi backend nghe kênh này và giao cho các kết nối của mình, kể cả tin riêng `/user/queue/notifications`. Redis lỗi thì tin vẫn tới các kết nối của chính backend đó (màn hình vẫn tự tải lại định kỳ). Cấu hình `wms.realtime.bus` (`WMS_REALTIME_BUS`): `redis` (mặc định) hoặc `memory` (một máy, môi trường test) |
+| Job theo giờ | Bảng `scheduled_locks`: khi đến giờ, mọi backend cùng chạy cron nhưng chỉ máy đầu tiên lấy được dòng của job mới chạy, các máy khác bỏ qua. Dòng được giữ **ít nhất 5 phút** (máy có đồng hồ chậm vài giây không chạy lại) và **nhiều nhất** theo từng job (máy chết giữa chừng không khóa job mãi). Áp dụng cho: phân loại ABC ban đêm (giữ tối đa 2 giờ), cảnh báo tồn kho buổi sáng, dọn refresh token, dọn lịch sử webhook (tối đa 30 phút) |
+| Job gửi webhook | Đã an toàn: lấy các lần gửi đến hạn bằng `FOR UPDATE SKIP LOCKED` và giữ chỗ (mục 8.23) |
+| Job bổ sung ô soạn hàng | Đã an toàn: khóa theo kho (`pg_advisory_xact_lock`) và tính cả hàng đang trên đường tới ô, nên chạy trên hai máy không sinh tác vụ trùng (mục 8.11) |
+| Idempotency-Key, giới hạn tần suất API tích hợp | Đã dùng Redis chung (mục 7.1, 8.23) |
+| Thông báo đẩy (Web Push) | Gửi từ backend tạo thông báo, một lần (mục 8.28) |
+
+**Đã thử:** hai backend (cổng 8088 và 8089) cùng chạy; một WebSocket nối vào backend này nhận đủ tin `TASKS_CHANGED` khi phát lệnh và hủy đơn qua backend kia (theo cả hai chiều, không trùng); đặt cảnh báo tồn kho chạy mỗi phút trên cả hai máy thì chỉ một máy chạy và mỗi người nhận một thông báo.
+
+**Khi triển khai:** load balancer chuyển tiếp WebSocket (`/ws`, header `Upgrade`); không cần sticky session. Mọi backend phải cùng `WMS_JWT_SECRET`.
 ---
 
 ## 9. Thiết kế giao diện
@@ -4576,6 +4605,19 @@ create table push_vapid_keys (
   updated_by bigint
 );
 
+-- Locks so each clock-driven job runs on one backend only
+create table scheduled_locks (
+  id bigint generated always as identity primary key,
+  name varchar(80) not null,
+  locked_until timestamptz not null,
+  locked_at timestamptz not null,
+  locked_by varchar(160) not null,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+
 -- Refresh tokens per login session (hash only, rotated on use)
 create table refresh_tokens (
   id bigint generated always as identity primary key,
@@ -4705,7 +4747,7 @@ create index ix_audit_logs_created_at_desc on audit_logs (created_at desc);
 | 10 | Người duyệt bản dịch tiếng Anh | Cần chỉ định người chịu trách nhiệm thuật ngữ tiếng Anh (ví dụ "phiếu nhập" là *inbound order* hay *receipt*) |
 | 11 | ~~Nhãn có dấu tiếng Việt trên máy in Zebra~~ | **Không cần** (quyết định ở bản 0.28): nhãn in bằng PDF, PDF đã có dấu. File ZPL vẫn tải được nhưng in không dấu; nếu sau này dùng ZPL thì nạp font TTF có dấu vào máy in rồi đặt `wms.labels.zpl-font` (mục 8.16) |
 | 12 | ~~In thẳng ra máy in nhãn mạng~~ | **Không làm** (quyết định ở bản 0.28): mọi nhãn và chứng từ xuất PDF, người dùng in từ trình duyệt hoặc máy tính. Không quản lý máy in, không gửi qua cổng 9100 |
-| 13 | ~~Thông báo đẩy khi trình duyệt đóng~~ | **Đã xong** ở bản 0.29 (mục 8.28): Web Push qua service worker, mã hóa và ký VAPID trong backend. Chạy nhiều backend thì vẫn cần thay broker STOMP trong bộ nhớ bằng RabbitMQ (mục 7.4.8) để biết người dùng đang mở trang ở máy chủ nào |
+| 13 | ~~Thông báo đẩy khi trình duyệt đóng~~ | **Đã xong** ở bản 0.29 (mục 8.28): Web Push qua service worker, mã hóa và ký VAPID trong backend. Chạy nhiều backend: tin realtime đi qua Redis tới mọi backend từ bản 0.37 (mục 8.30) |
 
 ## 13. Lịch sử thay đổi
 
@@ -4728,6 +4770,7 @@ create index ix_audit_logs_created_at_desc on audit_logs (created_at desc);
 | 0.18 | 12/12/2026 | Dữ liệu gốc: màn hình danh mục và đơn vị tính, đối tác, kho và khu, vị trí (sinh hàng loạt, khóa, in nhãn), lô hàng (tạm giữ, sửa ngày); sản phẩm thêm kích thước, ảnh, tồn tối đa, đơn vị quy đổi trên cùng hộp sửa; barcode không trùng giữa sản phẩm và đơn vị quy đổi. Nhập sản phẩm và vị trí từ Excel có chạy thử và báo lỗi từng dòng (mục 8.20, 7.4.2, 9.2) |
 | 0.19 | 12/12/2026 | Bổ sung hàng (TSK-04): kiểm tra định kỳ, sau phát hành đợt / đơn, sau mỗi lần soạn từ vị trí cố định và bấm tay; tính cả hàng đang mang tới; làm tròn theo thùng; nguồn FEFO ở khu lưu trữ; giữ hàng nguồn khi sinh tác vụ, trả lại khi hủy; báo thiếu khi kho không đủ; màn hình mức tồn và PDA 4 bước. Khóa cấu hình `replenish.intervalMinutes`, `replenish.roundToCase` (mục 8.11, 8.12, 8.13, 7.4.6, 9.2) |
 | 0.20 | 12/12/2026 | Chuyển kho (INV-04): bảng `transfer_orders`, `transfer_order_lines`; xác nhận sinh đơn xuất `TRANSFER`, giao sinh phiếu nhập `TRANSFER` theo lô thực xuất; trạng thái đang vận chuyển, hao hụt khi đóng phiếu nhập thiếu; hủy theo đơn xuất; phiếu nhập chuyển kho không hủy được; nhận hàng tự lấy lô khi phiếu nhập chỉ báo một lô. Tiền tố `CK` (mục 8.14, 8.21, 7.4.4, 9.2) |
+| 0.37 | 13/12/2026 | Chạy nhiều backend cùng lúc: tin realtime đi qua kênh Redis `wms:realtime` tới mọi backend (`wms.realtime.bus`), job theo giờ (ABC, cảnh báo tồn kho, dọn token, dọn webhook) chỉ chạy trên một máy nhờ bảng `scheduled_locks` (V22). Đã thử với 2 backend (mục 8.30) |
 | 0.36 | 13/12/2026 | Soạn theo cụm (cluster picking): cách soạn `CLUSTER`, xe nhiều ngăn `{wave.clusterMaxOrders}`, một xe một người (nhận một tác vụ là nhận cả đợt), PDA hiện `cartPuts` và bắt quét nhãn ngăn khi bỏ hàng, nhãn ngăn xe A6 (`GET /waves/{id}/cart-labels`), danh sách soạn hàng ghi ngăn (mục 8.29) |
 | 0.35 | 13/12/2026 | Lấy hàng ra khỏi ô chia (`POST /waves/{id}/sort/{orderId}/remove`, nút *Lấy ra* trên tường chia, audit `SORT_REMOVE`). Đóng gói nhận serial vừa được nhả từ đơn cùng đợt đã hủy, đổi chỗ với serial đang chờ của đơn, bỏ giới hạn hủy đơn sau khi chia (mục 8.24, 8.25) |
 | 0.34 | 13/12/2026 | Xuất nguyên pallet: phân bổ ưu tiên giữ trọn pallet một mã hàng (`{outbound.fullPalletFirst}`), PDA *Lấy nguyên pallet* (`POST /tasks/{id}/pick-lpn`), bàn đóng gói *Đóng nguyên pallet* thành một kiện (`POST /outbound-orders/{id}/pallets`), pallet `SHIPPED` khi giao. Mã SSCC-18 cho LPN theo `{outbound.gs1CompanyPrefix}`, quét được ở mọi ô quét pallet; nhãn pallet A6 có GS1-128 `(00)`, nhãn giao hàng của kiện SSCC cũng vậy. Thêm `lpns.sscc`, `lpns.outbound_order_id`, `packages.lpn_id` (V21) (mục 8.13, 8.26) |
