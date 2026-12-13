@@ -5355,13 +5355,13 @@ RETURNING last_value;</code></pre>
 </tr>
 <tr>
 <td>11</td>
-<td>Nhãn có dấu tiếng Việt trên máy in Zebra</td>
-<td>Cần nạp font TTF có dấu vào máy in rồi đặt <code>wms.labels.zpl-font</code>; hiện ZPL in không dấu (mục 8.16)</td>
+<td><del>Nhãn có dấu tiếng Việt trên máy in Zebra</del></td>
+<td><strong>Không cần</strong> (quyết định ở bản 0.28): nhãn in bằng PDF, PDF đã có dấu. File ZPL vẫn tải được nhưng in không dấu; nếu sau này dùng ZPL thì nạp font TTF có dấu vào máy in rồi đặt <code>wms.labels.zpl-font</code> (mục 8.16)</td>
 </tr>
 <tr>
 <td>12</td>
-<td>In thẳng ra máy in nhãn mạng</td>
-<td>Hiện tải file ZPL; giai đoạn sau gửi qua cổng 9100 hoặc phần mềm in trung gian</td>
+<td><del>In thẳng ra máy in nhãn mạng</del></td>
+<td><strong>Không làm</strong> (quyết định ở bản 0.28): mọi nhãn và chứng từ xuất PDF, người dùng in từ trình duyệt hoặc máy tính. Không quản lý máy in, không gửi qua cổng 9100</td>
 </tr>
 <tr>
 <td>13</td>
@@ -5463,7 +5463,7 @@ RETURNING last_value;</code></pre>
 <tr>
 <td>0.28</td>
 <td>13/12/2026</td>
-<td>Mã PIN mở khóa PDA: cột <code>users.pin_hash</code>, <code>pin_set_at</code>, <code>refresh_tokens.locked_at</code>, <code>pin_failures</code>; API <code>/auth/lock</code>, <code>/auth/unlock</code>, <code>/auth/me/pin</code>; PDA tự khóa sau <code>auth.pdaLockMinutes</code> phút, nút khóa, màn khóa bàn phím số, trang đặt PIN; sai quá <code>auth.maxPinAttempts</code> lần thì thu hồi phiên; mã lỗi <code>PIN_WEAK</code>, <code>PIN_NOT_SET</code>, <code>PIN_INVALID</code>, <code>PIN_ATTEMPTS_EXCEEDED</code>, <code>SESSION_LOCKED</code>. Flyway V18 (mục 7.4.4, 8.27, 9.6)</td>
+<td>Chốt in nhãn bằng PDF: bỏ mục mở in thẳng ra máy in mạng và font ZPL có dấu (mục 11). Mã PIN mở khóa PDA: cột <code>users.pin_hash</code>, <code>pin_set_at</code>, <code>refresh_tokens.locked_at</code>, <code>pin_failures</code>; API <code>/auth/lock</code>, <code>/auth/unlock</code>, <code>/auth/me/pin</code>; PDA tự khóa sau <code>auth.pdaLockMinutes</code> phút, nút khóa, màn khóa bàn phím số, trang đặt PIN; sai quá <code>auth.maxPinAttempts</code> lần thì thu hồi phiên; mã lỗi <code>PIN_WEAK</code>, <code>PIN_NOT_SET</code>, <code>PIN_INVALID</code>, <code>PIN_ATTEMPTS_EXCEEDED</code>, <code>SESSION_LOCKED</code>. Flyway V18 (mục 7.4.4, 8.27, 9.6)</td>
 </tr>
 <tr>
 <td>0.27</td>
