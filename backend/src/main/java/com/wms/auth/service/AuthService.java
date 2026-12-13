@@ -147,11 +147,98 @@ public class AuthService {
         if (r.outcome() == RefreshTokenService.Outcome.REUSED) {
             audit.logSeparately(r.session().userId(), "REFRESH_TOKEN_REUSE", "USER", r.session().userId(), null);
         }
+        if (r.outcome() == RefreshTokenService.Outcome.LOCKED) {
+            throw new ApiException(ErrorCode.SESSION_LOCKED, jdbc.queryForObject(
+                    "select full_name from users where id = ?", String.class, r.session().userId()));
+        }
         if (r.outcome() != RefreshTokenService.Outcome.ROTATED && r.outcome() != RefreshTokenService.Outcome.GRACE) {
             throw new ApiException(ErrorCode.UNAUTHORIZED);
         }
         User user = load(r.session().userId());
         return new Issued(issue(user), r.token(), r.ttl());
+    }
+
+    // ---------- PDA unlock PIN (design doc 8.27)
+
+    /** Sets or changes the own PIN; the password is asked again so a borrowed, unlocked device cannot set it. */
+    public MeResponse setPin(Long userId, String password, String pin) {
+        User user = load(userId);
+        if (!encoder.matches(password, user.getPasswordHash())) {
+            throw new ApiException(ErrorCode.WRONG_PASSWORD);
+        }
+        if (!validPin(pin)) {
+            throw new ApiException(ErrorCode.PIN_WEAK);
+        }
+        jdbc.update("update users set pin_hash = ?, pin_set_at = now() where id = ?", encoder.encode(pin), userId);
+        audit.logSeparately(userId, "PIN_SET", "USER", userId, null);
+        return toMe(load(userId));
+    }
+
+    public MeResponse removePin(Long userId) {
+        jdbc.update("update users set pin_hash = null, pin_set_at = null where id = ?", userId);
+        audit.logSeparately(userId, "PIN_REMOVED", "USER", userId, null);
+        return toMe(load(userId));
+    }
+
+    /**
+     * Locks the session behind the cookie: refresh is refused until the PIN is given. The client also drops its
+     * access token, which is short-lived anyway. Without a PIN there is nothing to unlock with, so it is refused.
+     */
+    public void lock(String raw) {
+        RefreshTokenService.Live live = refreshTokens.live(raw);
+        if (live == null) {
+            throw new ApiException(ErrorCode.UNAUTHORIZED);
+        }
+        if (pinHash(live.userId()) == null) {
+            throw new ApiException(ErrorCode.PIN_NOT_SET);
+        }
+        refreshTokens.lock(live.id());
+    }
+
+    /**
+     * Reopens a locked session with the PIN and answers like a refresh. Each wrong PIN is counted on the session;
+     * at auth.maxPinAttempts the whole session is revoked and only the password gets back in. Not one transaction:
+     * the counter must stay written although the call fails.
+     */
+    public Issued unlock(String raw, String pin, String userAgent, String ip) {
+        RefreshTokenService.Live live = refreshTokens.live(raw);
+        if (live == null) {
+            throw new ApiException(ErrorCode.UNAUTHORIZED);
+        }
+        String hash = pinHash(live.userId());
+        if (hash == null || pin == null || !encoder.matches(pin, hash)) {
+            int max = settings.number(SettingsService.AUTH_MAX_PIN_ATTEMPTS, null, BigDecimal.valueOf(5)).intValue();
+            int failed = refreshTokens.pinFailed(live.id());
+            if (failed >= max) {
+                refreshTokens.revokeFamily(live.family());
+                audit.logSeparately(live.userId(), "PIN_ATTEMPTS_EXCEEDED", "USER", live.userId(), Map.of("max", max));
+                throw new ApiException(ErrorCode.PIN_ATTEMPTS_EXCEEDED);
+            }
+            throw new ApiException(ErrorCode.PIN_INVALID, max - failed);
+        }
+        refreshTokens.unlock(live.id());
+        return refresh(raw, userAgent, ip);
+    }
+
+    /** 4 to 6 digits, not one repeated digit and not a straight run up or down. */
+    static boolean validPin(String pin) {
+        if (pin == null || !pin.matches("\\d{4,6}")) {
+            return false;
+        }
+        boolean same = true;
+        boolean up = true;
+        boolean down = true;
+        for (int i = 1; i < pin.length(); i++) {
+            int d = pin.charAt(i) - pin.charAt(i - 1);
+            same &= d == 0;
+            up &= d == 1;
+            down &= d == -1;
+        }
+        return !same && !up && !down;
+    }
+
+    private String pinHash(Long userId) {
+        return jdbc.queryForObject("select pin_hash from users where id = ?", String.class, userId);
     }
 
     /** Ends this session: the refresh token is revoked; the short-lived access token simply runs out. */
@@ -191,6 +278,8 @@ public class AuthService {
         return new MeResponse(user.getId(), user.getUsername(), user.getFullName(), user.getLocale(),
                 roles.stream().toList(), perms.stream().toList(),
                 whs.stream().map(w -> new WarehouseRef(w.getId(), w.getCode(), w.getName())).toList(),
-                user.isMustChangePassword());
+                user.isMustChangePassword(),
+                jdbc.queryForObject("select pin_hash is not null from users where id = ?", Boolean.class, user.getId()),
+                settings.number(SettingsService.AUTH_PDA_LOCK_MINUTES, null, BigDecimal.TEN).intValue());
     }
 }

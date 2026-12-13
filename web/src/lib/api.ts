@@ -1,7 +1,7 @@
 // Thin fetch wrapper for /api/v1. Every call sends the UI language so the backend localizes
 // error messages and enum labels. To be replaced by openapi-fetch once types are generated
 // from /v3/api-docs (npm run api:types).
-import { clearSession, getAccessToken, getUser, refreshSession } from "./session";
+import { clearSession, getAccessToken, getUser, isLocked, refreshSession } from "./session";
 
 export type Problem = {
   status: number;
@@ -65,7 +65,7 @@ async function send(path: string, init: ApiInit): Promise<Response> {
   }
 }
 
-const AUTH_CALLS = ["/auth/login", "/auth/refresh", "/auth/logout"];
+const AUTH_CALLS = ["/auth/login", "/auth/refresh", "/auth/logout", "/auth/lock", "/auth/unlock"];
 
 /**
  * Sends with the access token. After a reload the token is gone from memory: it is restored from the refresh cookie
@@ -78,6 +78,11 @@ async function authed(path: string, init: ApiInit): Promise<Response> {
   const res = await send(path, init);
   if (res.status !== 401) return res;
   if (await refreshSession()) return send(path, init);
+  // Locked: the PDA shows its lock screen; desktop screens go there to unlock
+  if (isLocked()) {
+    if (!window.location.pathname.startsWith("/pda")) window.location.href = "/pda";
+    return res;
+  }
   clearSession();
   window.location.href = "/login";
   return res;

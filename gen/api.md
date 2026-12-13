@@ -50,6 +50,9 @@ API REST, tài liệu hóa bằng OpenAPI 3 (springdoc-openapi). Swagger UI tạ
 | 422 | `LOT_REQUIRED` / `EXPIRY_REQUIRED` | SKU có theo dõi lô hoặc hạn dùng nhưng không nhập |
 | 422 | `SERIAL_COUNT_MISMATCH`, `SERIAL_DUPLICATE`, `SERIAL_INVALID`, `SERIAL_NOT_FOUND`, `SERIAL_NOT_AVAILABLE`, `SERIAL_NOT_ON_ORDER` | Serial thiếu, trùng, sai định dạng, không có, đang ở trạng thái khác, hoặc không thuộc đơn gốc (mục 8.25) |
 | 422 | `LPN_NOT_FOUND` | Mã LPN không có trong kho (chưa tạo hoặc thuộc kho khác) |
+| 422 | `PIN_WEAK`, `PIN_NOT_SET`, `PIN_INVALID` | Mã PIN không hợp lệ, chưa đặt PIN, sai PIN (kèm số lần còn lại) |
+| 401 | `PIN_ATTEMPTS_EXCEEDED` | Sai PIN quá số lần, phiên bị thu hồi |
+| 423 | `SESSION_LOCKED` | Phiên PDA đang khóa, mở bằng `/auth/unlock` |
 | 422 | `LOT_EXPIRED` | Lô đã hết hạn, không được phân bổ |
 | 422 | `LOT_EXPIRY_MISMATCH` | Lô đã tồn tại với hạn dùng khác hạn vừa nhập |
 | 409 | `REQUEST_IN_PROGRESS` | Request cùng `Idempotency-Key` đang được xử lý |
@@ -98,8 +101,12 @@ Ký hiệu cột **Mã CN** là mã chức năng ở mục 3. Đường dẫn đ
 | POST | `/auth/login` | Đăng nhập (`client`: `WEB` / `PDA`), trả access token, đặt cookie refresh token | công khai | SYS-01 |
 | POST | `/auth/refresh` | Đổi cookie refresh token lấy access token mới và cookie mới (xoay vòng); dùng lại token cũ thì thu hồi cả phiên | cookie | SYS-01 |
 | POST | `/auth/logout` | Thu hồi refresh token của phiên này, xóa cookie | cookie | SYS-01 |
+| POST | `/auth/lock` | **Khóa phiên PDA** (để lâu không dùng hoặc bấm 🔒): từ đó `/auth/refresh` trả 423 `SESSION_LOCKED` và giữ cookie. Tài khoản chưa có PIN thì 422 `PIN_NOT_SET` | cookie | SYS-01 |
+| POST | `/auth/unlock` | Mở phiên đang khóa bằng `{ pin }`, trả lời như `/auth/refresh`. Sai PIN: 422 `PIN_INVALID` kèm số lần còn lại; sai đủ `auth.maxPinAttempts` lần thì thu hồi phiên, 401 `PIN_ATTEMPTS_EXCEEDED` | cookie | SYS-01 |
 | GET | `/auth/me` | Thông tin người dùng, quyền, danh sách kho được gán | đã đăng nhập | SYS-02 |
 | PUT | `/auth/me/password` | Đổi mật khẩu (`currentPassword`, `newPassword`); trả token mới vì các token cũ của người dùng bị thu hồi | đã đăng nhập | SYS-01 |
+| PUT | `/auth/me/pin` | Đặt hoặc đổi mã PIN mở khóa PDA (`currentPassword`, `pin`); trả hồ sơ người dùng với `hasPin` | đã đăng nhập | SYS-01 |
+| DELETE | `/auth/me/pin` | Bỏ mã PIN | đã đăng nhập | SYS-01 |
 | PUT | `/auth/me/preferences` | Lưu ngôn ngữ (`locale`: `vi` / `en`) và kho mặc định | đã đăng nhập | SYS-07 |
 | GET / POST | `/users` | Danh sách (lọc `q`, `status`, `roleId`) / tạo người dùng; tạo trả `temporaryPassword` hiện một lần | `USER_MANAGE` | SYS-02 |
 | GET / PUT | `/users/{id}` | Xem / sửa hồ sơ, vai trò (`roleIds[]`) và kho (`warehouseIds[]`) cùng một lần, kèm `version` | `USER_MANAGE` | SYS-02 |

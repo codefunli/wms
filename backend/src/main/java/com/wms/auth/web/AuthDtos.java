@@ -22,10 +22,16 @@ public final class AuthDtos {
 
     public record MeResponse(Long id, String username, String fullName, String locale,
                              List<String> roles, List<String> permissions, List<WarehouseRef> warehouses,
-                             boolean mustChangePassword) {
+                             boolean mustChangePassword, boolean hasPin, int pdaLockMinutes) {
     }
 
     public record ChangePasswordRequest(@NotBlank String currentPassword, @NotBlank String newPassword) {
+    }
+
+    public record PinRequest(@NotBlank String currentPassword, @NotBlank String pin) {
+    }
+
+    public record UnlockRequest(@NotBlank String pin) {
     }
 
     public record PreferencesRequest(@NotBlank String locale) {

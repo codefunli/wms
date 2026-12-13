@@ -868,3 +868,23 @@ LPN (license plate number) là mã dán trên một pallet hoặc thùng hàng. 
 **Hàng rời pallet bằng luồng khác:** soạn hàng, điều chỉnh, kiểm kê, cất từng tác vụ, chuyển lẻ… chỉ làm giảm tồn tại vị trí. Trước khi giao dịch commit, ở mỗi (vị trí, sản phẩm, lô) vừa giảm, nếu tổng trong các pallet tại đó lớn hơn tồn thực có thì phần chênh được trừ khỏi pallet, **pallet ít hàng nhất trước** (pallet đã mở). Pallet hết hàng chuyển `EMPTY`. Hàng tăng thêm tại vị trí (kiểm kê thừa, nhập lẻ) là hàng rời, không tự vào pallet.
 
 Chưa có: xuất nguyên pallet (thùng giao hàng đã có mã riêng ở mục 8.17), gộp hoặc tách pallet, LPN lồng nhau (thùng trong pallet), kiểm kê theo LPN, mã SSCC-18 cho LPN.
+
+### 8.27. Mã PIN mở khóa PDA
+
+PDA dùng chung trong ca, để trên xe nâng hoặc kệ. Sau một lúc không dùng, máy phải khóa để người khác không thao tác bằng tài khoản đang mở, nhưng người dùng quay lại không phải gõ cả mật khẩu trên bàn phím nhỏ: chỉ cần mã PIN.
+
+**Đặt PIN:** trang `/pda/pin`, hỏi lại mật khẩu hiện tại (người mượn máy đang mở không đặt được PIN). PIN gồm 4–6 chữ số, không được là một số lặp (1111) hay dãy liên tiếp tăng hoặc giảm (1234, 4321), lỗi `PIN_WEAK`. Lưu BCrypt trong `users.pin_hash`. Quên PIN thì đăng nhập bằng mật khẩu rồi đặt lại.
+
+**Khóa do server giữ**, không chỉ là màn hình che: khóa ghi `refresh_tokens.locked_at` trên phiên hiện tại. Từ đó `/auth/refresh` trả 423 `SESSION_LOCKED` và giữ cookie, nên tải lại trang hay mở tab mới (kể cả màn hình web) đều về màn khóa. Ứng dụng bỏ access token trong bộ nhớ khi khóa; access token đã cấp vẫn hợp lệ tới khi hết hạn (tối đa 15 phút) nhưng chỉ nằm trong bộ nhớ trang đã khóa.
+
+| Khi | Xử lý |
+|---|---|
+| Không chạm, bấm phím, quét trong `auth.pdaLockMinutes` phút (mặc định 10, 0 là tắt) | Có PIN: khóa. Chưa có PIN: đăng xuất (thu hồi phiên) |
+| Bấm 🔒 ở đầu màn hình PDA | Khóa ngay |
+| Mở lại PDA sau khi tắt trình duyệt quá thời gian trên | Khóa ngay khi mở (thời điểm dùng cuối lưu trên máy) |
+| Nhập đúng PIN | Mở khóa, xóa đếm sai, cấp token mới như làm mới phiên |
+| Nhập sai PIN | Đếm trên phiên (`refresh_tokens.pin_failures`), báo số lần còn lại |
+| Sai đủ `auth.maxPinAttempts` lần (mặc định 5) | Thu hồi cả chuỗi phiên (`revoke_reason` = `PIN_FAILED`), ghi nhật ký `PIN_ATTEMPTS_EXCEEDED`; phải đăng nhập bằng mật khẩu |
+| Bấm "Đăng nhập tài khoản khác" trên màn khóa | Đăng xuất phiên đang khóa, về trang đăng nhập |
+
+PIN chỉ mở được phiên đang có trên chính máy đó (cookie HttpOnly), không dùng để đăng nhập; số lần thử bị giới hạn theo phiên nên dò PIN không có lợi. Nhật ký ghi `PIN_SET`, `PIN_REMOVED`, `PIN_ATTEMPTS_EXCEEDED`.

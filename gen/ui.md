@@ -142,7 +142,7 @@ Wireframe vẽ ở giao diện tiếng Anh (nhãn trên hình là khóa dịch h
 | Ô quét | Luôn giữ focus (lấy lại focus sau mỗi lần bấm nút). Nhận Enter từ máy quét để gửi. Có nút mở camera. Bàn phím ảo chỉ bật khi người dùng chạm vào ô số lượng |
 | Phản hồi | Quét đúng: tiếng bíp ngắn + rung nhẹ + viền xanh. Quét sai: tiếng báo lỗi + rung dài + thông báo đỏ nêu rõ cần quét gì. Không dùng hộp thoại phải bấm đóng cho lỗi quét |
 | Mất mạng | Không làm việc ngoại tuyến ở giai đoạn 2. Khi request lỗi mạng, màn hình giữ nguyên dữ liệu đã nhập và tự thử lại với **cùng `Idempotency-Key`**, nên không bị ghi trùng |
-| Đăng nhập | Phiên dài theo ca (refresh token 12 giờ trên PDA, cấu hình `auth.pdaRefreshTtlHours`); nút Đăng xuất ở chân màn hình PDA cho máy dùng chung. Màn hình khóa sau 10 phút không dùng, mở lại bằng mã PIN 4 số (giai đoạn 3) |
+| Đăng nhập | Phiên dài theo ca (refresh token 12 giờ trên PDA, cấu hình `auth.pdaRefreshTtlHours`); nút Đăng xuất ở chân màn hình PDA cho máy dùng chung. Màn hình khóa sau `auth.pdaLockMinutes` phút không dùng (mặc định 10) hoặc khi bấm 🔒 ở đầu màn hình, mở lại bằng mã PIN 4–6 số trên bàn phím số lớn; người chưa đặt PIN thì bị đăng xuất. Trang `/pda/pin` đặt, đổi, bỏ PIN (mục 8.27) |
 
 **Luồng màn hình soạn hàng**
 

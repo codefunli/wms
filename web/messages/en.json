@@ -1212,5 +1212,30 @@
     "moveTo": "Move to",
     "putaway": "Put whole pallet away",
     "move": "Move whole pallet"
+  },
+  "pin": {
+    "title": "Unlock PIN",
+    "locked": "Device locked",
+    "enter": "Enter your PIN to unlock",
+    "delete": "Delete digit",
+    "unlock": "Unlock",
+    "otherUser": "Sign in as someone else",
+    "error": "Could not unlock.",
+    "lockNow": "Lock now",
+    "intro": "The PDA locks itself after {minutes} minutes without use. With a PIN you just enter it to carry on; without one the device signs out and you need your password again.",
+    "statusSet": "A PIN is set.",
+    "statusNone": "No PIN set.",
+    "password": "Current password",
+    "pin": "PIN",
+    "newPin": "New PIN",
+    "again": "Repeat the PIN",
+    "rules": "4 to 6 digits; no repeated digit (1111) or straight sequence (1234, 4321).",
+    "save": "Save PIN",
+    "remove": "Remove PIN",
+    "mismatch": "The two PINs do not match.",
+    "saved": "PIN saved.",
+    "removed": "PIN removed.",
+    "hint": "Set a PIN so that when the device locks after {minutes} minutes you only need the PIN.",
+    "setNow": "Set PIN"
   }
 }

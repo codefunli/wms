@@ -16,6 +16,7 @@ import { taskHref } from "@/lib/task-route";
 /** PDA home: function tiles with pending counts and a big "Get next task" button. */
 export default function PdaHome() {
   const t = useTranslations("pda");
+  const tp = useTranslations("pin");
   const tc = useTranslations("common");
   const router = useRouter();
   const warehouseId = useWarehouseId();
@@ -100,8 +101,14 @@ export default function PdaHome() {
     { key: "move", ready: false }, { key: "lookup", ready: false },
   ];
 
+  const user = getUser();
   return (
     <div className="space-y-4">
+      {user && !user.hasPin && (user.pdaLockMinutes ?? 10) > 0 && (
+        <Link href="/pda/pin" className="block rounded-xl bg-amber-50 p-3 text-sm text-amber-900 shadow-sm">
+          🔒 {tp("hint", { minutes: user.pdaLockMinutes ?? 10 })} <span className="font-medium underline">{tp("setNow")}</span>
+        </Link>
+      )}
       <div className="grid grid-cols-2 gap-3">
         {tiles.map((tile) =>
           tile.ready && tile.href ? (

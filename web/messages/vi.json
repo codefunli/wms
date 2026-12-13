@@ -1212,5 +1212,30 @@
     "moveTo": "Chuyển tới vị trí",
     "putaway": "Cất cả pallet",
     "move": "Chuyển cả pallet"
+  },
+  "pin": {
+    "title": "Mã PIN mở khóa",
+    "locked": "Máy đang khóa",
+    "enter": "Nhập mã PIN để mở",
+    "delete": "Xóa số",
+    "unlock": "Mở khóa",
+    "otherUser": "Đăng nhập tài khoản khác",
+    "error": "Không mở được khóa.",
+    "lockNow": "Khóa máy ngay",
+    "intro": "PDA tự khóa sau {minutes} phút không dùng. Có mã PIN thì chỉ cần nhập PIN để làm tiếp; chưa có thì máy đăng xuất và phải nhập lại mật khẩu.",
+    "statusSet": "Đã đặt mã PIN.",
+    "statusNone": "Chưa đặt mã PIN.",
+    "password": "Mật khẩu hiện tại",
+    "pin": "Mã PIN",
+    "newPin": "Mã PIN mới",
+    "again": "Nhập lại mã PIN",
+    "rules": "4 đến 6 chữ số, không dùng số lặp (1111) hoặc dãy liên tiếp (1234, 4321).",
+    "save": "Lưu mã PIN",
+    "remove": "Bỏ mã PIN",
+    "mismatch": "Hai lần nhập mã PIN không khớp.",
+    "saved": "Đã lưu mã PIN.",
+    "removed": "Đã bỏ mã PIN.",
+    "hint": "Đặt mã PIN để khi máy tự khóa sau {minutes} phút chỉ cần nhập PIN.",
+    "setNow": "Đặt PIN"
   }
 }

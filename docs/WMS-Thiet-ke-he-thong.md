@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Phiên bản** | 0.27 |
+| **Phiên bản** | 0.28 |
 | **Cập nhật** | 12/12/2026 |
 | **Công nghệ** | Backend Spring Boot 3 (Java 21) · Frontend Next.js 15 · PostgreSQL 15+ |
 | **Trạng thái** | Đang triển khai. Đã xong: thiết kế, khung dự án, dữ liệu gốc, InventoryService, nhập kho (API và giao diện web + PDA), phân loại ABC, in nhãn GS1-128, chống gửi trùng, xuất kho (phân bổ, đợt soạn, soạn hàng, đóng gói, giao hàng; giao diện web + PDA). Tiếp theo: tồn kho, kiểm kê và điều chỉnh |
@@ -1275,6 +1275,8 @@ Tài khoản người dùng.
 | `must_change_password` | boolean | NOT NULL; `default false` | Bắt đổi mật khẩu ở lần đăng nhập tới (tài khoản mới, mật khẩu vừa đặt lại) |
 | `password_changed_at` | timestamptz |  |  |
 | `tokens_revoked_at` | timestamptz |  | Token cấp trước thời điểm này bị từ chối (khóa, đặt lại mật khẩu, đổi vai trò hoặc kho) |
+| `pin_hash` | varchar(255) |  | BCrypt của mã PIN mở khóa PDA (4–6 số); trống là chưa đặt PIN, PDA để lâu sẽ tự đăng xuất |
+| `pin_set_at` | timestamptz |  |  |
 | `is_service` | boolean | NOT NULL; `default false` | Tài khoản dịch vụ của một API client: không đăng nhập được, không hiện trong quản trị người dùng |
 | `version` | bigint | NOT NULL; `default 0` | @Version (optimistic lock) |
 
@@ -1365,7 +1367,9 @@ Refresh token của từng phiên đăng nhập; chỉ lưu mã băm, xoay vòng
 | `expires_at` | timestamptz | NOT NULL |  |
 | `last_used_at` | timestamptz |  |  |
 | `revoked_at` | timestamptz |  |  |
-| `revoke_reason` | varchar(20) |  | ROTATED, LOGOUT, REUSE, REVOKED |
+| `revoke_reason` | varchar(20) |  | ROTATED, LOGOUT, REUSE, REVOKED, PIN_FAILED |
+| `locked_at` | timestamptz |  | Phiên đang khóa (PDA để lâu hoặc bấm khóa): từ chối làm mới cho tới khi mở bằng PIN |
+| `pin_failures` | smallint | NOT NULL; `default 0` | Số lần nhập sai PIN liên tiếp của phiên; đạt auth.maxPinAttempts thì thu hồi phiên |
 | `user_agent` | varchar(255) |  |  |
 | `ip` | varchar(45) |  |  |
 
@@ -1516,6 +1520,9 @@ API REST, tài liệu hóa bằng OpenAPI 3 (springdoc-openapi). Swagger UI tạ
 | 422 | `LOT_REQUIRED` / `EXPIRY_REQUIRED` | SKU có theo dõi lô hoặc hạn dùng nhưng không nhập |
 | 422 | `SERIAL_COUNT_MISMATCH`, `SERIAL_DUPLICATE`, `SERIAL_INVALID`, `SERIAL_NOT_FOUND`, `SERIAL_NOT_AVAILABLE`, `SERIAL_NOT_ON_ORDER` | Serial thiếu, trùng, sai định dạng, không có, đang ở trạng thái khác, hoặc không thuộc đơn gốc (mục 8.25) |
 | 422 | `LPN_NOT_FOUND` | Mã LPN không có trong kho (chưa tạo hoặc thuộc kho khác) |
+| 422 | `PIN_WEAK`, `PIN_NOT_SET`, `PIN_INVALID` | Mã PIN không hợp lệ, chưa đặt PIN, sai PIN (kèm số lần còn lại) |
+| 401 | `PIN_ATTEMPTS_EXCEEDED` | Sai PIN quá số lần, phiên bị thu hồi |
+| 423 | `SESSION_LOCKED` | Phiên PDA đang khóa, mở bằng `/auth/unlock` |
 | 422 | `LOT_EXPIRED` | Lô đã hết hạn, không được phân bổ |
 | 422 | `LOT_EXPIRY_MISMATCH` | Lô đã tồn tại với hạn dùng khác hạn vừa nhập |
 | 409 | `REQUEST_IN_PROGRESS` | Request cùng `Idempotency-Key` đang được xử lý |
@@ -1564,8 +1571,12 @@ Ký hiệu cột **Mã CN** là mã chức năng ở mục 3. Đường dẫn đ
 | POST | `/auth/login` | Đăng nhập (`client`: `WEB` / `PDA`), trả access token, đặt cookie refresh token | công khai | SYS-01 |
 | POST | `/auth/refresh` | Đổi cookie refresh token lấy access token mới và cookie mới (xoay vòng); dùng lại token cũ thì thu hồi cả phiên | cookie | SYS-01 |
 | POST | `/auth/logout` | Thu hồi refresh token của phiên này, xóa cookie | cookie | SYS-01 |
+| POST | `/auth/lock` | **Khóa phiên PDA** (để lâu không dùng hoặc bấm 🔒): từ đó `/auth/refresh` trả 423 `SESSION_LOCKED` và giữ cookie. Tài khoản chưa có PIN thì 422 `PIN_NOT_SET` | cookie | SYS-01 |
+| POST | `/auth/unlock` | Mở phiên đang khóa bằng `{ pin }`, trả lời như `/auth/refresh`. Sai PIN: 422 `PIN_INVALID` kèm số lần còn lại; sai đủ `auth.maxPinAttempts` lần thì thu hồi phiên, 401 `PIN_ATTEMPTS_EXCEEDED` | cookie | SYS-01 |
 | GET | `/auth/me` | Thông tin người dùng, quyền, danh sách kho được gán | đã đăng nhập | SYS-02 |
 | PUT | `/auth/me/password` | Đổi mật khẩu (`currentPassword`, `newPassword`); trả token mới vì các token cũ của người dùng bị thu hồi | đã đăng nhập | SYS-01 |
+| PUT | `/auth/me/pin` | Đặt hoặc đổi mã PIN mở khóa PDA (`currentPassword`, `pin`); trả hồ sơ người dùng với `hasPin` | đã đăng nhập | SYS-01 |
+| DELETE | `/auth/me/pin` | Bỏ mã PIN | đã đăng nhập | SYS-01 |
 | PUT | `/auth/me/preferences` | Lưu ngôn ngữ (`locale`: `vi` / `en`) và kho mặc định | đã đăng nhập | SYS-07 |
 | GET / POST | `/users` | Danh sách (lọc `q`, `status`, `roleId`) / tạo người dùng; tạo trả `temporaryPassword` hiện một lần | `USER_MANAGE` | SYS-02 |
 | GET / PUT | `/users/{id}` | Xem / sửa hồ sơ, vai trò (`roleIds[]`) và kho (`warehouseIds[]`) cùng một lần, kèm `version` | `USER_MANAGE` | SYS-02 |
@@ -2925,6 +2936,26 @@ LPN (license plate number) là mã dán trên một pallet hoặc thùng hàng. 
 **Hàng rời pallet bằng luồng khác:** soạn hàng, điều chỉnh, kiểm kê, cất từng tác vụ, chuyển lẻ… chỉ làm giảm tồn tại vị trí. Trước khi giao dịch commit, ở mỗi (vị trí, sản phẩm, lô) vừa giảm, nếu tổng trong các pallet tại đó lớn hơn tồn thực có thì phần chênh được trừ khỏi pallet, **pallet ít hàng nhất trước** (pallet đã mở). Pallet hết hàng chuyển `EMPTY`. Hàng tăng thêm tại vị trí (kiểm kê thừa, nhập lẻ) là hàng rời, không tự vào pallet.
 
 Chưa có: xuất nguyên pallet (thùng giao hàng đã có mã riêng ở mục 8.17), gộp hoặc tách pallet, LPN lồng nhau (thùng trong pallet), kiểm kê theo LPN, mã SSCC-18 cho LPN.
+
+### 8.27. Mã PIN mở khóa PDA
+
+PDA dùng chung trong ca, để trên xe nâng hoặc kệ. Sau một lúc không dùng, máy phải khóa để người khác không thao tác bằng tài khoản đang mở, nhưng người dùng quay lại không phải gõ cả mật khẩu trên bàn phím nhỏ: chỉ cần mã PIN.
+
+**Đặt PIN:** trang `/pda/pin`, hỏi lại mật khẩu hiện tại (người mượn máy đang mở không đặt được PIN). PIN gồm 4–6 chữ số, không được là một số lặp (1111) hay dãy liên tiếp tăng hoặc giảm (1234, 4321), lỗi `PIN_WEAK`. Lưu BCrypt trong `users.pin_hash`. Quên PIN thì đăng nhập bằng mật khẩu rồi đặt lại.
+
+**Khóa do server giữ**, không chỉ là màn hình che: khóa ghi `refresh_tokens.locked_at` trên phiên hiện tại. Từ đó `/auth/refresh` trả 423 `SESSION_LOCKED` và giữ cookie, nên tải lại trang hay mở tab mới (kể cả màn hình web) đều về màn khóa. Ứng dụng bỏ access token trong bộ nhớ khi khóa; access token đã cấp vẫn hợp lệ tới khi hết hạn (tối đa 15 phút) nhưng chỉ nằm trong bộ nhớ trang đã khóa.
+
+| Khi | Xử lý |
+|---|---|
+| Không chạm, bấm phím, quét trong `auth.pdaLockMinutes` phút (mặc định 10, 0 là tắt) | Có PIN: khóa. Chưa có PIN: đăng xuất (thu hồi phiên) |
+| Bấm 🔒 ở đầu màn hình PDA | Khóa ngay |
+| Mở lại PDA sau khi tắt trình duyệt quá thời gian trên | Khóa ngay khi mở (thời điểm dùng cuối lưu trên máy) |
+| Nhập đúng PIN | Mở khóa, xóa đếm sai, cấp token mới như làm mới phiên |
+| Nhập sai PIN | Đếm trên phiên (`refresh_tokens.pin_failures`), báo số lần còn lại |
+| Sai đủ `auth.maxPinAttempts` lần (mặc định 5) | Thu hồi cả chuỗi phiên (`revoke_reason` = `PIN_FAILED`), ghi nhật ký `PIN_ATTEMPTS_EXCEEDED`; phải đăng nhập bằng mật khẩu |
+| Bấm "Đăng nhập tài khoản khác" trên màn khóa | Đăng xuất phiên đang khóa, về trang đăng nhập |
+
+PIN chỉ mở được phiên đang có trên chính máy đó (cookie HttpOnly), không dùng để đăng nhập; số lần thử bị giới hạn theo phiên nên dò PIN không có lợi. Nhật ký ghi `PIN_SET`, `PIN_REMOVED`, `PIN_ATTEMPTS_EXCEEDED`.
 ---
 
 ## 9. Thiết kế giao diện
@@ -3071,7 +3102,7 @@ Wireframe vẽ ở giao diện tiếng Anh (nhãn trên hình là khóa dịch h
 | Ô quét | Luôn giữ focus (lấy lại focus sau mỗi lần bấm nút). Nhận Enter từ máy quét để gửi. Có nút mở camera. Bàn phím ảo chỉ bật khi người dùng chạm vào ô số lượng |
 | Phản hồi | Quét đúng: tiếng bíp ngắn + rung nhẹ + viền xanh. Quét sai: tiếng báo lỗi + rung dài + thông báo đỏ nêu rõ cần quét gì. Không dùng hộp thoại phải bấm đóng cho lỗi quét |
 | Mất mạng | Không làm việc ngoại tuyến ở giai đoạn 2. Khi request lỗi mạng, màn hình giữ nguyên dữ liệu đã nhập và tự thử lại với **cùng `Idempotency-Key`**, nên không bị ghi trùng |
-| Đăng nhập | Phiên dài theo ca (refresh token 12 giờ trên PDA, cấu hình `auth.pdaRefreshTtlHours`); nút Đăng xuất ở chân màn hình PDA cho máy dùng chung. Màn hình khóa sau 10 phút không dùng, mở lại bằng mã PIN 4 số (giai đoạn 3) |
+| Đăng nhập | Phiên dài theo ca (refresh token 12 giờ trên PDA, cấu hình `auth.pdaRefreshTtlHours`); nút Đăng xuất ở chân màn hình PDA cho máy dùng chung. Màn hình khóa sau `auth.pdaLockMinutes` phút không dùng (mặc định 10) hoặc khi bấm 🔒 ở đầu màn hình, mở lại bằng mã PIN 4–6 số trên bàn phím số lớn; người chưa đặt PIN thì bị đăng xuất. Trang `/pda/pin` đặt, đổi, bỏ PIN (mục 8.27) |
 
 **Luồng màn hình soạn hàng**
 
@@ -3556,6 +3587,8 @@ create table users (
   must_change_password boolean not null default false,
   password_changed_at timestamptz,
   tokens_revoked_at timestamptz,
+  pin_hash varchar(255),
+  pin_set_at timestamptz,
   is_service boolean not null default false,
   version bigint not null default 0,
   created_at timestamptz not null default now(),
@@ -4258,6 +4291,8 @@ create table refresh_tokens (
   last_used_at timestamptz,
   revoked_at timestamptz,
   revoke_reason varchar(20),
+  locked_at timestamptz,
+  pin_failures smallint not null default 0,
   user_agent varchar(255),
   ip varchar(45),
   created_at timestamptz not null default now(),
@@ -4370,7 +4405,7 @@ create index ix_audit_logs_created_at_desc on audit_logs (created_at desc);
 | 6 | Phân loại ABC dùng cho gợi ý vị trí | **Đã xong** ở bản 0.11: bảng `product_abc`, job đêm, ghi đè (mục 8.4) |
 | 7 | Chạy thử script DDL trên PostgreSQL 15+ | **Đã xong**: Flyway chạy V1 trên PostgreSQL 16.4, Hibernate kiểm tra khớp 38 bảng |
 | 8 | Wireframe các màn hình còn lại | Mục 9 có 4 màn hình web theo 3 mẫu trang và 3 màn hình PDA; các màn hình khác dựng theo mẫu khi code |
-| 9 | Mã PIN mở khóa PDA | Giai đoạn 3 (mục 9.6) |
+| 9 | ~~Mã PIN mở khóa PDA~~ | **Đã xong** ở bản 0.28 (mục 8.27): khóa do server giữ, mở bằng PIN, giới hạn số lần sai |
 | 10 | Người duyệt bản dịch tiếng Anh | Cần chỉ định người chịu trách nhiệm thuật ngữ tiếng Anh (ví dụ "phiếu nhập" là *inbound order* hay *receipt*) |
 | 11 | Nhãn có dấu tiếng Việt trên máy in Zebra | Cần nạp font TTF có dấu vào máy in rồi đặt `wms.labels.zpl-font`; hiện ZPL in không dấu (mục 8.16) |
 | 12 | In thẳng ra máy in nhãn mạng | Hiện tải file ZPL; giai đoạn sau gửi qua cổng 9100 hoặc phần mềm in trung gian |
@@ -4397,6 +4432,7 @@ create index ix_audit_logs_created_at_desc on audit_logs (created_at desc);
 | 0.18 | 12/12/2026 | Dữ liệu gốc: màn hình danh mục và đơn vị tính, đối tác, kho và khu, vị trí (sinh hàng loạt, khóa, in nhãn), lô hàng (tạm giữ, sửa ngày); sản phẩm thêm kích thước, ảnh, tồn tối đa, đơn vị quy đổi trên cùng hộp sửa; barcode không trùng giữa sản phẩm và đơn vị quy đổi. Nhập sản phẩm và vị trí từ Excel có chạy thử và báo lỗi từng dòng (mục 8.20, 7.4.2, 9.2) |
 | 0.19 | 12/12/2026 | Bổ sung hàng (TSK-04): kiểm tra định kỳ, sau phát hành đợt / đơn, sau mỗi lần soạn từ vị trí cố định và bấm tay; tính cả hàng đang mang tới; làm tròn theo thùng; nguồn FEFO ở khu lưu trữ; giữ hàng nguồn khi sinh tác vụ, trả lại khi hủy; báo thiếu khi kho không đủ; màn hình mức tồn và PDA 4 bước. Khóa cấu hình `replenish.intervalMinutes`, `replenish.roundToCase` (mục 8.11, 8.12, 8.13, 7.4.6, 9.2) |
 | 0.20 | 12/12/2026 | Chuyển kho (INV-04): bảng `transfer_orders`, `transfer_order_lines`; xác nhận sinh đơn xuất `TRANSFER`, giao sinh phiếu nhập `TRANSFER` theo lô thực xuất; trạng thái đang vận chuyển, hao hụt khi đóng phiếu nhập thiếu; hủy theo đơn xuất; phiếu nhập chuyển kho không hủy được; nhận hàng tự lấy lô khi phiếu nhập chỉ báo một lô. Tiền tố `CK` (mục 8.14, 8.21, 7.4.4, 9.2) |
+| 0.28 | 13/12/2026 | Mã PIN mở khóa PDA: cột `users.pin_hash`, `pin_set_at`, `refresh_tokens.locked_at`, `pin_failures`; API `/auth/lock`, `/auth/unlock`, `/auth/me/pin`; PDA tự khóa sau `auth.pdaLockMinutes` phút, nút khóa, màn khóa bàn phím số, trang đặt PIN; sai quá `auth.maxPinAttempts` lần thì thu hồi phiên; mã lỗi `PIN_WEAK`, `PIN_NOT_SET`, `PIN_INVALID`, `PIN_ATTEMPTS_EXCEEDED`, `SESSION_LOCKED`. Flyway V18 (mục 7.4.4, 8.27, 9.6) |
 | 0.27 | 13/12/2026 | Pallet và mã LPN: bảng `lpns`, `lpn_contents`, cột `receipt_lines.lpn_id`, `tasks.lpn_id`; tạo và in nhãn LPN; nhận hàng vào pallet; cất cả pallet (hoàn tất mọi tác vụ cất hàng của LPN) hoặc chuyển nguyên pallet bằng hai lần quét; nội dung pallet tự trừ khi hàng rời vị trí bằng luồng khác; màn PDA và trang quản lý LPN; mã lỗi `LPN_NOT_FOUND`. Flyway V17 (mục 7.4.4, 8.26, 9.2) |
 | 0.26 | 13/12/2026 | Quản lý serial: bảng `serial_numbers`, `serial_events`; quét serial khi nhận hàng, đóng gói, khách trả hàng (kiểm tra theo đơn gốc), chia serial khi kiểm tra hàng trả; giao hàng chuyển serial sang `SHIPPED`; hủy dòng nhận, bỏ hàng khỏi thùng, hủy đơn trả serial về trạng thái trước; trang tra cứu serial và lịch sử; mã lỗi `SERIAL_*`. Flyway V16 (mục 7.4.4, 8.25, 9.2) |
 | 0.25 | 13/12/2026 | Soạn gộp rồi chia (batch picking): đợt soạn có cách soạn `DISCRETE` / `BATCH`; đợt gộp sinh tác vụ cha cho mỗi vị trí, sản phẩm, lô và giữ tác vụ con theo đơn; xác nhận và báo thiếu chia theo ưu tiên đơn; hủy đơn thu nhỏ tác vụ gộp, hủy tác vụ gộp thì tách; trạm chia hàng theo ô, đóng gói chỉ nhận phần đã chia; danh sách soạn in theo tác vụ gộp. Cột mới `waves.pick_method`, `outbound_orders.sort_slot`, `outbound_order_lines.sorted_qty`, `tasks.parent_task_id`. Flyway V15 (mục 7.4.5, 8.6, 8.24, 9.2) |

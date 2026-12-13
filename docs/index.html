@@ -104,7 +104,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </tr>
 </thead><tbody><tr>
 <td><strong>Phiên bản</strong></td>
-<td>0.27</td>
+<td>0.28</td>
 </tr>
 <tr>
 <td><strong>Cập nhật</strong></td>
@@ -1133,6 +1133,21 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </tr>
 <tr>
 <td>422</td>
+<td><code>PIN_WEAK</code>, <code>PIN_NOT_SET</code>, <code>PIN_INVALID</code></td>
+<td>Mã PIN không hợp lệ, chưa đặt PIN, sai PIN (kèm số lần còn lại)</td>
+</tr>
+<tr>
+<td>401</td>
+<td><code>PIN_ATTEMPTS_EXCEEDED</code></td>
+<td>Sai PIN quá số lần, phiên bị thu hồi</td>
+</tr>
+<tr>
+<td>423</td>
+<td><code>SESSION_LOCKED</code></td>
+<td>Phiên PDA đang khóa, mở bằng <code>/auth/unlock</code></td>
+</tr>
+<tr>
+<td>422</td>
 <td><code>LOT_EXPIRED</code></td>
 <td>Lô đã hết hạn, không được phân bổ</td>
 </tr>
@@ -1227,6 +1242,20 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <td>SYS-01</td>
 </tr>
 <tr>
+<td>POST</td>
+<td><code>/auth/lock</code></td>
+<td><strong>Khóa phiên PDA</strong> (để lâu không dùng hoặc bấm 🔒): từ đó <code>/auth/refresh</code> trả 423 <code>SESSION_LOCKED</code> và giữ cookie. Tài khoản chưa có PIN thì 422 <code>PIN_NOT_SET</code></td>
+<td>cookie</td>
+<td>SYS-01</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/auth/unlock</code></td>
+<td>Mở phiên đang khóa bằng <code>{ pin }</code>, trả lời như <code>/auth/refresh</code>. Sai PIN: 422 <code>PIN_INVALID</code> kèm số lần còn lại; sai đủ <code>auth.maxPinAttempts</code> lần thì thu hồi phiên, 401 <code>PIN_ATTEMPTS_EXCEEDED</code></td>
+<td>cookie</td>
+<td>SYS-01</td>
+</tr>
+<tr>
 <td>GET</td>
 <td><code>/auth/me</code></td>
 <td>Thông tin người dùng, quyền, danh sách kho được gán</td>
@@ -1237,6 +1266,20 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <td>PUT</td>
 <td><code>/auth/me/password</code></td>
 <td>Đổi mật khẩu (<code>currentPassword</code>, <code>newPassword</code>); trả token mới vì các token cũ của người dùng bị thu hồi</td>
+<td>đã đăng nhập</td>
+<td>SYS-01</td>
+</tr>
+<tr>
+<td>PUT</td>
+<td><code>/auth/me/pin</code></td>
+<td>Đặt hoặc đổi mã PIN mở khóa PDA (<code>currentPassword</code>, <code>pin</code>); trả hồ sơ người dùng với <code>hasPin</code></td>
+<td>đã đăng nhập</td>
+<td>SYS-01</td>
+</tr>
+<tr>
+<td>DELETE</td>
+<td><code>/auth/me/pin</code></td>
+<td>Bỏ mã PIN</td>
 <td>đã đăng nhập</td>
 <td>SYS-01</td>
 </tr>
@@ -4551,6 +4594,44 @@ RETURNING last_value;</code></pre>
 </tbody></table></div>
 <p><strong>Hàng rời pallet bằng luồng khác:</strong> soạn hàng, điều chỉnh, kiểm kê, cất từng tác vụ, chuyển lẻ… chỉ làm giảm tồn tại vị trí. Trước khi giao dịch commit, ở mỗi (vị trí, sản phẩm, lô) vừa giảm, nếu tổng trong các pallet tại đó lớn hơn tồn thực có thì phần chênh được trừ khỏi pallet, <strong>pallet ít hàng nhất trước</strong> (pallet đã mở). Pallet hết hàng chuyển <code>EMPTY</code>. Hàng tăng thêm tại vị trí (kiểm kê thừa, nhập lẻ) là hàng rời, không tự vào pallet.</p>
 <p>Chưa có: xuất nguyên pallet (thùng giao hàng đã có mã riêng ở mục 8.17), gộp hoặc tách pallet, LPN lồng nhau (thùng trong pallet), kiểm kê theo LPN, mã SSCC-18 cho LPN.</p>
+<h3 id="827-ma-pin-mo-khoa-pda">8.27. Mã PIN mở khóa PDA</h3>
+<p>PDA dùng chung trong ca, để trên xe nâng hoặc kệ. Sau một lúc không dùng, máy phải khóa để người khác không thao tác bằng tài khoản đang mở, nhưng người dùng quay lại không phải gõ cả mật khẩu trên bàn phím nhỏ: chỉ cần mã PIN.</p>
+<p><strong>Đặt PIN:</strong> trang <code>/pda/pin</code>, hỏi lại mật khẩu hiện tại (người mượn máy đang mở không đặt được PIN). PIN gồm 4–6 chữ số, không được là một số lặp (1111) hay dãy liên tiếp tăng hoặc giảm (1234, 4321), lỗi <code>PIN_WEAK</code>. Lưu BCrypt trong <code>users.pin_hash</code>. Quên PIN thì đăng nhập bằng mật khẩu rồi đặt lại.</p>
+<p><strong>Khóa do server giữ</strong>, không chỉ là màn hình che: khóa ghi <code>refresh_tokens.locked_at</code> trên phiên hiện tại. Từ đó <code>/auth/refresh</code> trả 423 <code>SESSION_LOCKED</code> và giữ cookie, nên tải lại trang hay mở tab mới (kể cả màn hình web) đều về màn khóa. Ứng dụng bỏ access token trong bộ nhớ khi khóa; access token đã cấp vẫn hợp lệ tới khi hết hạn (tối đa 15 phút) nhưng chỉ nằm trong bộ nhớ trang đã khóa.</p>
+<div class="tw"><table class="stack"><thead><tr>
+<th>Khi</th>
+<th>Xử lý</th>
+</tr>
+</thead><tbody><tr>
+<td>Không chạm, bấm phím, quét trong <code>auth.pdaLockMinutes</code> phút (mặc định 10, 0 là tắt)</td>
+<td>Có PIN: khóa. Chưa có PIN: đăng xuất (thu hồi phiên)</td>
+</tr>
+<tr>
+<td>Bấm 🔒 ở đầu màn hình PDA</td>
+<td>Khóa ngay</td>
+</tr>
+<tr>
+<td>Mở lại PDA sau khi tắt trình duyệt quá thời gian trên</td>
+<td>Khóa ngay khi mở (thời điểm dùng cuối lưu trên máy)</td>
+</tr>
+<tr>
+<td>Nhập đúng PIN</td>
+<td>Mở khóa, xóa đếm sai, cấp token mới như làm mới phiên</td>
+</tr>
+<tr>
+<td>Nhập sai PIN</td>
+<td>Đếm trên phiên (<code>refresh_tokens.pin_failures</code>), báo số lần còn lại</td>
+</tr>
+<tr>
+<td>Sai đủ <code>auth.maxPinAttempts</code> lần (mặc định 5)</td>
+<td>Thu hồi cả chuỗi phiên (<code>revoke_reason</code> = <code>PIN_FAILED</code>), ghi nhật ký <code>PIN_ATTEMPTS_EXCEEDED</code>; phải đăng nhập bằng mật khẩu</td>
+</tr>
+<tr>
+<td>Bấm &quot;Đăng nhập tài khoản khác&quot; trên màn khóa</td>
+<td>Đăng xuất phiên đang khóa, về trang đăng nhập</td>
+</tr>
+</tbody></table></div>
+<p>PIN chỉ mở được phiên đang có trên chính máy đó (cookie HttpOnly), không dùng để đăng nhập; số lần thử bị giới hạn theo phiên nên dò PIN không có lợi. Nhật ký ghi <code>PIN_SET</code>, <code>PIN_REMOVED</code>, <code>PIN_ATTEMPTS_EXCEEDED</code>.</p>
 
 <h2 id="9-thiet-ke-giao-dien">9. Thiết kế giao diện</h2>
 <h3 id="91-nguyen-tac">9.1. Nguyên tắc</h3>
@@ -4994,7 +5075,7 @@ RETURNING last_value;</code></pre>
 </tr>
 <tr>
 <td>Đăng nhập</td>
-<td>Phiên dài theo ca (refresh token 12 giờ trên PDA, cấu hình <code>auth.pdaRefreshTtlHours</code>); nút Đăng xuất ở chân màn hình PDA cho máy dùng chung. Màn hình khóa sau 10 phút không dùng, mở lại bằng mã PIN 4 số (giai đoạn 3)</td>
+<td>Phiên dài theo ca (refresh token 12 giờ trên PDA, cấu hình <code>auth.pdaRefreshTtlHours</code>); nút Đăng xuất ở chân màn hình PDA cho máy dùng chung. Màn hình khóa sau <code>auth.pdaLockMinutes</code> phút không dùng (mặc định 10) hoặc khi bấm 🔒 ở đầu màn hình, mở lại bằng mã PIN 4–6 số trên bàn phím số lớn; người chưa đặt PIN thì bị đăng xuất. Trang <code>/pda/pin</code> đặt, đổi, bỏ PIN (mục 8.27)</td>
 </tr>
 </tbody></table></div>
 <p><strong>Luồng màn hình soạn hàng</strong></p>
@@ -5264,8 +5345,8 @@ RETURNING last_value;</code></pre>
 </tr>
 <tr>
 <td>9</td>
-<td>Mã PIN mở khóa PDA</td>
-<td>Giai đoạn 3 (mục 9.6)</td>
+<td><del>Mã PIN mở khóa PDA</del></td>
+<td><strong>Đã xong</strong> ở bản 0.28 (mục 8.27): khóa do server giữ, mở bằng PIN, giới hạn số lần sai</td>
 </tr>
 <tr>
 <td>10</td>
@@ -5378,6 +5459,11 @@ RETURNING last_value;</code></pre>
 <td>0.20</td>
 <td>12/12/2026</td>
 <td>Chuyển kho (INV-04): bảng <code>transfer_orders</code>, <code>transfer_order_lines</code>; xác nhận sinh đơn xuất <code>TRANSFER</code>, giao sinh phiếu nhập <code>TRANSFER</code> theo lô thực xuất; trạng thái đang vận chuyển, hao hụt khi đóng phiếu nhập thiếu; hủy theo đơn xuất; phiếu nhập chuyển kho không hủy được; nhận hàng tự lấy lô khi phiếu nhập chỉ báo một lô. Tiền tố <code>CK</code> (mục 8.14, 8.21, 7.4.4, 9.2)</td>
+</tr>
+<tr>
+<td>0.28</td>
+<td>13/12/2026</td>
+<td>Mã PIN mở khóa PDA: cột <code>users.pin_hash</code>, <code>pin_set_at</code>, <code>refresh_tokens.locked_at</code>, <code>pin_failures</code>; API <code>/auth/lock</code>, <code>/auth/unlock</code>, <code>/auth/me/pin</code>; PDA tự khóa sau <code>auth.pdaLockMinutes</code> phút, nút khóa, màn khóa bàn phím số, trang đặt PIN; sai quá <code>auth.maxPinAttempts</code> lần thì thu hồi phiên; mã lỗi <code>PIN_WEAK</code>, <code>PIN_NOT_SET</code>, <code>PIN_INVALID</code>, <code>PIN_ATTEMPTS_EXCEEDED</code>, <code>SESSION_LOCKED</code>. Flyway V18 (mục 7.4.4, 8.27, 9.6)</td>
 </tr>
 <tr>
 <td>0.27</td>
@@ -5870,6 +5956,8 @@ failed_login_count|integer|NN|Số lần sai mật khẩu liên tiếp; đạt a
 must_change_password|boolean|NN|Bắt đổi mật khẩu ở lần đăng nhập tới (tài khoản mới, mật khẩu vừa đặt lại)|default false
 password_changed_at|timestamptz||
 tokens_revoked_at|timestamptz||Token cấp trước thời điểm này bị từ chối (khóa, đặt lại mật khẩu, đổi vai trò hoặc kho)
+pin_hash|varchar(255)||BCrypt của mã PIN mở khóa PDA (4–6 số); trống là chưa đặt PIN, PDA để lâu sẽ tự đăng xuất
+pin_set_at|timestamptz||
 is_service|boolean|NN|Tài khoản dịch vụ của một API client: không đăng nhập được, không hiện trong quản trị người dùng|default false
 version|bigint|NN|@Version (optimistic lock)|default 0`);
 t('api_clients','sys','Hệ thống bên ngoài (ERP, sàn TMĐT, đơn vị vận chuyển) gọi API tích hợp bằng API key. Mỗi client có một tài khoản dịch vụ trong users; kho được phép lấy từ user_warehouses của tài khoản đó.',`
@@ -5919,7 +6007,9 @@ client|varchar(10)|NN|WEB, PDA — quyết định thời hạn|default 'WEB'
 expires_at|timestamptz|NN|
 last_used_at|timestamptz||
 revoked_at|timestamptz||
-revoke_reason|varchar(20)||ROTATED, LOGOUT, REUSE, REVOKED
+revoke_reason|varchar(20)||ROTATED, LOGOUT, REUSE, REVOKED, PIN_FAILED
+locked_at|timestamptz||Phiên đang khóa (PDA để lâu hoặc bấm khóa): từ chối làm mới cho tới khi mở bằng PIN
+pin_failures|smallint|NN|Số lần nhập sai PIN liên tiếp của phiên; đạt auth.maxPinAttempts thì thu hồi phiên|default 0
 user_agent|varchar(255)||
 ip|varchar(45)||`,{i:['user_id','family_id']});
 t('roles','sys','Vai trò.',`
@@ -5968,7 +6058,7 @@ for(const x of T)for(const c of x.c){const d=fkOf(c);if(!d||d===x.n)continue;con
 const nFk=T.reduce((a,x)=>a+x.c.filter(c=>fkOf(c)).length,0);
 const esc=s=>String(s).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const aid=n=>'t-'+n.replace(/_/g,'-');
-document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.27</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>180</b>dòng endpoint</span>`;
+document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.28</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>184</b>dòng endpoint</span>`;
 
 /* ---------- diagram ---------- */
 const CW=240,BW=190,BH=30,GAP=12,X0=20,Y0=58;const pos={};

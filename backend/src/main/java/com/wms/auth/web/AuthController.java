@@ -7,7 +7,11 @@ import com.wms.auth.web.AuthDtos.ChangePasswordRequest;
 import com.wms.auth.web.AuthDtos.LoginRequest;
 import com.wms.auth.web.AuthDtos.LoginResponse;
 import com.wms.auth.web.AuthDtos.MeResponse;
+import com.wms.auth.web.AuthDtos.PinRequest;
 import com.wms.auth.web.AuthDtos.PreferencesRequest;
+import com.wms.auth.web.AuthDtos.UnlockRequest;
+import com.wms.common.error.ApiException;
+import com.wms.common.error.ErrorCode;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
@@ -17,6 +21,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseCookie;
 import org.springframework.web.bind.annotation.CookieValue;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -56,6 +61,12 @@ public class AuthController {
                                  HttpServletResponse res) {
         try {
             return withCookie(auth.refresh(token, userAgent(req), ip(req)), res);
+        } catch (ApiException e) {
+            // A locked session keeps its cookie: the PIN reopens it
+            if (e.code() != ErrorCode.SESSION_LOCKED) {
+                res.addHeader(HttpHeaders.SET_COOKIE, cookie("", Duration.ZERO).toString());
+            }
+            throw e;
         } catch (RuntimeException e) {
             // A dead cookie is removed so the browser stops sending it
             res.addHeader(HttpHeaders.SET_COOKIE, cookie("", Duration.ZERO).toString());
@@ -68,6 +79,37 @@ public class AuthController {
     public void logout(@CookieValue(name = COOKIE, required = false) String token, HttpServletResponse res) {
         auth.logout(token);
         res.addHeader(HttpHeaders.SET_COOKIE, cookie("", Duration.ZERO).toString());
+    }
+
+    /** Locks this session (PDA idle or lock button): design doc 8.27. */
+    @PostMapping("/lock")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void lock(@CookieValue(name = COOKIE, required = false) String token) {
+        auth.lock(token);
+    }
+
+    /** Reopens a locked session with the PIN; answers like a refresh. */
+    @PostMapping("/unlock")
+    public LoginResponse unlock(@CookieValue(name = COOKIE, required = false) String token, @Valid @RequestBody UnlockRequest body,
+                                HttpServletRequest req, HttpServletResponse res) {
+        try {
+            return withCookie(auth.unlock(token, body.pin(), userAgent(req), ip(req)), res);
+        } catch (ApiException e) {
+            if (e.code() == ErrorCode.PIN_ATTEMPTS_EXCEEDED || e.code() == ErrorCode.UNAUTHORIZED) {
+                res.addHeader(HttpHeaders.SET_COOKIE, cookie("", Duration.ZERO).toString());
+            }
+            throw e;
+        }
+    }
+
+    @PutMapping("/me/pin")
+    public MeResponse setPin(@Valid @RequestBody PinRequest body) {
+        return auth.setPin(CurrentUser.require().id(), body.currentPassword(), body.pin());
+    }
+
+    @DeleteMapping("/me/pin")
+    public MeResponse removePin() {
+        return auth.removePin(CurrentUser.require().id());
     }
 
     @GetMapping("/me")

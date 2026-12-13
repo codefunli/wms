@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import { LanguageSwitcher } from "./language-switcher";
 import { NotificationBell } from "@/components/notification-bell";
 import { RealtimeProvider } from "@/components/realtime";
-import { ensureSession, logout, type Me } from "@/lib/session";
+import { ensureSession, isLocked, logout, type Me } from "@/lib/session";
 import { setWarehouseId, useWarehouseId } from "@/lib/warehouse";
 
 type Item = { key: string; href: string; perm?: string; ready?: boolean };
@@ -72,7 +72,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     .sort((x, y) => y.length - x.length)[0];
 
   useEffect(() => {
-    ensureSession().then((u) => (u ? setUser(u) : router.replace("/login")));
+    ensureSession().then((u) => (u ? setUser(u) : router.replace(isLocked() ? "/pda" : "/login")));
   }, [router]);
 
   // A temporary password must be replaced before anything else

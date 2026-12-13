@@ -43,7 +43,11 @@ public class RefreshTokenService {
     public record Rotation(Outcome outcome, Session session, String token, Duration ttl) {
     }
 
-    public enum Outcome { ROTATED, GRACE, INVALID, REUSED }
+    public enum Outcome { ROTATED, GRACE, INVALID, REUSED, LOCKED }
+
+    /** The live token behind a cookie, for locking and unlocking. */
+    public record Live(Long id, Long userId, UUID family, boolean locked, int pinFailures) {
+    }
 
     private final JdbcTemplate jdbc;
     private final SettingsService settings;
@@ -76,12 +80,13 @@ public class RefreshTokenService {
         }
         List<Object[]> rows = jdbc.query("""
                 select t.id, t.user_id, t.family_id, t.client, t.expires_at, t.revoked_at, t.revoke_reason, t.created_at,
-                       u.status, u.tokens_revoked_at
+                       u.status, u.tokens_revoked_at, t.locked_at
                 from refresh_tokens t join users u on u.id = t.user_id
                 where t.token_hash = ? for update of t""",
                 (rs, i) -> new Object[] {rs.getLong(1), rs.getLong(2), rs.getObject(3, UUID.class), rs.getString(4),
                         rs.getTimestamp(5).toInstant(), instant(rs.getTimestamp(6)), rs.getString(7),
-                        rs.getTimestamp(8).toInstant(), rs.getString(9), instant(rs.getTimestamp(10))}, hash(raw));
+                        rs.getTimestamp(8).toInstant(), rs.getString(9), instant(rs.getTimestamp(10)),
+                        instant(rs.getTimestamp(11))}, hash(raw));
         if (rows.isEmpty()) {
             return new Rotation(Outcome.INVALID, null, null, null);
         }
@@ -108,9 +113,48 @@ public class RefreshTokenService {
             jdbc.update("update refresh_tokens set revoked_at = now(), revoke_reason = 'REVOKED' where id = ?", id);
             return new Rotation(Outcome.INVALID, session, null, null);
         }
+        if (r[10] != null) {
+            // A locked session only reopens through the PIN (design doc 8.27): a reload must not get past the lock
+            return new Rotation(Outcome.LOCKED, session, null, null);
+        }
         jdbc.update("update refresh_tokens set revoked_at = now(), revoke_reason = 'ROTATED', last_used_at = now() where id = ?", id);
         String next = insert(session.userId(), session.client(), family, userAgent, ip);
         return new Rotation(Outcome.ROTATED, session, next, ttl(session.client()));
+    }
+
+    /** The unrevoked, unexpired token behind a cookie, locked for update; null when there is none. */
+    @Transactional
+    public Live live(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        List<Live> rows = jdbc.query("""
+                select id, user_id, family_id, locked_at is not null, pin_failures from refresh_tokens
+                where token_hash = ? and revoked_at is null and expires_at > now() for update""",
+                (rs, i) -> new Live(rs.getLong(1), rs.getLong(2), rs.getObject(3, UUID.class), rs.getBoolean(4), rs.getInt(5)), hash(raw));
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    @Transactional
+    public void lock(Long id) {
+        jdbc.update("update refresh_tokens set locked_at = coalesce(locked_at, now()) where id = ?", id);
+    }
+
+    @Transactional
+    public void unlock(Long id) {
+        jdbc.update("update refresh_tokens set locked_at = null, pin_failures = 0 where id = ?", id);
+    }
+
+    /** Counts a wrong PIN; returns the failures so far. */
+    @Transactional
+    public int pinFailed(Long id) {
+        return jdbc.queryForObject("update refresh_tokens set pin_failures = pin_failures + 1 where id = ? returning pin_failures",
+                Integer.class, id);
+    }
+
+    @Transactional
+    public void revokeFamily(UUID family) {
+        revokeFamily(family, "PIN_FAILED");
     }
 
     /** Logout: ends this session only. Returns the user, if the token was known, for the audit log. */

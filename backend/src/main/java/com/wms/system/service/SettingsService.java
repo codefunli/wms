@@ -41,6 +41,8 @@ public class SettingsService {
     public static final String AUTH_PASSWORD_MIN_LENGTH = "auth.passwordMinLength";
     public static final String AUTH_REFRESH_TTL_HOURS = "auth.refreshTtlHours";
     public static final String AUTH_PDA_REFRESH_TTL_HOURS = "auth.pdaRefreshTtlHours";
+    public static final String AUTH_PDA_LOCK_MINUTES = "auth.pdaLockMinutes";
+    public static final String AUTH_MAX_PIN_ATTEMPTS = "auth.maxPinAttempts";
     public static final String INTEGRATION_RATE_LIMIT = "integration.rateLimitPerMinute";
     public static final String REPLENISH_INTERVAL_MINUTES = "replenish.intervalMinutes";
     public static final String REPLENISH_ROUND_TO_CASE = "replenish.roundToCase";
