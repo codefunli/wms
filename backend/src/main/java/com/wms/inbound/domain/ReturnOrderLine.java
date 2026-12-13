@@ -4,18 +4,20 @@ package com.wms.inbound.domain;
 import com.wms.common.domain.BaseEntity;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
-import jakarta.persistence.EnumType;
-import jakarta.persistence.Enumerated;
 import jakarta.persistence.Table;
 import java.math.BigDecimal;
+import java.time.Instant;
 
-/** Customer return lines (table {@code return_order_lines}). */
+/** Customer return lines (requested and received) (table {@code return_order_lines}). */
 @Entity
 @Table(name = "return_order_lines")
 public class ReturnOrderLine extends BaseEntity {
 
     @Column(name = "return_order_id", nullable = false)
     private Long returnOrderId;
+
+    @Column(name = "outbound_order_line_id")
+    private Long outboundOrderLineId;
 
     @Column(name = "product_id", nullable = false)
     private Long productId;
@@ -26,13 +28,20 @@ public class ReturnOrderLine extends BaseEntity {
     @Column(name = "qty", nullable = false, precision = 18, scale = 3)
     private BigDecimal qty;
 
-    @Enumerated(EnumType.STRING)
-    @Column(name = "condition", length = 20)
-    private ReturnCondition condition;
+    @Column(name = "received_qty", nullable = false, precision = 18, scale = 3)
+    private BigDecimal receivedQty;
 
-    @Enumerated(EnumType.STRING)
-    @Column(name = "disposition", length = 20)
-    private ReturnDisposition disposition;
+    @Column(name = "location_id")
+    private Long locationId;
+
+    @Column(name = "inspected_by")
+    private Long inspectedBy;
+
+    @Column(name = "inspected_at")
+    private Instant inspectedAt;
+
+    @Column(name = "note", length = 255)
+    private String note;
 
     public Long getReturnOrderId() {
         return returnOrderId;
@@ -40,6 +49,14 @@ public class ReturnOrderLine extends BaseEntity {
 
     public void setReturnOrderId(Long returnOrderId) {
         this.returnOrderId = returnOrderId;
+    }
+
+    public Long getOutboundOrderLineId() {
+        return outboundOrderLineId;
+    }
+
+    public void setOutboundOrderLineId(Long outboundOrderLineId) {
+        this.outboundOrderLineId = outboundOrderLineId;
     }
 
     public Long getProductId() {
@@ -66,19 +83,43 @@ public class ReturnOrderLine extends BaseEntity {
         this.qty = qty;
     }
 
-    public ReturnCondition getCondition() {
-        return condition;
+    public BigDecimal getReceivedQty() {
+        return receivedQty;
     }
 
-    public void setCondition(ReturnCondition condition) {
-        this.condition = condition;
+    public void setReceivedQty(BigDecimal receivedQty) {
+        this.receivedQty = receivedQty;
     }
 
-    public ReturnDisposition getDisposition() {
-        return disposition;
+    public Long getLocationId() {
+        return locationId;
     }
 
-    public void setDisposition(ReturnDisposition disposition) {
-        this.disposition = disposition;
+    public void setLocationId(Long locationId) {
+        this.locationId = locationId;
+    }
+
+    public Long getInspectedBy() {
+        return inspectedBy;
+    }
+
+    public void setInspectedBy(Long inspectedBy) {
+        this.inspectedBy = inspectedBy;
+    }
+
+    public Instant getInspectedAt() {
+        return inspectedAt;
+    }
+
+    public void setInspectedAt(Instant inspectedAt) {
+        this.inspectedAt = inspectedAt;
+    }
+
+    public String getNote() {
+        return note;
+    }
+
+    public void setNote(String note) {
+        this.note = note;
     }
 }

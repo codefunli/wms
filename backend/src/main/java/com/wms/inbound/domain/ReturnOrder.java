@@ -7,6 +7,8 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
+import java.time.Instant;
 
 /** Customer returns (RMA) (table {@code return_orders}). */
 @Entity
@@ -25,12 +27,34 @@ public class ReturnOrder extends BaseEntity {
     @Column(name = "customer_id")
     private Long customerId;
 
+    @Column(name = "external_ref", length = 50)
+    private String externalRef;
+
     @Column(name = "reason", length = 255)
     private String reason;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 20)
     private ReturnOrderStatus status;
+
+    @Column(name = "receive_location_id")
+    private Long receiveLocationId;
+
+    @Column(name = "received_by")
+    private Long receivedBy;
+
+    @Column(name = "received_at")
+    private Instant receivedAt;
+
+    @Column(name = "closed_at")
+    private Instant closedAt;
+
+    @Column(name = "note")
+    private String note;
+
+    @Version
+    @Column(name = "version", nullable = false)
+    private Long version;
 
     public String getReturnNo() {
         return returnNo;
@@ -64,6 +88,14 @@ public class ReturnOrder extends BaseEntity {
         this.customerId = customerId;
     }
 
+    public String getExternalRef() {
+        return externalRef;
+    }
+
+    public void setExternalRef(String externalRef) {
+        this.externalRef = externalRef;
+    }
+
     public String getReason() {
         return reason;
     }
@@ -78,5 +110,53 @@ public class ReturnOrder extends BaseEntity {
 
     public void setStatus(ReturnOrderStatus status) {
         this.status = status;
+    }
+
+    public Long getReceiveLocationId() {
+        return receiveLocationId;
+    }
+
+    public void setReceiveLocationId(Long receiveLocationId) {
+        this.receiveLocationId = receiveLocationId;
+    }
+
+    public Long getReceivedBy() {
+        return receivedBy;
+    }
+
+    public void setReceivedBy(Long receivedBy) {
+        this.receivedBy = receivedBy;
+    }
+
+    public Instant getReceivedAt() {
+        return receivedAt;
+    }
+
+    public void setReceivedAt(Instant receivedAt) {
+        this.receivedAt = receivedAt;
+    }
+
+    public Instant getClosedAt() {
+        return closedAt;
+    }
+
+    public void setClosedAt(Instant closedAt) {
+        this.closedAt = closedAt;
+    }
+
+    public String getNote() {
+        return note;
+    }
+
+    public void setNote(String note) {
+        this.note = note;
+    }
+
+    public Long getVersion() {
+        return version;
+    }
+
+    public void setVersion(Long version) {
+        this.version = version;
     }
 }

@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Phiên bản** | 0.8 |
-| **Cập nhật** | 10/12/2026 |
+| **Phiên bản** | 0.29 |
+| **Cập nhật** | 12/12/2026 |
 | **Công nghệ** | Backend Spring Boot 3 (Java 21) · Frontend Next.js 15 · PostgreSQL 15+ |
-| **Trạng thái** | Đang thiết kế. Đã xong: phạm vi chức năng, kiến trúc, ERD, API, quy tắc nghiệp vụ, giao diện, đa ngôn ngữ, khung dự án (đăng nhập, sản phẩm). Đang làm: các module nghiệp vụ |
+| **Trạng thái** | Đang triển khai. Đã xong: thiết kế, khung dự án, dữ liệu gốc, InventoryService, nhập kho (API và giao diện web + PDA), phân loại ABC, in nhãn GS1-128, chống gửi trùng, xuất kho (phân bổ, đợt soạn, soạn hàng, đóng gói, giao hàng; giao diện web + PDA). Tiếp theo: tồn kho, kiểm kê và điều chỉnh |
 
 ## Mục lục
 
@@ -108,7 +108,7 @@ Ngoài vai trò, người dùng còn bị giới hạn **theo kho** (bảng `use
 | INV-01 | Tra cứu tồn | Theo SKU, vị trí, lô, hạn dùng, trạng thái; hiển thị tồn thực tế, đã giữ và khả dụng |
 | INV-02 | Sổ giao dịch | Lịch sử mọi biến động; lọc theo SKU, vị trí, chứng từ, người thực hiện |
 | INV-03 | Chuyển vị trí | Chuyển hàng giữa các vị trí trong kho |
-| INV-04 | Chuyển kho | Tạo cặp phiếu xuất (kho đi) và nhập (kho đến) |
+| INV-04 | Chuyển kho | Phiếu chuyển kho sinh đơn xuất ở kho đi; khi giao sinh phiếu nhập ở kho đến theo đúng lô đã xuất; theo dõi hàng đang vận chuyển và hao hụt |
 | INV-05 | Đổi trạng thái tồn | Khả dụng ↔ cách ly / giữ / hỏng |
 | INV-06 | Kiểm kê | Toàn bộ, xoay vòng hoặc đột xuất; hỗ trợ kiểm mù; đếm lại khi lệch |
 | INV-07 | Điều chỉnh tồn | Tạo phiếu điều chỉnh theo lý do, cần duyệt trước khi ghi sổ |
@@ -168,7 +168,7 @@ Ngoài vai trò, người dùng còn bị giới hạn **theo kho** (bảng `use
 | Tác vụ | `PENDING` → `ASSIGNED` → `IN_PROGRESS` → `DONE` (hoặc `CANCELLED`) |
 | Kiểm kê | `DRAFT` → `IN_PROGRESS` → `REVIEW` → `COMPLETED` (hoặc `CANCELLED`) |
 | Điều chỉnh tồn | `DRAFT` → `PENDING_APPROVAL` → `APPROVED` / `REJECTED` |
-| Trả hàng | `REQUESTED` → `RECEIVED` → `INSPECTED` → `CLOSED` |
+| Trả hàng | `REQUESTED` → `RECEIVING` → `RECEIVED` → `INSPECTED` → `CLOSED`; hủy khi `REQUESTED` → `CANCELLED` (mục 8.17) |
 
 **Phiếu nhập**
 
@@ -346,6 +346,22 @@ flowchart LR
 
 Khi khởi động, Hibernate kiểm tra từng entity khớp với bảng do Flyway tạo; lệch là ứng dụng không chạy, nên ERD, DDL và code luôn đồng bộ. Khóa ngoại được ánh xạ thành cột id (`Long`), không dùng `@ManyToOne` giữa các module, để ranh giới module rõ ràng.
 
+**Tình trạng triển khai**
+
+| Phần | Đã có | Test |
+|---|---|---|
+| Đăng nhập, phân quyền, phạm vi kho | `/auth/login`, `/auth/me`, `/auth/me/preferences`; quyền trong JWT; kiểm tra kho được gán | Có |
+| Dữ liệu gốc | Sản phẩm, đơn vị quy đổi, đơn vị tính, danh mục (cây, chặn vòng lặp), đối tác, kho, khu, vị trí (sinh hàng loạt, quét mã, khóa/mở) | Có |
+| Tồn kho | `InventoryService` (nhận, xuất, chuyển, đổi trạng thái, giữ, nhả); tra cứu tồn, tồn theo sản phẩm, theo vị trí, sổ giao dịch; chuyển vị trí và đổi trạng thái qua API | Có, gồm chạy song song |
+| Nhập kho | Phiếu nhập (tạo, sửa, xóa khi `DRAFT`, xác nhận, hủy, đóng khi thiếu hàng); lần nhận tại cửa nhận; quét nhận theo mã sản phẩm, mã đơn vị hoặc SKU, tự quy đổi về đơn vị gốc; tạo lô, kiểm tra hạn dùng, ngưỡng nhận vượt, hàng hỏng; xóa dòng quét nhầm; QC; hoàn tất sinh tác vụ cất hàng; gợi ý vị trí cất hàng theo phân loại ABC (mục 8.4); quét nhãn GS1-128 tự điền lô, hạn dùng, số lượng; in nhãn hàng PDF/ZPL (mục 8.16) | Có, cả luồng qua API |
+| Tác vụ | Hàng đợi tác vụ: danh sách, của tôi, nhận tác vụ tiếp theo (`SKIP LOCKED`), tự nhận, giao, bắt đầu, trả lại, hủy; xác nhận cất hàng hoặc chuyển vị trí (làm từng phần, kiểm tra khu theo trạng thái tồn, sức chứa, quản lý được bỏ qua bằng `force`) | Có |
+| Phân loại ABC | Job đêm 01:30 tính theo lượt soạn 90 ngày; xem, tính lại, ghi đè từng sản phẩm (mục 8.4) | Có |
+| Nhãn và mã vạch | Nhãn hàng 100×150 mm theo lần nhận, nhãn vị trí 100×50 mm; PDF (font có dấu tiếng Việt) và ZPL cho máy in Zebra; giải mã GS1-128 (mục 8.16) | Có |
+| Chống gửi trùng | Header `Idempotency-Key` cho mọi `POST`/`PUT`/`DELETE`, lưu Redis (mục 8.15) | Có |
+| Xuất kho, kiểm kê, điều chỉnh tồn | Chưa | — |
+| Giao diện web | Đăng nhập, dashboard tạm, sản phẩm; nhập kho: danh sách phiếu (lọc theo trạng thái, tiến độ), tạo/sửa phiếu, chi tiết phiếu (dòng, lần nhận, QC, tác vụ cất, in nhãn), hàng chờ QC; điều phối tác vụ; phân loại ABC; chọn kho làm việc | Build + lint + chạy thử trình duyệt |
+| Giao diện PDA (`/pda`) | Trang chính dạng ô lớn, nhận tác vụ tiếp theo; nhận hàng (chọn phiếu, cửa nhận, quét, sửa số lượng/lô/hạn, xóa lần quét, hoàn tất, in nhãn); cất hàng theo 3 bước quét hàng → quét vị trí → xác nhận số lượng | Build + lint + chạy thử trình duyệt |
+
 **Chạy ở máy dev**
 
 | Bước | Lệnh |
@@ -355,6 +371,7 @@ Khi khởi động, Hibernate kiểm tra từng entity khớp với bảng do Fl
 | Frontend | `cd web && npm run dev`; `/api` được chuyển tiếp sang backend theo `API_URL` |
 | Test backend | `mvn test`: chạy trên PostgreSQL 16 nhúng (không cần Docker), gồm Flyway + kiểm tra entity |
 | Kiểm tra bản dịch | `npm run i18n:check`: `vi.json` và `en.json` phải có cùng bộ khóa |
+| Dữ liệu mẫu | `node scripts/seed-demo.mjs`: tạo kho `HN01`, các khu, vị trí, sản phẩm có mã thùng, một phiếu nhập đã xác nhận (chạy lại được) |
 
 ## 6. Thiết kế cơ sở dữ liệu
 
@@ -480,7 +497,7 @@ flowchart LR
 |---|---|
 | Dữ liệu gốc | `categories`, `uoms`, `products`, `product_uoms`, `partners`, `warehouses`, `zones`, `locations`, `lots` |
 | Tồn kho & kiểm kê | `inventory_balances`, `inventory_transactions`, `cycle_counts`, `cycle_count_lines`, `stock_adjustments`, `stock_adjustment_lines` |
-| Nhập kho & trả hàng | `inbound_orders`, `inbound_order_lines`, `receipts`, `receipt_lines`, `return_orders`, `return_order_lines` |
+| Nhập kho & trả hàng | `inbound_orders`, `inbound_order_lines`, `receipts`, `receipt_lines`, `return_orders`, `return_order_lines`, `return_line_results` |
 | Xuất kho | `waves`, `outbound_orders`, `outbound_order_lines`, `reservations`, `shipments`, `packages`, `package_items` |
 | Tác vụ & hệ thống | `tasks`, `users`, `roles`, `permissions`, `role_permissions`, `user_roles`, `user_warehouses`, `settings`, `document_sequences`, `audit_logs` |
 

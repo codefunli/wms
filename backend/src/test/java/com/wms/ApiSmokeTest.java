@@ -34,7 +34,7 @@ class ApiSmokeTest {
                         .content("{\"username\":\"admin\",\"password\":\"admin-test-pass\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.user.roles", hasItem("ADMIN")))
-                .andExpect(jsonPath("$.user.permissions.length()").value(32))
+                .andExpect(jsonPath("$.user.permissions.length()").value(33))
                 .andReturn().getResponse().getContentAsString();
         token = json.readTree(body).get("accessToken").asText();
     }
@@ -56,7 +56,7 @@ class ApiSmokeTest {
     void requestsWithoutTokenGet401ProblemDetail() throws Exception {
         mvc.perform(get("/api/v1/products").header("Accept-Language", "en"))
                 .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"))
+                .andExpect(jsonPath("$.code").value("UNAUTHORIZED"))
                 .andExpect(jsonPath("$.title").value("Not signed in"));
     }
 
@@ -88,7 +88,7 @@ class ApiSmokeTest {
         mvc.perform(post("/api/v1/products").header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"sku\":\"\",\"name\":\"x\"}"))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
                 .andExpect(jsonPath("$.errors[?(@.field=='sku')].message").value("Không được để trống"));
 
         mvc.perform(get("/api/v1/products/999999").header("Authorization", "Bearer " + token)

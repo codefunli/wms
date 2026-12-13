@@ -9,7 +9,9 @@ public final class AuthDtos {
     private AuthDtos() {
     }
 
-    public record LoginRequest(@NotBlank String username, @NotBlank String password) {
+    /** client: PDA sessions are kept for one shift (auth.pdaRefreshTtlHours), web sessions longer. */
+    public record LoginRequest(@NotBlank String username, @NotBlank String password,
+                               com.wms.auth.service.RefreshTokenService.Client client) {
     }
 
     public record LoginResponse(String accessToken, long expiresIn, MeResponse user) {
@@ -19,7 +21,17 @@ public final class AuthDtos {
     }
 
     public record MeResponse(Long id, String username, String fullName, String locale,
-                             List<String> roles, List<String> permissions, List<WarehouseRef> warehouses) {
+                             List<String> roles, List<String> permissions, List<WarehouseRef> warehouses,
+                             boolean mustChangePassword, boolean hasPin, int pdaLockMinutes) {
+    }
+
+    public record ChangePasswordRequest(@NotBlank String currentPassword, @NotBlank String newPassword) {
+    }
+
+    public record PinRequest(@NotBlank String currentPassword, @NotBlank String pin) {
+    }
+
+    public record UnlockRequest(@NotBlank String pin) {
     }
 
     public record PreferencesRequest(@NotBlank String locale) {

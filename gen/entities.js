@@ -18,7 +18,7 @@ new Function('module', html.slice(a, b) + '\nmodule.exports={T,fkOf,EN};')(mod);
 const { T, EN } = mod.exports;
 
 const ROOT = 'backend/src/main/java/com/wms';
-const HANDWRITTEN = new Set(['users', 'roles', 'permissions', 'role_permissions', 'user_roles', 'user_warehouses', 'document_sequences']);
+const HANDWRITTEN = new Set(['users', 'roles', 'permissions', 'role_permissions', 'user_roles', 'user_warehouses', 'document_sequences', 'refresh_tokens', 'notifications', 'api_clients', 'webhooks', 'webhook_deliveries', 'serial_numbers', 'serial_events', 'lpns', 'lpn_contents', 'push_subscriptions', 'push_vapid_keys']);
 const PKG = { md: 'masterdata', inv: 'inventory', in: 'inbound', out: 'outbound' };
 const pkgOf = t => PKG[t.m] || ({ tasks: 'task', settings: 'system', audit_logs: 'system' })[t.n];
 const CLASS = { packages: 'ShippingPackage', package_items: 'ShippingPackageItem', tasks: 'WarehouseTask' };
@@ -29,11 +29,17 @@ const singular = w => w.endsWith('ies') ? w.slice(0, -3) + 'y' : w.endsWith('ses
 const className = n => CLASS[n] || pascal(n.split('_').map((w, i, arr) => i === arr.length - 1 ? singular(w) : w).join('_'));
 
 // Enum detection: columns whose note lists UPPER_CASE values
-const STOCK_STATUS = new Set(['inventory_balances.status', 'inventory_transactions.from_status', 'inventory_transactions.to_status', 'stock_adjustment_lines.status']);
-const ENUM_COLS = /^(status|qc_status|type|order_type|zone_type|location_type|count_type|task_type|txn_type|condition|disposition)$/;
+const STOCK_STATUS = new Set(['inventory_balances.status', 'tasks.stock_status', 'putaway_rules.stock_status', 'inventory_transactions.from_status', 'inventory_transactions.to_status', 'stock_adjustment_lines.status']);
+const ENUM_COLS = /^(abc_class|override_class|status|qc_status|type|order_type|zone_type|location_type|count_type|task_type|txn_type|condition|disposition|method|pick_method|rotation|location_order|reason_code)$/;
 function enumName(table, col) {
   const key = `${table.n}.${col.n}`;
   if (STOCK_STATUS.has(key)) return 'StockStatus';
+  if (col.n === 'abc_class' || col.n === 'override_class') return 'AbcClass';
+  if (key === 'putaway_rules.method') return 'PutawayMethod';
+  if (key === 'stock_adjustments.reason_code') return 'AdjustmentReason';
+  if (key === 'allocation_rules.rotation') return 'AllocationStrategy';
+  if (key === 'allocation_rules.location_order') return 'AllocationLocationOrder';
+  if (key === 'allocation_rules.order_type') return 'OutboundOrderType';
   const cls = className(table.n);
   if (col.n === 'status' || col.n === 'type') return cls + pascal(col.n);
   if (col.n === 'order_type') return cls.replace(/Order$/, '') + 'OrderType';
@@ -92,7 +98,7 @@ for (const t of T) {
     let colAnn = `@Column(name = "${c.n}"`;
     if (notNull) colAnn += ', nullable = false';
     if (generated) colAnn += ', insertable = false, updatable = false';
-    const len = c.ty.match(/^varchar\((\d+)\)/);
+    const len = c.ty.match(/^(?:var)?char\((\d+)\)/);
     if (len) colAnn += `, length = ${len[1]}`;
     const num = c.ty.match(/^numeric\((\d+),(\d+)\)/);
     if (num) colAnn += `, precision = ${num[1]}, scale = ${num[2]}`;

@@ -7,6 +7,7 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
 import java.time.LocalDate;
 
 /** Outbound orders (SO) (table {@code outbound_orders}). */
@@ -28,6 +29,9 @@ public class OutboundOrder extends BaseEntity {
 
     @Column(name = "wave_id")
     private Long waveId;
+
+    @Column(name = "sort_slot")
+    private Integer sortSlot;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "order_type", nullable = false, length = 20)
@@ -51,9 +55,16 @@ public class OutboundOrder extends BaseEntity {
     @Column(name = "ship_to_address")
     private String shipToAddress;
 
+    @Column(name = "note")
+    private String note;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 20)
     private OutboundOrderStatus status;
+
+    @Version
+    @Column(name = "version", nullable = false)
+    private Long version;
 
     public String getOrderNo() {
         return orderNo;
@@ -93,6 +104,14 @@ public class OutboundOrder extends BaseEntity {
 
     public void setWaveId(Long waveId) {
         this.waveId = waveId;
+    }
+
+    public Integer getSortSlot() {
+        return sortSlot;
+    }
+
+    public void setSortSlot(Integer sortSlot) {
+        this.sortSlot = sortSlot;
     }
 
     public OutboundOrderType getOrderType() {
@@ -151,11 +170,27 @@ public class OutboundOrder extends BaseEntity {
         this.shipToAddress = shipToAddress;
     }
 
+    public String getNote() {
+        return note;
+    }
+
+    public void setNote(String note) {
+        this.note = note;
+    }
+
     public OutboundOrderStatus getStatus() {
         return status;
     }
 
     public void setStatus(OutboundOrderStatus status) {
         this.status = status;
+    }
+
+    public Long getVersion() {
+        return version;
+    }
+
+    public void setVersion(Long version) {
+        this.version = version;
     }
 }

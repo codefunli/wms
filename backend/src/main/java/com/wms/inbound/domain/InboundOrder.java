@@ -7,6 +7,7 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
 import java.time.LocalDate;
 
 /** Expected receipts (ASN / PO) (table {@code inbound_orders}). */
@@ -39,6 +40,10 @@ public class InboundOrder extends BaseEntity {
 
     @Column(name = "note")
     private String note;
+
+    @Version
+    @Column(name = "version", nullable = false)
+    private Long version;
 
     public String getOrderNo() {
         return orderNo;
@@ -102,5 +107,13 @@ public class InboundOrder extends BaseEntity {
 
     public void setNote(String note) {
         this.note = note;
+    }
+
+    public Long getVersion() {
+        return version;
+    }
+
+    public void setVersion(Long version) {
+        this.version = version;
     }
 }

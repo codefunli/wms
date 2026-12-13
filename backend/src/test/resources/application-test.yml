@@ -1,4 +1,13 @@
 wms:
+  scheduling:
+    enabled: false
+  idempotency:
+    store: memory
   auth:
     admin-username: admin
     admin-password: admin-test-pass
+  push:
+    allow-insecure: true
+  webhooks:
+    # Tests and local development may post to http://localhost; production requires HTTPS to a public host
+    allow-insecure: true

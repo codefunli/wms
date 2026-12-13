@@ -3,7 +3,9 @@ package com.wms.inbound.domain;
 
 public enum ReturnOrderStatus {
     REQUESTED,
+    RECEIVING,
     RECEIVED,
     INSPECTED,
-    CLOSED
+    CLOSED,
+    CANCELLED
 }

@@ -19,7 +19,7 @@ flowchart LR
   LOGIN -- "other roles" --> DASH["/dashboard"]
   DASH --> IN["Inbound<br/>/inbound/orders<br/>/inbound/receipts<br/>/inbound/returns"]
   DASH --> OUT["Outbound<br/>/outbound/orders<br/>/outbound/waves<br/>/outbound/packing<br/>/outbound/shipments"]
-  DASH --> INV["Inventory<br/>/inventory/stock<br/>/inventory/transactions<br/>/inventory/counts<br/>/inventory/adjustments"]
+  DASH --> INV["Inventory<br/>/inventory/stock<br/>/inventory/transactions<br/>/inventory/serials<br/>/inventory/lpns<br/>/inventory/counts<br/>/inventory/adjustments<br/>/inventory/transfers"]
   DASH --> TSK["Tasks<br/>/tasks"]
   DASH --> MD["Master data<br/>/master/products<br/>/master/locations<br/>/master/partners<br/>/master/warehouses"]
   DASH --> SYS["System and reports<br/>/system/users, roles<br/>/system/settings<br/>/system/audit-logs<br/>/reports/*"]
@@ -42,20 +42,32 @@ Sau khi đăng nhập, người dùng có vai trò `PICKER` được đưa thẳ
 | `/inbound/returns`, `/[id]` | Trả hàng | `RETURN_VIEW` | `/return-orders` | IN-08 |
 | `/outbound/orders` | Danh sách đơn xuất, phân bổ hàng loạt, tạo đợt soạn | `OUTBOUND_VIEW` | `GET /outbound-orders`, `POST /outbound-orders/allocate`, `POST /waves` | OUT-01…OUT-03 |
 | `/outbound/orders/[id]` | Chi tiết đơn: dòng, reservation, tác vụ soạn, thùng, lịch sử | `OUTBOUND_VIEW` | `GET /outbound-orders/{id}` | OUT-01…OUT-08 |
-| `/outbound/waves`, `/[id]` | Đợt soạn hàng, tiến độ theo nhân viên, in danh sách soạn | `OUTBOUND_VIEW` | `/waves` | OUT-03, OUT-04 |
+| `/outbound/waves`, `/[id]` | Đợt soạn hàng, cách soạn (từng đơn / gộp rồi chia), tiến độ, in danh sách soạn; đợt gộp hiện tác vụ gộp kèm số đơn | `OUTBOUND_VIEW` | `/waves` | OUT-03, OUT-04 |
+| `/outbound/waves/[id]/sort` | Trạm chia hàng của đợt soạn gộp: ô quét hàng và số lượng mỗi lần quét, số ô cần bỏ vào hiển thị cỡ lớn, lưới ô theo đơn (đã chia / đã soạn, xanh khi đủ, liên kết sang đóng gói) | `OUTBOUND_PACK` | `GET`, `POST /waves/{id}/sort` | OUT-04 |
 | `/outbound/packing` | Bàn đóng gói (màn hình lớn có máy quét) | `OUTBOUND_PACK` | `/packages` | OUT-06 |
 | `/outbound/shipments`, `/[id]` | Chuyến giao, quét thùng lên xe, xác nhận giao | `SHIPMENT_VIEW` | `/shipments` | OUT-07 |
 | `/inventory/stock` | Tra cứu tồn theo sản phẩm / vị trí / lô | `INVENTORY_VIEW` | `GET /inventory/summary`, `/inventory/balances` | INV-01 |
 | `/inventory/transactions` | Sổ giao dịch | `INVENTORY_VIEW` | `GET /inventory/transactions` | INV-02 |
+| `/inventory/serials` | Tra cứu serial: ô quét serial hoặc SKU (tìm trong mọi kho được xem), lọc trạng thái; bấm một dòng mở lịch sử của serial (nhận, đóng gói, giao, trả) với liên kết sang chuyến giao, phiếu trả | `INVENTORY_VIEW` | `GET /serials`, `GET /serials/{id}` | MD-03 |
+| `/inventory/lpns` | Pallet (LPN): tìm theo mã LPN, vị trí, SKU, lọc trạng thái; in loạt nhãn LPN mới; bấm một dòng xem hàng bên trong, tác vụ cất hàng đang chờ, cất hoặc chuyển nguyên pallet, in lại nhãn | `INVENTORY_VIEW` (chuyển: `INVENTORY_MOVE`) | `/lpns` | INV-01, INV-03 |
+| `/pda/lpn` | PDA: quét nhãn LPN, xem hàng và vị trí gợi ý, quét vị trí đến để cất hoặc chuyển cả pallet. Màn nhận hàng có thanh "Pallet" (quét LPN hoặc tạo pallet mới và in nhãn); danh sách cất hàng gom tác vụ theo LPN | `TASK_EXECUTE` hoặc `INVENTORY_MOVE` | `/lpns` | IN-05 |
 | `/inventory/counts`, `/[id]` | Kiểm kê: lập phiếu, theo dõi, duyệt chênh lệch | `COUNT_VIEW` | `/cycle-counts` | INV-06 |
 | `/inventory/adjustments`, `/[id]` | Phiếu điều chỉnh, duyệt | `INVENTORY_VIEW` | `/stock-adjustments` | INV-07 |
+| `/inventory/transfers`, `/new`, `/[id]` | Chuyển kho: danh sách chuyển đi / chuyển đến, form có tồn khả dụng ở kho đi, chi tiết 4 bước với liên kết đơn xuất và phiếu nhập, số đang vận chuyển và hao hụt | `INVENTORY_VIEW` (tạo: `TRANSFER_CREATE`) | `/transfers` | INV-04 |
 | `/tasks` | Điều phối tác vụ (bảng theo khu và nhân viên, cập nhật realtime) | `TASK_VIEW` | `GET /tasks`, WebSocket `/topic/warehouses/{id}/tasks` | TSK-01, TSK-02 |
-| `/master/products`, `/[id]` | Sản phẩm, đơn vị quy đổi, import Excel | `MASTER_VIEW` | `/products` | MD-01…MD-03, MD-07 |
-| `/master/locations` | Vị trí dạng lưới theo dãy – kệ – tầng, sinh hàng loạt, khóa vị trí | `MASTER_VIEW` | `/locations` | MD-05 |
+| `/tasks/replenishment` | Bổ sung hàng: thanh mức tồn từng vị trí cố định (khả dụng, đang mang tới, vạch tối thiểu), lọc vị trí dưới mức, nút kiểm tra ngay kèm danh sách tác vụ vừa tạo và vị trí thiếu hàng | `TASK_VIEW` (tạo: `TASK_ASSIGN`) | `/tasks/replenishment` | TSK-04 |
+| `/pda/replenish`, `/pda/replenish/[id]` | PDA: hàng đợi bổ sung (gấp trước), 4 bước quét nguồn → hàng → vị trí cố định → số lượng | `TASK_EXECUTE` | `/tasks/{id}/confirm` | TSK-03, TSK-04 |
+| `/master/products` | Sản phẩm: lọc theo danh mục, trạng thái; hộp sửa có thẻ thông tin chung (cờ lô / hạn / serial / QC, kích thước, tồn min–max) và thẻ đơn vị quy đổi; nhập Excel | `MASTER_VIEW` (sửa: `MASTER_EDIT`) | `/products`, `/products/{id}/uoms`, `/products/import` | MD-01…MD-03, MD-07 |
+| `/master/catalogs` | Cây danh mục và đơn vị tính | `MASTER_VIEW` | `/categories`, `/uoms` | MD-02, MD-04 |
+| `/master/lots` | Lô: tìm theo số lô / SKU, lọc hết hạn trước ngày, còn tồn; sửa ngày, tạm giữ | `MASTER_VIEW` (sửa: `INVENTORY_ADJUST`) | `/lots` | IN-03 |
+| `/master/locations` | Vị trí của kho đang làm việc: lọc khu, trạng thái; sinh hàng loạt có xem trước số mã; khóa / mở; chọn nhiều để in nhãn PDF / ZPL; nhập Excel | `MASTER_VIEW` (sửa: `WAREHOUSE_MANAGE`) | `/locations`, `/locations/bulk`, `/locations/labels`, `/locations/import` | MD-05, MD-07 |
 | `/master/partners` | Đối tác | `MASTER_VIEW` | `/partners` | MD-06 |
-| `/master/warehouses` | Kho và khu | `WAREHOUSE_MANAGE` | `/warehouses` | MD-05 |
+| `/master/warehouses` | Kho (trái) và các khu của kho đang chọn (phải), loại khu có giải thích | `WAREHOUSE_MANAGE` | `/warehouses`, `/warehouses/{id}/zones` | MD-05 |
 | `/reports/*` | Báo cáo nhập – xuất – tồn, ABC, hết hạn, chậm luân chuyển, năng suất | `REPORT_VIEW` | `/reports/*` | RPT-02…RPT-05 |
-| `/system/users`, `/roles`, `/settings`, `/audit-logs` | Quản trị hệ thống | theo từng quyền | `/users`, `/roles`, `/settings`, `/audit-logs` | SYS-02…SYS-04 |
+| `/system/users`, `/system/roles`, `/system/settings`, `/system/audit` | Quản trị hệ thống: người dùng, vai trò và ma trận quyền, cấu hình theo phạm vi, nhật ký | `USER_MANAGE`, `ROLE_MANAGE`, `SETTINGS_MANAGE`, `AUDIT_VIEW` | `/users`, `/roles`, `/permissions`, `/settings`, `/audit-logs` | SYS-01…SYS-04 |
+| `/system/integrations` | Tích hợp, 2 tab. API client: mã, tên, phần đầu key, scope, kho, giới hạn gọi mỗi phút (riêng hoặc mặc định), dùng lần cuối; thêm / sửa, đổi key, ngừng dùng; key mới hiện một lần kèm nút sao chép. Webhook: địa chỉ, sự kiện, tình trạng gửi (lần gửi được gần nhất, số đang chờ, số hết lượt thử); gửi thử, đổi secret, xóa; nhật ký gửi lọc theo trạng thái, bấm dòng để xem nội dung, gửi lại; hướng dẫn kiểm tra chữ ký | `INTEGRATION_MANAGE` | `/api-clients`, `/webhooks`, `/webhook-deliveries` | SYS-06 |
+| `/account/password` | Đổi mật khẩu; bắt buộc sau khi đăng nhập bằng mật khẩu tạm | đã đăng nhập | `/auth/me/password` | SYS-01 |
+| `/account/notifications` | Thông báo đẩy: bật/tắt trên máy này, chọn loại thông báo máy này nhận, gửi thử, gỡ thiết bị khác. Mở từ chuông thông báo; trên PDA là `/pda/notifications` (link ở chân màn hình) | đã đăng nhập | `/push/*` | SYS-05 |
 
 ### 9.3. Bố cục và ba mẫu trang
 
@@ -104,7 +116,7 @@ Wireframe vẽ ở giao diện tiếng Anh (nhãn trên hình là khóa dịch h
 
 1. Tab trạng thái có số lượng, lưu trên URL (`?status=ALLOCATED`).
 2. Thanh lọc; nút Excel xuất đúng bộ lọc đang áp dụng.
-3. Thanh thao tác hàng loạt chỉ hiện khi đã chọn dòng; nút **Create pick wave** gọi `POST /waves` với các đơn đã chọn.
+3. Thanh thao tác hàng loạt chỉ hiện khi đã chọn dòng; nút **Create pick wave** gọi `POST /waves` với các đơn đã chọn và cách soạn chọn cạnh nút (từng đơn hoặc gộp rồi chia).
 4. Dòng tô vàng: đơn phân bổ chưa đủ hàng, cột Phân bổ ghi rõ số thiếu.
 
 ![Chi tiết phiếu nhập](wireframes/inbound-detail.svg)
@@ -131,7 +143,7 @@ Wireframe vẽ ở giao diện tiếng Anh (nhãn trên hình là khóa dịch h
 | Ô quét | Luôn giữ focus (lấy lại focus sau mỗi lần bấm nút). Nhận Enter từ máy quét để gửi. Có nút mở camera. Bàn phím ảo chỉ bật khi người dùng chạm vào ô số lượng |
 | Phản hồi | Quét đúng: tiếng bíp ngắn + rung nhẹ + viền xanh. Quét sai: tiếng báo lỗi + rung dài + thông báo đỏ nêu rõ cần quét gì. Không dùng hộp thoại phải bấm đóng cho lỗi quét |
 | Mất mạng | Không làm việc ngoại tuyến ở giai đoạn 2. Khi request lỗi mạng, màn hình giữ nguyên dữ liệu đã nhập và tự thử lại với **cùng `Idempotency-Key`**, nên không bị ghi trùng |
-| Đăng nhập | Phiên dài theo ca (refresh token 12 giờ trên PDA). Màn hình khóa sau 10 phút không dùng, mở lại bằng mã PIN 4 số (giai đoạn 3) |
+| Đăng nhập | Phiên dài theo ca (refresh token 12 giờ trên PDA, cấu hình `auth.pdaRefreshTtlHours`); nút Đăng xuất ở chân màn hình PDA cho máy dùng chung. Màn hình khóa sau `auth.pdaLockMinutes` phút không dùng (mặc định 10) hoặc khi bấm 🔒 ở đầu màn hình, mở lại bằng mã PIN 4–6 số trên bàn phím số lớn; người chưa đặt PIN thì bị đăng xuất. Trang `/pda/pin` đặt, đổi, bỏ PIN (mục 8.27) |
 
 **Luồng màn hình soạn hàng**
 
@@ -202,10 +214,11 @@ web/
 | Chủ đề | Cách làm |
 |---|---|
 | Client API | Sinh kiểu TypeScript từ `/v3/api-docs` (`openapi-typescript`) và gọi bằng `openapi-fetch`. Chạy lại khi API đổi, để lỗi kiểu lộ ra lúc build |
-| Access token | Giữ trong bộ nhớ (không lưu `localStorage`). Nhận `401 TOKEN_EXPIRED` thì gọi `/auth/refresh` một lần rồi gửi lại request |
+| Access token | Chỉ giữ trong bộ nhớ (không `localStorage` / `sessionStorage`); hồ sơ người dùng (tên, quyền, kho) để trong `sessionStorage` để màn hình đọc ngay. Tải lại trang hoặc mở tab mới: gọi `/auth/refresh` bằng cookie để lấy access token. Nhận `401`: gọi `/auth/refresh` một lần (nhiều request cùng lúc dùng chung một lần gọi) rồi gửi lại; refresh thất bại thì về trang đăng nhập |
 | Bảo vệ route | `middleware.ts` kiểm tra cookie phiên; component `<Can permission="…">` ẩn phần tử theo quyền; trang thiếu quyền hiện 403 |
 | Cache | TanStack Query, khóa dạng `['outbound-orders', warehouseId, filters]`. Sau mỗi hành động thành công, làm mới các khóa liên quan (ví dụ ship → đơn, chuyến giao, tồn) |
-| Realtime | STOMP qua WebSocket; sự kiện tác vụ và cảnh báo chỉ dùng để làm mới cache, không sửa dữ liệu trực tiếp trên màn hình |
+| Realtime | STOMP qua WebSocket (client tự viết trong `lib/stomp.ts`, không thêm thư viện), một kết nối cho mỗi tab, đi qua `/ws` của Next (rewrite tới backend). Nghe kênh tác vụ và cảnh báo của kho đang chọn; đổi kho thì đổi kênh. Tin chỉ dùng để làm mới cache TanStack Query, không sửa dữ liệu trực tiếp trên màn hình. Mất kết nối thì tự nối lại sau 1, 2, 4… tối đa 30 giây, mỗi lần lấy access token mới. Đang kết nối thì polling của màn hình tác vụ, PDA và đợt soạn giãn ra 5 phút; mất kết nối thì quay lại 15–20 giây |
+| Chuông thông báo | Trên thanh trên cùng của web: số chưa đọc, 15 thông báo gần nhất, bấm để mở chứng từ và đánh dấu đã đọc, nút đọc hết; chấm xanh / xám cho biết đang có kết nối trực tiếp. Thông báo mới hiện thêm thẻ nổi ở góc dưới 8 giây, trên cả web và PDA |
 | Đa ngôn ngữ | Tiếng Việt và tiếng Anh ngay từ MVP, chi tiết ở mục 9.9 |
 
 ### 9.9. Đa ngôn ngữ (tiếng Việt, tiếng Anh)

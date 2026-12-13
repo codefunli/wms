@@ -27,4 +27,10 @@ public class ApiException extends RuntimeException {
         return new ApiException(ErrorCode.NOT_FOUND,
                 new DefaultMessageSourceResolvable(new String[] {"entity." + entity}, entity), id);
     }
+
+    /** For references by business code (SKU, warehouse code…) as external systems send them. */
+    public static ApiException codeNotFound(String entity, String code) {
+        return new ApiException(ErrorCode.CODE_NOT_FOUND,
+                new DefaultMessageSourceResolvable(new String[] {"entity." + entity}, entity), code);
+    }
 }

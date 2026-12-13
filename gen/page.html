@@ -237,14 +237,53 @@ ref_line_id|bigint||
 reason_code|varchar(50)||
 performed_by|bigint|NN FK:users|
 performed_at|timestamptz|NN||default now()`,{i:['product_id, performed_at','ref_type, ref_id','from_location_id','to_location_id']});
+t('product_abc','inv','Phân loại ABC theo tần suất soạn hàng của từng sản phẩm trong từng kho; job hằng đêm tính lại, quản lý được ghi đè.',`
+warehouse_id|bigint|NN FK:warehouses|
+product_id|bigint|NN FK:products|
+abc_class|char(1)|NN|A, B, C — kết quả tính gần nhất
+override_class|char(1)||A, B, C — quản lý ghi đè, ưu tiên hơn abc_class
+pick_lines|integer|NN|Số dòng soạn trong kỳ|default 0
+pick_qty|numeric(18,3)|NN|Tổng số lượng soạn trong kỳ (đơn vị gốc)|default 0
+cumulative_percent|numeric(7,3)|NN|Tỷ trọng cộng dồn khi xếp hạng giảm dần|default 0
+calculated_at|timestamptz|NN|`,{u:[['warehouse_id','product_id']]});
+t('pick_faces','inv','Vị trí cố định (pick face / home location) của sản phẩm: chiến lược cất hàng FIXED_LOCATION ưu tiên các vị trí này; min, max dùng cho bổ sung hàng.',`
+warehouse_id|bigint|NN FK:warehouses|
+product_id|bigint|NN FK:products|
+location_id|bigint|NN FK:locations|
+min_qty|numeric(18,3)||Dưới mức này thì sinh tác vụ bổ sung hàng (đơn vị gốc)
+max_qty|numeric(18,3)||Sức chứa tối đa của vị trí cho sản phẩm này (đơn vị gốc)
+priority|integer|NN|Nhiều vị trí cố định: số nhỏ dùng trước|default 1`,{u:[['location_id','product_id']],i:['product_id']});
+t('putaway_rules','inv','Luật cất hàng (putaway strategy): xét theo seq tăng dần, luật đầu tiên khớp điều kiện cho danh sách vị trí gợi ý; luật sau dùng khi luật trước không còn chỗ.',`
+warehouse_id|bigint|NN FK:warehouses|
+seq|integer|NN|Thứ tự xét, nhỏ trước
+name|varchar(100)|NN|
+product_id|bigint|FK:products|Điều kiện: đúng sản phẩm (NULL = mọi sản phẩm)
+category_id|bigint|FK:categories|Điều kiện: thuộc danh mục hoặc danh mục con
+abc_class|char(1)||A, B, C — điều kiện theo phân loại ABC
+stock_status|varchar(20)||Điều kiện: AVAILABLE, QUARANTINE, DAMAGED, HOLD (NULL = mọi trạng thái)
+target_zone_id|bigint|FK:zones|Chỉ tìm trong khu này (NULL = mọi khu hợp với trạng thái hàng)
+method|varchar(20)|NN|FIXED_LOCATION, CONSOLIDATE, EMPTY_LOCATION, NEXT_AVAILABLE, ABC_SLOTTING
+max_fill_percent|integer||Không lấp vị trí quá % sức chứa (NULL = 100)
+allow_mixed_products|boolean||NULL = theo cài đặt kho
+allow_mixed_lots|boolean||NULL = theo cài đặt kho
+is_active|boolean|NN||default true
+version|bigint|NN|@Version (optimistic lock)|default 0`,{i:['warehouse_id']});
 t('cycle_counts','inv','Phiếu kiểm kê: toàn bộ, xoay vòng hoặc đột xuất.',`
 count_no|varchar(30)|NN UQ|
 warehouse_id|bigint|NN FK:warehouses|
 count_type|varchar(20)|NN|FULL, CYCLE, SPOT
 blind|boolean|NN|Kiểm mù: không hiện số trên hệ thống|default true
 status|varchar(20)|NN|DRAFT, IN_PROGRESS, REVIEW, COMPLETED, CANCELLED|default 'DRAFT'
+zone_id|bigint|FK:zones|Phạm vi: chỉ một khu
+location_id|bigint|FK:locations|Phạm vi: một vị trí (kiểm đột xuất)
+product_id|bigint|FK:products|Phạm vi: một sản phẩm
+abc_class|char(1)||A, B, C — phạm vi kiểm xoay vòng theo nhóm ABC
+max_locations|integer||Kiểm xoay vòng: số vị trí tối đa, ưu tiên vị trí lâu chưa kiểm nhất
 scheduled_date|date||
-completed_at|timestamptz||`);
+started_at|timestamptz||Thời điểm chụp số tồn
+completed_at|timestamptz||
+note|text||
+version|bigint|NN|@Version (optimistic lock)|default 0`);
 t('cycle_count_lines','inv','Dòng kiểm kê theo vị trí, sản phẩm và lô.',`
 cycle_count_id|bigint|NN FK:cycle_counts|
 location_id|bigint|NN FK:locations|
@@ -254,17 +293,20 @@ system_qty|numeric(18,3)|NN|Chụp lại số tồn lúc bắt đầu kiểm
 counted_qty|numeric(18,3)||
 diff_qty|numeric(18,3)||counted − system
 status|varchar(20)|NN|PENDING, COUNTED, RECOUNT|default 'PENDING'
+recount_no|integer|NN|Số lần đã đếm lại|default 0
 counted_by|bigint|FK:users|
-counted_at|timestamptz||`,{i:['cycle_count_id']});
+counted_at|timestamptz||`,{i:['cycle_count_id','location_id']});
 t('stock_adjustments','inv','Phiếu điều chỉnh tồn; cần duyệt trước khi ghi sổ.',`
 adj_no|varchar(30)|NN UQ|
 warehouse_id|bigint|NN FK:warehouses|
-reason_code|varchar(30)|NN|DAMAGE, LOSS, FOUND, COUNT_DIFF, EXPIRED
+reason_code|varchar(30)|NN|COUNT_DIFF, DAMAGE, LOSS, FOUND, EXPIRED, DATA_ERROR — lý do điều chỉnh
 cycle_count_id|bigint|FK:cycle_counts|Nếu phát sinh từ kiểm kê
 status|varchar(20)|NN|DRAFT, PENDING_APPROVAL, APPROVED, REJECTED|default 'DRAFT'
 approved_by|bigint|FK:users|
 approved_at|timestamptz||
-note|text||`);
+reject_reason|varchar(255)||Lý do từ chối
+note|text||
+version|bigint|NN|@Version (optimistic lock)|default 0`);
 t('stock_adjustment_lines','inv','Dòng điều chỉnh.',`
 adjustment_id|bigint|NN FK:stock_adjustments|
 location_id|bigint|NN FK:locations|
@@ -274,6 +316,59 @@ status|varchar(20)|NN|Trạng thái tồn bị điều chỉnh|default 'AVAILABL
 qty_before|numeric(18,3)|NN|
 qty_after|numeric(18,3)|NN|
 qty_diff|numeric(18,3)|NN|Dương: ADJUST_IN, âm: ADJUST_OUT`,{i:['adjustment_id']});
+t('transfer_orders','inv','Phiếu chuyển kho: xác nhận thì sinh đơn xuất ở kho đi; xuất giao thì sinh phiếu nhập ở kho đến theo đúng lô đã xuất.',`
+transfer_no|varchar(30)|NN UQ|
+from_warehouse_id|bigint|NN FK:warehouses|Kho đi
+to_warehouse_id|bigint|NN FK:warehouses|Kho đến, khác kho đi
+outbound_order_id|bigint|FK:outbound_orders|Đơn xuất (loại TRANSFER) ở kho đi, sinh khi xác nhận
+inbound_order_id|bigint|FK:inbound_orders|Phiếu nhập (loại TRANSFER) ở kho đến, sinh khi xuất giao
+status|varchar(20)|NN|DRAFT, CONFIRMED, IN_TRANSIT, COMPLETED, CANCELLED|default 'DRAFT'
+required_date|date||Ngày cần hàng ở kho đến
+shipped_at|timestamptz||
+received_at|timestamptz||
+note|text||
+version|bigint|NN|@Version (optimistic lock)|default 0`,{i:['from_warehouse_id, status','to_warehouse_id, status']});
+t('transfer_order_lines','inv','Dòng hàng chuyển kho.',`
+transfer_order_id|bigint|NN FK:transfer_orders|
+line_no|integer|NN|
+product_id|bigint|NN FK:products|
+uom_id|bigint|NN FK:uoms|
+qty|numeric(18,3)|NN|Số lượng theo đơn vị trên chứng từ|check (qty > 0)`,{u:[['transfer_order_id','line_no']]});
+
+t('lpns','inv','Pallet hoặc thùng có mã LPN (license plate): di chuyển cả khối bằng một lần quét.',`
+lpn_no|varchar(30)|NN UQ|Mã in trên nhãn, LP-yyyyMMdd-nnnn
+warehouse_id|bigint|NN FK:warehouses|
+location_id|bigint|FK:locations|Vị trí đang đặt; NULL khi chưa dùng hoặc đã rỗng
+status|varchar(20)|NN|NEW (đã in nhãn, chưa dùng), ACTIVE (đang chứa hàng), EMPTY
+version|bigint|NN|@Version (optimistic lock)|default 0`,{i:['warehouse_id, status','location_id']});
+t('lpn_contents','inv','Hàng trong một LPN theo sản phẩm, lô; là lớp theo dõi bên trên tồn theo vị trí.',`
+lpn_id|bigint|NN FK:lpns|
+product_id|bigint|NN FK:products|
+lot_id|bigint|FK:lots|
+qty|numeric(18,3)|NN|Theo đơn vị cơ sở|check (qty > 0)`,{u:[['lpn_id','product_id','lot_id']],i:['product_id']});
+t('serial_numbers','inv','Số serial của từng đơn vị hàng (sản phẩm bật track_serial): ghi nhận khi nhận, đóng gói, giao và trả.',`
+product_id|bigint|NN FK:products|
+serial_no|varchar(64)|NN|Viết hoa, bỏ khoảng trắng hai đầu
+status|varchar(20)|NN|IN_STOCK, PACKED, SHIPPED, IN_RETURN, SCRAPPED, RETURNED_TO_VENDOR
+warehouse_id|bigint|NN FK:warehouses|Kho đang giữ, hoặc kho đã giao đi
+lot_id|bigint|FK:lots|
+receipt_line_id|bigint|FK:receipt_lines|Lần nhận gần nhất
+package_id|bigint|FK:packages|Thùng đang chứa hoặc đã giao
+outbound_order_line_id|bigint|FK:outbound_order_lines|Dòng đơn đã đóng gói hoặc đã giao
+return_order_line_id|bigint|FK:return_order_lines|Lần trả gần nhất
+return_line_result_id|bigint|FK:return_line_results|Kết quả kiểm tra hàng trả áp cho serial này
+received_at|timestamptz||Lần nhận gần nhất
+shipped_at|timestamptz||Lần giao gần nhất
+version|bigint|NN|@Version (optimistic lock)|default 0`,{u:[['product_id','serial_no']],i:['status, warehouse_id','outbound_order_line_id','package_id','receipt_line_id','return_order_line_id']});
+t('serial_events','inv','Nhật ký từng serial (nhận, đóng gói, giao, trả…); chỉ INSERT.',`
+serial_id|bigint|NN FK:serial_numbers|
+event|varchar(20)|NN|RECEIVED, RECEIPT_REVERSED, PACKED, UNPACKED, SHIPPED, RETURNED, RETURN_REVERSED, RESTOCKED, SCRAPPED, RETURNED_TO_VENDOR
+from_status|varchar(20)||Trạng thái trước sự kiện
+to_status|varchar(20)||Trạng thái sau sự kiện
+warehouse_id|bigint|NN FK:warehouses|
+ref_type|varchar(30)||RECEIPT, PACKAGE, SHIPMENT, RETURN_ORDER
+ref_id|bigint||
+ref_no|varchar(30)||Số chứng từ để hiển thị`,{i:['serial_id']});
 
 /* ---------- Inbound ---------- */
 t('inbound_orders','in','Phiếu dự kiến nhập (ASN / PO).',`
@@ -284,7 +379,8 @@ order_type|varchar(20)|NN|PURCHASE, TRANSFER, CUSTOMER_RETURN|default 'PURCHASE'
 external_ref|varchar(64)||Số PO bên ERP
 expected_date|date||
 status|varchar(20)|NN|DRAFT, CONFIRMED, RECEIVING, RECEIVED, COMPLETED, CANCELLED|default 'DRAFT'
-note|text||`,{i:['status, expected_date']});
+note|text||
+version|bigint|NN|@Version (optimistic lock)|default 0`,{i:['status, expected_date']});
 t('inbound_order_lines','in','Dòng hàng dự kiến nhập.',`
 inbound_order_id|bigint|NN FK:inbound_orders|
 line_no|integer|NN|
@@ -310,34 +406,55 @@ lot_id|bigint|FK:lots|Tạo hoặc tìm lô khi nhận
 location_id|bigint|NN FK:locations|Vị trí đặt hàng tạm
 qty|numeric(18,3)|NN|Theo đơn vị cơ sở|check (qty > 0)
 damaged_qty|numeric(18,3)|NN||default 0
-qc_status|varchar(20)|NN|PENDING, PASSED, FAILED, QUARANTINE|default 'PENDING'`,{i:['receipt_id']});
+qc_status|varchar(20)|NN|PENDING, PASSED, FAILED, QUARANTINE|default 'PENDING'
+lpn_id|bigint|FK:lpns|Pallet / thùng LPN nhận hàng vào`,{i:['receipt_id','lpn_id']});
 t('return_orders','in','Khách trả hàng (RMA).',`
 return_no|varchar(30)|NN UQ|
 warehouse_id|bigint|NN FK:warehouses|
 outbound_order_id|bigint|FK:outbound_orders|Đơn xuất gốc
 customer_id|bigint|FK:partners|
-reason|varchar(255)||
-status|varchar(20)|NN|REQUESTED, RECEIVED, INSPECTED, CLOSED|default 'REQUESTED'`);
-t('return_order_lines','in','Dòng hàng trả và cách xử lý.',`
+external_ref|varchar(50)||Số RMA của khách / ERP
+reason|varchar(255)||Lý do khách trả
+status|varchar(20)|NN|REQUESTED, RECEIVING, RECEIVED, INSPECTED, CLOSED, CANCELLED|default 'REQUESTED'
+receive_location_id|bigint|FK:locations|Vị trí nhận hàng trả (khu nhận hoặc cách ly)
+received_by|bigint|FK:users|
+received_at|timestamptz||
+closed_at|timestamptz||
+note|text||
+version|bigint|NN|@Version (optimistic lock)|default 0`,{i:['outbound_order_id']});
+t('return_order_lines','in','Dòng hàng trả: số khách báo và số thực nhận.',`
 return_order_id|bigint|NN FK:return_orders|
+outbound_order_line_id|bigint|FK:outbound_order_lines|Dòng đơn xuất gốc
 product_id|bigint|NN FK:products|
 lot_id|bigint|FK:lots|
+qty|numeric(18,3)|NN|Số khách báo trả; 0 nếu hàng không có trong yêu cầu|check (qty >= 0)
+received_qty|numeric(18,3)|NN|Số thực nhận (đơn vị cơ sở)|default 0
+location_id|bigint|FK:locations|Vị trí đang giữ hàng trả
+inspected_by|bigint|FK:users|
+inspected_at|timestamptz||
+note|varchar(255)||`,{i:['return_order_id']});
+t('return_line_results','in','Kết quả kiểm tra hàng trả: một dòng có thể tách thành nhiều phần với tình trạng và cách xử lý khác nhau.',`
+return_order_line_id|bigint|NN FK:return_order_lines|
 qty|numeric(18,3)|NN||check (qty > 0)
-condition|varchar(20)||GOOD, DAMAGED
-disposition|varchar(20)||RESTOCK, SCRAP, RETURN_TO_VENDOR`);
+condition|varchar(20)|NN|GOOD, DAMAGED
+disposition|varchar(20)|NN|RESTOCK, SCRAP, RETURN_TO_VENDOR
+task_id|bigint|FK:tasks|Tác vụ cất hàng khi nhập lại kho`,{i:['return_order_line_id']});
 
 /* ---------- Outbound ---------- */
 t('waves','out','Đợt soạn hàng gom nhiều đơn.',`
 wave_no|varchar(30)|NN UQ|
 warehouse_id|bigint|NN FK:warehouses|
 status|varchar(20)|NN|PLANNED, RELEASED, COMPLETED, CANCELLED|default 'PLANNED'
-released_at|timestamptz||`);
+pick_method|varchar(20)|NN|DISCRETE, BATCH — soạn từng đơn hoặc soạn gộp rồi chia|default 'DISCRETE'
+released_at|timestamptz||
+version|bigint|NN|@Version (optimistic lock)|default 0`);
 t('outbound_orders','out','Đơn xuất kho (SO).',`
 order_no|varchar(30)|NN UQ|
 warehouse_id|bigint|NN FK:warehouses|
 customer_id|bigint|FK:partners|
 carrier_id|bigint|FK:partners|
 wave_id|bigint|FK:waves|
+sort_slot|integer||Ô chia hàng của đơn trong đợt soạn gộp (1, 2, …)
 order_type|varchar(20)|NN|SALES, TRANSFER, RETURN_TO_VENDOR|default 'SALES'
 external_ref|varchar(64)||Mã đơn trên sàn hoặc ERP
 priority|smallint|NN|1 là gấp nhất|default 5
@@ -345,7 +462,9 @@ required_date|date||
 ship_to_name|varchar(150)||
 ship_to_phone|varchar(20)||
 ship_to_address|text||
-status|varchar(20)|NN|DRAFT, CONFIRMED, ALLOCATED, PICKING, PICKED, PACKED, SHIPPED, CANCELLED|default 'DRAFT'`,{i:['status, required_date','wave_id']});
+note|text||
+status|varchar(20)|NN|DRAFT, CONFIRMED, ALLOCATED, PICKING, PICKED, PACKED, SHIPPED, CANCELLED|default 'DRAFT'
+version|bigint|NN|@Version (optimistic lock)|default 0`,{i:['status, required_date','wave_id']});
 t('outbound_order_lines','out','Dòng hàng của đơn xuất, theo dõi số lượng qua từng bước.',`
 outbound_order_id|bigint|NN FK:outbound_orders|
 line_no|integer|NN|
@@ -354,7 +473,9 @@ uom_id|bigint|NN FK:uoms|
 ordered_qty|numeric(18,3)|NN|
 allocated_qty|numeric(18,3)|NN||default 0
 picked_qty|numeric(18,3)|NN||default 0
-shipped_qty|numeric(18,3)|NN||default 0`,{u:[['outbound_order_id','line_no']]});
+sorted_qty|numeric(18,3)|NN|Số đã chia vào ô của đơn (đợt soạn gộp)|default 0
+shipped_qty|numeric(18,3)|NN||default 0
+short_qty|numeric(18,3)|NN|Số không giao được (thiếu hàng khi soạn hoặc giao một phần)|default 0`,{u:[['outbound_order_id','line_no']]});
 t('reservations','out','Giữ tồn: dòng đơn xuất nào đang giữ bao nhiêu ở dòng tồn nào.',`
 outbound_order_line_id|bigint|NN FK:outbound_order_lines|
 inventory_balance_id|bigint|NN FK:inventory_balances|
@@ -362,7 +483,23 @@ product_id|bigint|NN FK:products|
 location_id|bigint|NN FK:locations|
 lot_id|bigint|FK:lots|
 qty|numeric(18,3)|NN||check (qty > 0)
-status|varchar(20)|NN|ACTIVE, PICKED, SHIPPED, RELEASED|default 'ACTIVE'`,{i:['outbound_order_line_id','inventory_balance_id']});
+status|varchar(20)|NN|ACTIVE, PICKED, SHIPPED, RELEASED|default 'ACTIVE'`,{i:['outbound_order_line_id','inventory_balance_id','status']});
+t('allocation_rules','out','Luật phân bổ (allocation strategy): luật đầu tiên (theo seq) khớp khách hàng, sản phẩm, danh mục, loại đơn quyết định cách xoay vòng lô, ngưỡng hạn dùng và thứ tự chọn vị trí.',`
+warehouse_id|bigint|NN FK:warehouses|
+seq|integer|NN|Thứ tự xét, nhỏ trước
+name|varchar(100)|NN|
+customer_id|bigint|FK:partners|Điều kiện: đúng khách hàng
+product_id|bigint|FK:products|Điều kiện: đúng sản phẩm
+category_id|bigint|FK:categories|Điều kiện: thuộc danh mục hoặc danh mục con
+order_type|varchar(20)||SALES, TRANSFER, RETURN_TO_VENDOR — điều kiện theo loại đơn
+rotation|varchar(10)|NN|FEFO, FIFO, LIFO
+location_order|varchar(20)|NN|PICK_FACE_FIRST, FEWEST_PICKS, CLEAN_UP, WALK_PATH|default 'PICK_FACE_FIRST'
+source_zone_id|bigint|FK:zones|Chỉ lấy hàng từ khu này
+min_shelf_life_days|integer||Hạn dùng còn lại tối thiểu (ngày); NULL = theo cài đặt
+min_shelf_life_percent|integer||Hạn dùng còn lại tối thiểu theo % hạn dùng của sản phẩm
+single_lot|boolean|NN|Mỗi dòng đơn chỉ lấy từ một lô|default false
+is_active|boolean|NN||default true
+version|bigint|NN|@Version (optimistic lock)|default 0`,{i:['warehouse_id']});
 t('shipments','out','Chuyến giao cho đơn vị vận chuyển.',`
 shipment_no|varchar(30)|NN UQ|
 warehouse_id|bigint|NN FK:warehouses|
@@ -370,7 +507,8 @@ carrier_id|bigint|FK:partners|
 tracking_no|varchar(100)||Mã vận đơn
 status|varchar(20)|NN|PACKING, READY, SHIPPED, DELIVERED|default 'PACKING'
 shipped_by|bigint|FK:users|
-shipped_at|timestamptz||`);
+shipped_at|timestamptz||
+version|bigint|NN|@Version (optimistic lock)|default 0`);
 t('packages','out','Thùng đã đóng gói.',`
 package_no|varchar(40)|NN UQ|Mã thùng / SSCC
 shipment_id|bigint|FK:shipments|Gán khi xếp lên chuyến
@@ -399,11 +537,15 @@ to_location_id|bigint|FK:locations|Vị trí gợi ý (putaway) hoặc khu đón
 qty|numeric(18,3)|NN|
 done_qty|numeric(18,3)|NN||default 0
 reservation_id|bigint|FK:reservations|Với task PICK
+parent_task_id|bigint|FK:tasks|Tác vụ soạn gộp chứa tác vụ này; tác vụ con không giao riêng
+lpn_id|bigint|FK:lpns|Tác vụ cất hàng của một LPN: quét LPN thì làm cùng lúc mọi tác vụ của nó
 ref_type|varchar(30)||RECEIPT, OUTBOUND, WAVE, COUNT
 ref_id|bigint||
 assigned_to|bigint|FK:users|
 started_at|timestamptz||
-completed_at|timestamptz||`,{i:['warehouse_id, status, task_type','assigned_to, status','ref_type, ref_id']});
+completed_at|timestamptz||
+stock_status|varchar(20)||AVAILABLE, QUARANTINE, DAMAGED, HOLD — trạng thái tồn của hàng cần chuyển
+version|bigint|NN|@Version (optimistic lock)|default 0`,{i:['warehouse_id, status, task_type','assigned_to, status','ref_type, ref_id','reservation_id','parent_task_id','lpn_id']});
 t('users','sys','Tài khoản người dùng.',`
 username|varchar(50)|NN UQ|
 password_hash|varchar(255)|NN|BCrypt
@@ -412,10 +554,84 @@ email|varchar(150)|UQ|
 phone|varchar(20)||
 status|varchar(20)|NN|ACTIVE, LOCKED|default 'ACTIVE'
 locale|varchar(5)|NN|Ngôn ngữ giao diện: vi, en|default 'vi'
-last_login_at|timestamptz||`);
+last_login_at|timestamptz||
+failed_login_count|integer|NN|Số lần sai mật khẩu liên tiếp; đạt auth.maxFailedLogins thì khóa|default 0
+must_change_password|boolean|NN|Bắt đổi mật khẩu ở lần đăng nhập tới (tài khoản mới, mật khẩu vừa đặt lại)|default false
+password_changed_at|timestamptz||
+tokens_revoked_at|timestamptz||Token cấp trước thời điểm này bị từ chối (khóa, đặt lại mật khẩu, đổi vai trò hoặc kho)
+pin_hash|varchar(255)||BCrypt của mã PIN mở khóa PDA (4–6 số); trống là chưa đặt PIN, PDA để lâu sẽ tự đăng xuất
+pin_set_at|timestamptz||
+is_service|boolean|NN|Tài khoản dịch vụ của một API client: không đăng nhập được, không hiện trong quản trị người dùng|default false
+version|bigint|NN|@Version (optimistic lock)|default 0`);
+t('api_clients','sys','Hệ thống bên ngoài (ERP, sàn TMĐT, đơn vị vận chuyển) gọi API tích hợp bằng API key. Mỗi client có một tài khoản dịch vụ trong users; kho được phép lấy từ user_warehouses của tài khoản đó.',`
+code|varchar(30)|NN UQ|Mã client, ví dụ ERP, SHOPEE
+name|varchar(150)|NN|
+user_id|bigint|NN UQ FK:users|Tài khoản dịch vụ (is_service = true): người tạo chứng từ và người thao tác trong nhật ký
+key_prefix|varchar(16)|NN|Phần đầu của key để nhận ra trên màn hình, ví dụ wms_7KQ2M4XA
+key_hash|char(64)|NN UQ|SHA-256 của cả key; key gốc chỉ hiện một lần khi tạo hoặc đổi
+scopes|varchar(200)|NN|Danh sách quyền, cách nhau bằng dấu phẩy: inbound:write, outbound:write, inventory:read
+is_active|boolean|NN||default true
+rate_limit_per_minute|integer||Số lần gọi tối đa mỗi phút; để trống là theo cấu hình integration.rateLimitPerMinute
+expires_at|timestamptz||Hết hạn key, để trống là không hết hạn
+last_used_at|timestamptz||
+version|bigint|NN|@Version (optimistic lock)|default 0`);
+t('webhooks','sys','Địa chỉ nhận sự kiện của một API client; nội dung ký HMAC-SHA256 bằng secret riêng.',`
+client_id|bigint|NN FK:api_clients|Chỉ nhận sự kiện của các kho mà client được phép
+url|varchar(500)|NN|HTTPS
+events|varchar(200)|NN|inbound.received, outbound.shipped, outbound.cancelled, inventory.changed — cách nhau bằng dấu phẩy
+secret|varchar(80)|NN|Khóa ký; phải giữ bản gốc để ký nên lưu nguyên, chỉ trả ra khi tạo hoặc đổi
+description|varchar(255)||
+is_active|boolean|NN||default true
+version|bigint|NN|@Version (optimistic lock)|default 0`,{i:['client_id']});
+t('webhook_deliveries','sys','Hàng đợi gửi webhook (outbox): ghi trong cùng giao dịch với sự kiện, job gửi và thử lại.',`
+webhook_id|bigint|NN FK:webhooks|
+event|varchar(40)|NN|Tên sự kiện; ping khi bấm gửi thử
+event_id|uuid|NN|Mã sự kiện, giống nhau ở mọi lần thử; bên nhận dùng để bỏ trùng
+warehouse_id|bigint|FK:warehouses|
+payload|jsonb|NN|Nội dung gửi đi
+status|varchar(20)|NN|PENDING, SUCCEEDED, FAILED (sẽ thử lại), DEAD (hết lượt thử)|default 'PENDING'
+attempts|integer|NN|Số lần đã gửi|default 0
+next_attempt_at|timestamptz|NN|Lần gửi tới|default now()
+last_attempt_at|timestamptz||
+response_code|integer||Mã HTTP của lần gửi cuối
+last_error|varchar(500)||`,{i:['status, next_attempt_at','webhook_id, id']});
+t('notifications','sys','Thông báo riêng cho từng người dùng (chuông trên thanh trên cùng); đẩy qua WebSocket khi tạo.',`
+user_id|bigint|NN FK:users|Người nhận
+warehouse_id|bigint|FK:warehouses|Kho liên quan, nếu có
+code|varchar(50)|NN|TASK_ASSIGNED, ADJUSTMENT_PENDING, ADJUSTMENT_APPROVED, ADJUSTMENT_REJECTED, TRANSFER_IN_TRANSIT, STOCK_ALERTS — frontend dịch theo ngôn ngữ đang chọn
+params|jsonb||Tham số của thông báo (số chứng từ, lý do…)
+link|varchar(255)||Đường dẫn trên web để mở chứng từ
+read_at|timestamptz||`,{i:['user_id, read_at']});
+t('push_subscriptions','sys','Thiết bị nhận thông báo đẩy (Web Push) của người dùng: mỗi trình duyệt hoặc PDA đã bật thông báo là một dòng.',`
+user_id|bigint|NN FK:users|
+endpoint|varchar(1000)|NN UQ|Địa chỉ dịch vụ đẩy của trình duyệt (FCM, Mozilla, Microsoft, Apple)
+p256dh|varchar(200)|NN|Khóa công khai của trình duyệt để mã hóa nội dung
+auth|varchar(100)|NN|Bí mật xác thực của trình duyệt
+codes|varchar(300)||Mã thông báo gửi tới máy này, cách nhau bằng dấu phẩy; trống là tất cả
+user_agent|varchar(255)||Tên trình duyệt, máy, để người dùng nhận ra
+last_success_at|timestamptz||
+failure_count|integer|NN|Số lần gửi lỗi liên tiếp; dịch vụ đẩy báo đăng ký hết hạn (404, 410) thì xóa dòng|default 0`,{i:['user_id']});
+t('push_vapid_keys','sys','Cặp khóa VAPID của server ký mọi thông báo đẩy; tạo một lần (hoặc lấy từ cấu hình). Đổi khóa thì mọi đăng ký cũ hết dùng được.',`
+public_key|varchar(100)|NN|Khóa công khai P-256 (base64url, 65 byte)
+private_key|varchar(100)|NN|Khóa bí mật (base64url, 32 byte)`);
+t('refresh_tokens','sys','Refresh token của từng phiên đăng nhập; chỉ lưu mã băm, xoay vòng mỗi lần làm mới.',`
+user_id|bigint|NN FK:users|
+token_hash|char(64)|NN UQ|SHA-256 của token; token gốc chỉ nằm trong cookie HttpOnly
+family_id|uuid|NN|Chuỗi token sinh ra từ một lần đăng nhập; dùng lại token cũ thì thu hồi cả chuỗi
+client|varchar(10)|NN|WEB, PDA — quyết định thời hạn|default 'WEB'
+expires_at|timestamptz|NN|
+last_used_at|timestamptz||
+revoked_at|timestamptz||
+revoke_reason|varchar(20)||ROTATED, LOGOUT, REUSE, REVOKED, PIN_FAILED
+locked_at|timestamptz||Phiên đang khóa (PDA để lâu hoặc bấm khóa): từ chối làm mới cho tới khi mở bằng PIN
+pin_failures|smallint|NN|Số lần nhập sai PIN liên tiếp của phiên; đạt auth.maxPinAttempts thì thu hồi phiên|default 0
+user_agent|varchar(255)||
+ip|varchar(45)||`,{i:['user_id','family_id']});
 t('roles','sys','Vai trò.',`
 code|varchar(50)|NN UQ|ADMIN, WH_MANAGER, STOREKEEPER, PICKER, ACCOUNTANT
-name|varchar(100)|NN|`);
+name|varchar(100)|NN|
+description|varchar(255)||
+version|bigint|NN|@Version (optimistic lock)|default 0`);
 t('permissions','sys','Quyền chi tiết, kiểm tra bằng @PreAuthorize.',`
 code|varchar(100)|NN UQ|Ví dụ INBOUND_RECEIVE, STOCK_ADJUST_APPROVE
 name|varchar(150)|NN|
@@ -445,10 +661,10 @@ entity_type|varchar(50)|NN|
 entity_id|bigint||
 old_value|jsonb||
 new_value|jsonb||
-ip_address|varchar(45)||`,{i:['entity_type, entity_id','user_id']});
+ip_address|varchar(45)||`,{i:['entity_type, entity_id','user_id','created_at desc']});
 
 /* English table comments, used in the generated DDL */
-const EN={"categories":"Product categories (tree)","uoms":"Units of measure","products":"Products (SKU) and tracking flags","product_uoms":"Unit conversions per product","partners":"Suppliers, customers and carriers","warehouses":"Physical warehouses","zones":"Zones inside a warehouse","locations":"Storage locations (bins)","lots":"Lots with manufacturing and expiry dates","inventory_balances":"Current stock per location, product, lot and status (hot table)","inventory_transactions":"Append-only stock ledger","cycle_counts":"Stock count headers","cycle_count_lines":"Stock count lines","stock_adjustments":"Stock adjustment headers (require approval)","stock_adjustment_lines":"Stock adjustment lines","inbound_orders":"Expected receipts (ASN / PO)","inbound_order_lines":"Expected receipt lines","receipts":"Physical receiving sessions","receipt_lines":"Scanned received goods with QC result","return_orders":"Customer returns (RMA)","return_order_lines":"Customer return lines","waves":"Pick waves","outbound_orders":"Outbound orders (SO)","outbound_order_lines":"Outbound order lines","reservations":"Stock reserved for outbound order lines","shipments":"Shipments handed to carriers","packages":"Packed cartons","package_items":"Items inside each carton","tasks":"Warehouse task queue (putaway, pick, move, replenish, count)","users":"User accounts","roles":"Roles","permissions":"Fine-grained permissions","role_permissions":"Role to permission mapping","user_roles":"User to role mapping","user_warehouses":"Warehouses a user may operate in","settings":"System settings with optional per-warehouse override","document_sequences":"Document number counters per prefix and day","audit_logs":"User action audit log"};
+const EN={"categories":"Product categories (tree)","uoms":"Units of measure","products":"Products (SKU) and tracking flags","product_uoms":"Unit conversions per product","partners":"Suppliers, customers and carriers","warehouses":"Physical warehouses","zones":"Zones inside a warehouse","locations":"Storage locations (bins)","lots":"Lots with manufacturing and expiry dates","inventory_balances":"Current stock per location, product, lot and status (hot table)","inventory_transactions":"Append-only stock ledger","product_abc":"ABC classification per warehouse by pick velocity","pick_faces":"Fixed pick locations per product with min / max","putaway_rules":"Putaway strategy rules evaluated in sequence","cycle_counts":"Stock count headers","cycle_count_lines":"Stock count lines","stock_adjustments":"Stock adjustment headers (require approval)","stock_adjustment_lines":"Stock adjustment lines","transfer_orders":"Warehouse transfers between two warehouses","transfer_order_lines":"Warehouse transfer lines","inbound_orders":"Expected receipts (ASN / PO)","inbound_order_lines":"Expected receipt lines","receipts":"Physical receiving sessions","receipt_lines":"Scanned received goods with QC result","return_orders":"Customer returns (RMA)","return_order_lines":"Customer return lines (requested and received)","return_line_results":"Inspection result and disposition per part of a return line","waves":"Pick waves","outbound_orders":"Outbound orders (SO)","outbound_order_lines":"Outbound order lines","reservations":"Stock reserved for outbound order lines","allocation_rules":"Allocation strategy rules per customer / product / order type","shipments":"Shipments handed to carriers","packages":"Packed cartons","package_items":"Items inside each carton","tasks":"Warehouse task queue (putaway, pick, move, replenish, count)","users":"User accounts","roles":"Roles","permissions":"Fine-grained permissions","role_permissions":"Role to permission mapping","user_roles":"User to role mapping","user_warehouses":"Warehouses a user may operate in","settings":"System settings with optional per-warehouse override","document_sequences":"Document number counters per prefix and day","audit_logs":"User action audit log","api_clients":"External systems calling the integration API with an API key","webhooks":"Event endpoints of an API client, HMAC-signed","webhook_deliveries":"Webhook outbox with retries","notifications":"Per-user notifications (bell), pushed over WebSocket","refresh_tokens":"Refresh tokens per login session (hash only, rotated on use)"};
 
 /* ---------- derived ---------- */
 const by=Object.fromEntries(T.map(x=>[x.n,x]));

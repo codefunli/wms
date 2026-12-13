@@ -40,6 +40,9 @@ public class CycleCountLine extends BaseEntity {
     @Column(name = "status", nullable = false, length = 20)
     private CycleCountLineStatus status;
 
+    @Column(name = "recount_no", nullable = false)
+    private Integer recountNo;
+
     @Column(name = "counted_by")
     private Long countedBy;
 
@@ -108,6 +111,14 @@ public class CycleCountLine extends BaseEntity {
 
     public void setStatus(CycleCountLineStatus status) {
         this.status = status;
+    }
+
+    public Integer getRecountNo() {
+        return recountNo;
+    }
+
+    public void setRecountNo(Integer recountNo) {
+        this.recountNo = recountNo;
     }
 
     public Long getCountedBy() {
