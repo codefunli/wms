@@ -52,6 +52,7 @@ API REST, tài liệu hóa bằng OpenAPI 3 (springdoc-openapi). Swagger UI tạ
 | 422 | `LPN_NOT_FOUND` | Mã LPN không có trong kho (chưa tạo hoặc thuộc kho khác) |
 | 422 | `PIN_WEAK`, `PIN_NOT_SET`, `PIN_INVALID` | Mã PIN không hợp lệ, chưa đặt PIN, sai PIN (kèm số lần còn lại) |
 | 401 | `PIN_ATTEMPTS_EXCEEDED` | Sai PIN quá số lần, phiên bị thu hồi |
+| 422 | `PUSH_SUBSCRIPTION_INVALID` | Đăng ký đẩy không hợp lệ: khóa sai, địa chỉ không phải dịch vụ đẩy của trình duyệt, mã thông báo lạ |
 | 423 | `SESSION_LOCKED` | Phiên PDA đang khóa, mở bằng `/auth/unlock` |
 | 422 | `LOT_EXPIRED` | Lô đã hết hạn, không được phân bổ |
 | 422 | `LOT_EXPIRY_MISMATCH` | Lô đã tồn tại với hạn dùng khác hạn vừa nhập |
@@ -315,6 +316,11 @@ Tin chỉ gửi sau khi giao dịch commit; giao dịch rollback thì không g�
 | GET | `/notifications?unreadOnly=&limit=` | Thông báo của người đang đăng nhập, mới nhất trước (tối đa 100), kèm `unread` | đăng nhập | SYS-05 |
 | POST | `/notifications/{id}/read` | Đánh dấu đã đọc; thông báo của người khác trả 404. Trả `{"unread":n}` | đăng nhập | SYS-05 |
 | POST | `/notifications/read-all` | Đánh dấu đã đọc hết | đăng nhập | SYS-05 |
+| GET | `/push/public-key` | Khóa công khai VAPID của server, dùng khi trình duyệt đăng ký nhận đẩy | đăng nhập | SYS-05 |
+| GET | `/push/subscriptions` | Các thiết bị đang nhận thông báo đẩy của chính mình | đăng nhập | SYS-05 |
+| POST | `/push/subscriptions` | Đăng ký thiết bị này `{ endpoint, p256dh, auth, codes[] }`; cùng `endpoint` thì cập nhật (đổi loại thông báo, hoặc máy chuyển sang người khác) | đăng nhập | SYS-05 |
+| DELETE | `/push/subscriptions?endpoint=`, `/push/subscriptions/{id}` | Bỏ một thiết bị (tắt trên máy này, đăng xuất, gỡ máy cũ) | đăng nhập | SYS-05 |
+| POST | `/push/test` | Gửi thông báo thử tới mọi thiết bị của mình, kể cả khi đang mở trang | đăng nhập | SYS-05 |
 
 #### 7.4.9. Tích hợp
 

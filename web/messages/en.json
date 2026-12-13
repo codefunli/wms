@@ -1056,7 +1056,9 @@
     "ADJUSTMENT_APPROVED": "Adjustment {adjNo} was approved",
     "ADJUSTMENT_REJECTED": "Adjustment {adjNo} was rejected: {reason}",
     "TRANSFER_IN_TRANSIT": "Transfer {transferNo} from {from} is on its way — receive it on inbound order {inboundOrderNo}",
-    "STOCK_ALERTS": "Stock alerts for {warehouse}: {LOW_STOCK} products below minimum, {EXPIRING} lots expiring soon"
+    "STOCK_ALERTS": "Stock alerts for {warehouse}: {LOW_STOCK} products below minimum, {EXPIRING} lots expiring soon",
+    "pushSettings": "Push notifications",
+    "remove": "Remove"
   },
   "integration": {
     "title": "Integration",
@@ -1237,5 +1239,31 @@
     "removed": "PIN removed.",
     "hint": "Set a PIN so that when the device locks after {minutes} minutes you only need the PIN.",
     "setNow": "Set PIN"
+  },
+  "push": {
+    "title": "Push notifications",
+    "intro": "Get system notifications (tasks assigned, documents to approve…) even when no WMS page is open or the PDA screen is off. While a WMS page is open they show on the bell as usual, without a duplicate.",
+    "thisDevice": "This device",
+    "on": "On",
+    "off": "Off",
+    "turnOn": "Turn on",
+    "turnOff": "Turn off",
+    "test": "Send a test",
+    "testSent": "Test sent to {n, plural, one {# device} other {# devices}}. It shows even while this page is open.",
+    "unsupported": "This browser does not support push notifications.",
+    "insecure": "Push notifications need the page served over HTTPS (or localhost in development).",
+    "denied": "The browser blocks notifications from this site. Allow them in the browser's site settings and try again.",
+    "which": "Get on this device:",
+    "otherDevices": "Other devices getting notifications",
+    "lastSent": "Last sent {at}",
+    "since": "On since {at}",
+    "code": {
+      "TASK_ASSIGNED": "Task assigned to me",
+      "ADJUSTMENT_PENDING": "Adjustment waiting for approval",
+      "ADJUSTMENT_APPROVED": "Adjustment approved",
+      "ADJUSTMENT_REJECTED": "Adjustment rejected",
+      "TRANSFER_IN_TRANSIT": "Transfer on the way",
+      "STOCK_ALERTS": "Daily stock alerts"
+    }
   }
 }

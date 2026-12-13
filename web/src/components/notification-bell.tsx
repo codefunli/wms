@@ -79,6 +79,9 @@ export function NotificationBell() {
               </li>
             ))}
           </ul>
+          <button onClick={() => { setOpen(false); router.push("/account/notifications"); }} className="block w-full border-t border-slate-100 px-4 py-2 text-left text-xs text-sky-700 hover:bg-slate-50">
+            {t("pushSettings")}
+          </button>
         </div>
       )}
     </div>

@@ -67,6 +67,7 @@ Sau khi đăng nhập, người dùng có vai trò `PICKER` được đưa thẳ
 | `/system/users`, `/system/roles`, `/system/settings`, `/system/audit` | Quản trị hệ thống: người dùng, vai trò và ma trận quyền, cấu hình theo phạm vi, nhật ký | `USER_MANAGE`, `ROLE_MANAGE`, `SETTINGS_MANAGE`, `AUDIT_VIEW` | `/users`, `/roles`, `/permissions`, `/settings`, `/audit-logs` | SYS-01…SYS-04 |
 | `/system/integrations` | Tích hợp, 2 tab. API client: mã, tên, phần đầu key, scope, kho, giới hạn gọi mỗi phút (riêng hoặc mặc định), dùng lần cuối; thêm / sửa, đổi key, ngừng dùng; key mới hiện một lần kèm nút sao chép. Webhook: địa chỉ, sự kiện, tình trạng gửi (lần gửi được gần nhất, số đang chờ, số hết lượt thử); gửi thử, đổi secret, xóa; nhật ký gửi lọc theo trạng thái, bấm dòng để xem nội dung, gửi lại; hướng dẫn kiểm tra chữ ký | `INTEGRATION_MANAGE` | `/api-clients`, `/webhooks`, `/webhook-deliveries` | SYS-06 |
 | `/account/password` | Đổi mật khẩu; bắt buộc sau khi đăng nhập bằng mật khẩu tạm | đã đăng nhập | `/auth/me/password` | SYS-01 |
+| `/account/notifications` | Thông báo đẩy: bật/tắt trên máy này, chọn loại thông báo máy này nhận, gửi thử, gỡ thiết bị khác. Mở từ chuông thông báo; trên PDA là `/pda/notifications` (link ở chân màn hình) | đã đăng nhập | `/push/*` | SYS-05 |
 
 ### 9.3. Bố cục và ba mẫu trang
 

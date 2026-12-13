@@ -888,3 +888,29 @@ PDA dùng chung trong ca, để trên xe nâng hoặc kệ. Sau một lúc khôn
 | Bấm "Đăng nhập tài khoản khác" trên màn khóa | Đăng xuất phiên đang khóa, về trang đăng nhập |
 
 PIN chỉ mở được phiên đang có trên chính máy đó (cookie HttpOnly), không dùng để đăng nhập; số lần thử bị giới hạn theo phiên nên dò PIN không có lợi. Nhật ký ghi `PIN_SET`, `PIN_REMOVED`, `PIN_ATTEMPTS_EXCEEDED`.
+
+### 8.28. Thông báo đẩy (Web Push)
+
+Thông báo riêng (mục 8.22) đi qua STOMP nên chỉ tới khi trang WMS đang mở. Web Push đưa chúng tới thiết bị cả khi đã đóng trình duyệt hoặc PDA tắt màn hình, dưới dạng thông báo của hệ điều hành; bấm vào thì mở đúng màn hình (`link` của thông báo).
+
+**Bật trên một thiết bị:** trang thông báo đẩy, bấm "Bật thông báo", trình duyệt hỏi quyền. Service worker `/sw.js` đăng ký với dịch vụ đẩy của trình duyệt (Chrome/Android: FCM; Firefox: Mozilla; Edge: Microsoft; Safari: Apple) bằng khóa công khai VAPID của server, rồi gửi `endpoint` và khóa của nó về `push_subscriptions`. Mỗi thiết bị chọn loại thông báo nhận (`codes`, mặc định tất cả). Mỗi người tối đa 20 thiết bị, thiết bị lâu không cập nhật bị bỏ trước.
+
+**Khi nào đẩy:** mỗi lần `notifications` có dòng mới cho một người, sau khi giao dịch commit (giao dịch hủy thì không gửi), **chỉ khi người đó không có trang WMS nào đang kết nối STOMP**. Trang đang mở đã nhận trên chuông, đẩy thêm là báo lặp. PDA đang khóa PIN (mục 8.27) không giữ kết nối nên vẫn nhận đẩy.
+
+| Thông báo | Tiêu đề | Độ khẩn |
+|---|---|---|
+| `TASK_ASSIGNED` | Tác vụ mới | `high` (đánh thức máy) |
+| `ADJUSTMENT_PENDING`, `ADJUSTMENT_APPROVED`, `ADJUSTMENT_REJECTED` | Chờ duyệt / đã duyệt / bị từ chối điều chỉnh | `normal` |
+| `TRANSFER_IN_TRANSIT` | Hàng chuyển kho đang tới | `normal` |
+| `STOCK_ALERTS` | Cảnh báo tồn kho | `normal` |
+
+Câu chữ do server soạn theo ngôn ngữ của người nhận (`users.locale`), vì service worker không có bộ dịch của trang. Nội dung được mã hóa đầu-cuối cho trình duyệt (RFC 8291, `aes128gcm`): dịch vụ đẩy không đọc được. Thông báo giữ ở dịch vụ đẩy tối đa 24 giờ nếu máy đang tắt.
+
+**Gửi và lỗi:** gửi trên luồng riêng, lỗi chỉ ghi log. Dịch vụ đẩy trả 404 hoặc 410 (trình duyệt đã bỏ đăng ký, xóa dữ liệu) thì xóa thiết bị; lỗi khác tăng `failure_count`, 10 lần liên tiếp thì xóa.
+
+**Bảo mật:**
+
+- Server chỉ gửi tới HTTPS của các dịch vụ đẩy đã biết (`wms.push.allowed-hosts`), không gửi tới địa chỉ người dùng tự nhập (chặn SSRF).
+- Khóa VAPID ký mọi lần gửi (JWT ES256, RFC 8292). Server tự tạo cặp khóa lần đầu và lưu trong `push_vapid_keys`; môi trường thật nên đặt cố định qua `WMS_PUSH_VAPID_PUBLIC_KEY` / `WMS_PUSH_VAPID_PRIVATE_KEY` và `WMS_PUSH_SUBJECT` (mailto hoặc https của đơn vị vận hành). Đổi khóa thì mọi thiết bị phải bật lại.
+- **Đăng xuất gỡ thiết bị khỏi tài khoản** (máy dùng chung không nhận thông báo của người trước); trình duyệt vẫn giữ quyền, người sau bật lại không bị hỏi lần nữa. Một `endpoint` đăng ký lại bởi người khác thì chuyển sang người đó.
+- Cần trang chạy qua HTTPS (trên máy phát triển, `localhost` được coi là an toàn). iPhone/iPad chỉ nhận đẩy khi đã thêm WMS vào màn hình chính (iOS 16.4 trở lên).

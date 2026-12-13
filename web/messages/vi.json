@@ -1056,7 +1056,9 @@
     "ADJUSTMENT_APPROVED": "Phiếu điều chỉnh {adjNo} đã được duyệt",
     "ADJUSTMENT_REJECTED": "Phiếu điều chỉnh {adjNo} bị từ chối: {reason}",
     "TRANSFER_IN_TRANSIT": "Hàng chuyển kho {transferNo} từ {from} đang tới — nhận theo phiếu nhập {inboundOrderNo}",
-    "STOCK_ALERTS": "Cảnh báo tồn kho {warehouse}: {LOW_STOCK} sản phẩm dưới mức tối thiểu, {EXPIRING} lô sắp hết hạn"
+    "STOCK_ALERTS": "Cảnh báo tồn kho {warehouse}: {LOW_STOCK} sản phẩm dưới mức tối thiểu, {EXPIRING} lô sắp hết hạn",
+    "pushSettings": "Thông báo đẩy",
+    "remove": "Gỡ"
   },
   "integration": {
     "title": "Tích hợp",
@@ -1237,5 +1239,31 @@
     "removed": "Đã bỏ mã PIN.",
     "hint": "Đặt mã PIN để khi máy tự khóa sau {minutes} phút chỉ cần nhập PIN.",
     "setNow": "Đặt PIN"
+  },
+  "push": {
+    "title": "Thông báo đẩy",
+    "intro": "Nhận thông báo của hệ thống (được giao tác vụ, phiếu chờ duyệt…) ngay cả khi đã đóng trang WMS hoặc PDA đang tắt màn hình. Khi đang mở trang WMS, thông báo hiện trên chuông như thường, không báo lặp.",
+    "thisDevice": "Máy này",
+    "on": "Đang bật",
+    "off": "Đang tắt",
+    "turnOn": "Bật thông báo",
+    "turnOff": "Tắt thông báo",
+    "test": "Gửi thử",
+    "testSent": "Đã gửi thử tới {n} thiết bị. Thông báo hiện ngay cả khi trang này đang mở.",
+    "unsupported": "Trình duyệt này không hỗ trợ thông báo đẩy.",
+    "insecure": "Thông báo đẩy cần trang chạy qua HTTPS (hoặc localhost khi phát triển).",
+    "denied": "Trình duyệt đang chặn thông báo của trang này. Mở cài đặt trang web của trình duyệt để cho phép rồi thử lại.",
+    "which": "Nhận trên máy này:",
+    "otherDevices": "Thiết bị khác đang nhận",
+    "lastSent": "Gửi lần cuối {at}",
+    "since": "Bật từ {at}",
+    "code": {
+      "TASK_ASSIGNED": "Được giao tác vụ",
+      "ADJUSTMENT_PENDING": "Phiếu điều chỉnh chờ duyệt",
+      "ADJUSTMENT_APPROVED": "Phiếu điều chỉnh được duyệt",
+      "ADJUSTMENT_REJECTED": "Phiếu điều chỉnh bị từ chối",
+      "TRANSFER_IN_TRANSIT": "Hàng chuyển kho đang tới",
+      "STOCK_ALERTS": "Cảnh báo tồn kho hằng ngày"
+    }
   }
 }

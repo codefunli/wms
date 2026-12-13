@@ -602,6 +602,18 @@ code|varchar(50)|NN|TASK_ASSIGNED, ADJUSTMENT_PENDING, ADJUSTMENT_APPROVED, ADJU
 params|jsonb||Tham số của thông báo (số chứng từ, lý do…)
 link|varchar(255)||Đường dẫn trên web để mở chứng từ
 read_at|timestamptz||`,{i:['user_id, read_at']});
+t('push_subscriptions','sys','Thiết bị nhận thông báo đẩy (Web Push) của người dùng: mỗi trình duyệt hoặc PDA đã bật thông báo là một dòng.',`
+user_id|bigint|NN FK:users|
+endpoint|varchar(1000)|NN UQ|Địa chỉ dịch vụ đẩy của trình duyệt (FCM, Mozilla, Microsoft, Apple)
+p256dh|varchar(200)|NN|Khóa công khai của trình duyệt để mã hóa nội dung
+auth|varchar(100)|NN|Bí mật xác thực của trình duyệt
+codes|varchar(300)||Mã thông báo gửi tới máy này, cách nhau bằng dấu phẩy; trống là tất cả
+user_agent|varchar(255)||Tên trình duyệt, máy, để người dùng nhận ra
+last_success_at|timestamptz||
+failure_count|integer|NN|Số lần gửi lỗi liên tiếp; dịch vụ đẩy báo đăng ký hết hạn (404, 410) thì xóa dòng|default 0`,{i:['user_id']});
+t('push_vapid_keys','sys','Cặp khóa VAPID của server ký mọi thông báo đẩy; tạo một lần (hoặc lấy từ cấu hình). Đổi khóa thì mọi đăng ký cũ hết dùng được.',`
+public_key|varchar(100)|NN|Khóa công khai P-256 (base64url, 65 byte)
+private_key|varchar(100)|NN|Khóa bí mật (base64url, 32 byte)`);
 t('refresh_tokens','sys','Refresh token của từng phiên đăng nhập; chỉ lưu mã băm, xoay vòng mỗi lần làm mới.',`
 user_id|bigint|NN FK:users|
 token_hash|char(64)|NN UQ|SHA-256 của token; token gốc chỉ nằm trong cookie HttpOnly

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Phiên bản** | 0.28 |
+| **Phiên bản** | 0.29 |
 | **Cập nhật** | 12/12/2026 |
 | **Công nghệ** | Backend Spring Boot 3 (Java 21) · Frontend Next.js 15 · PostgreSQL 15+ |
 | **Trạng thái** | Đang triển khai. Đã xong: thiết kế, khung dự án, dữ liệu gốc, InventoryService, nhập kho (API và giao diện web + PDA), phân loại ABC, in nhãn GS1-128, chống gửi trùng, xuất kho (phân bổ, đợt soạn, soạn hàng, đóng gói, giao hàng; giao diện web + PDA). Tiếp theo: tồn kho, kiểm kê và điều chỉnh |
@@ -1223,7 +1223,7 @@ Hàng nằm trong từng thùng.
 
 Index: `(package_id)`
 
-### 6.8. Tác vụ & hệ thống (15 bảng)
+### 6.8. Tác vụ & hệ thống (17 bảng)
 
 #### `tasks`
 
@@ -1352,6 +1352,34 @@ Thông báo riêng cho từng người dùng (chuông trên thanh trên cùng); 
 | `read_at` | timestamptz |  |  |
 
 Index: `(user_id, read_at)`
+
+#### `push_subscriptions`
+
+Thiết bị nhận thông báo đẩy (Web Push) của người dùng: mỗi trình duyệt hoặc PDA đã bật thông báo là một dòng.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `user_id` | bigint | NOT NULL, FK → `users` |  |
+| `endpoint` | varchar(1000) | NOT NULL, UNIQUE | Địa chỉ dịch vụ đẩy của trình duyệt (FCM, Mozilla, Microsoft, Apple) |
+| `p256dh` | varchar(200) | NOT NULL | Khóa công khai của trình duyệt để mã hóa nội dung |
+| `auth` | varchar(100) | NOT NULL | Bí mật xác thực của trình duyệt |
+| `codes` | varchar(300) |  | Mã thông báo gửi tới máy này, cách nhau bằng dấu phẩy; trống là tất cả |
+| `user_agent` | varchar(255) |  | Tên trình duyệt, máy, để người dùng nhận ra |
+| `last_success_at` | timestamptz |  |  |
+| `failure_count` | integer | NOT NULL; `default 0` | Số lần gửi lỗi liên tiếp; dịch vụ đẩy báo đăng ký hết hạn (404, 410) thì xóa dòng |
+
+Index: `(user_id)`
+
+#### `push_vapid_keys`
+
+Cặp khóa VAPID của server ký mọi thông báo đẩy; tạo một lần (hoặc lấy từ cấu hình). Đổi khóa thì mọi đăng ký cũ hết dùng được.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `public_key` | varchar(100) | NOT NULL | Khóa công khai P-256 (base64url, 65 byte) |
+| `private_key` | varchar(100) | NOT NULL | Khóa bí mật (base64url, 32 byte) |
 
 #### `refresh_tokens`
 
@@ -1522,6 +1550,7 @@ API REST, tài liệu hóa bằng OpenAPI 3 (springdoc-openapi). Swagger UI tạ
 | 422 | `LPN_NOT_FOUND` | Mã LPN không có trong kho (chưa tạo hoặc thuộc kho khác) |
 | 422 | `PIN_WEAK`, `PIN_NOT_SET`, `PIN_INVALID` | Mã PIN không hợp lệ, chưa đặt PIN, sai PIN (kèm số lần còn lại) |
 | 401 | `PIN_ATTEMPTS_EXCEEDED` | Sai PIN quá số lần, phiên bị thu hồi |
+| 422 | `PUSH_SUBSCRIPTION_INVALID` | Đăng ký đẩy không hợp lệ: khóa sai, địa chỉ không phải dịch vụ đẩy của trình duyệt, mã thông báo lạ |
 | 423 | `SESSION_LOCKED` | Phiên PDA đang khóa, mở bằng `/auth/unlock` |
 | 422 | `LOT_EXPIRED` | Lô đã hết hạn, không được phân bổ |
 | 422 | `LOT_EXPIRY_MISMATCH` | Lô đã tồn tại với hạn dùng khác hạn vừa nhập |
@@ -1785,6 +1814,11 @@ Tin chỉ gửi sau khi giao dịch commit; giao dịch rollback thì không g�
 | GET | `/notifications?unreadOnly=&limit=` | Thông báo của người đang đăng nhập, mới nhất trước (tối đa 100), kèm `unread` | đăng nhập | SYS-05 |
 | POST | `/notifications/{id}/read` | Đánh dấu đã đọc; thông báo của người khác trả 404. Trả `{"unread":n}` | đăng nhập | SYS-05 |
 | POST | `/notifications/read-all` | Đánh dấu đã đọc hết | đăng nhập | SYS-05 |
+| GET | `/push/public-key` | Khóa công khai VAPID của server, dùng khi trình duyệt đăng ký nhận đẩy | đăng nhập | SYS-05 |
+| GET | `/push/subscriptions` | Các thiết bị đang nhận thông báo đẩy của chính mình | đăng nhập | SYS-05 |
+| POST | `/push/subscriptions` | Đăng ký thiết bị này `{ endpoint, p256dh, auth, codes[] }`; cùng `endpoint` thì cập nhật (đổi loại thông báo, hoặc máy chuyển sang người khác) | đăng nhập | SYS-05 |
+| DELETE | `/push/subscriptions?endpoint=`, `/push/subscriptions/{id}` | Bỏ một thiết bị (tắt trên máy này, đăng xuất, gỡ máy cũ) | đăng nhập | SYS-05 |
+| POST | `/push/test` | Gửi thông báo thử tới mọi thiết bị của mình, kể cả khi đang mở trang | đăng nhập | SYS-05 |
 
 #### 7.4.9. Tích hợp
 
@@ -2956,6 +2990,32 @@ PDA dùng chung trong ca, để trên xe nâng hoặc kệ. Sau một lúc khôn
 | Bấm "Đăng nhập tài khoản khác" trên màn khóa | Đăng xuất phiên đang khóa, về trang đăng nhập |
 
 PIN chỉ mở được phiên đang có trên chính máy đó (cookie HttpOnly), không dùng để đăng nhập; số lần thử bị giới hạn theo phiên nên dò PIN không có lợi. Nhật ký ghi `PIN_SET`, `PIN_REMOVED`, `PIN_ATTEMPTS_EXCEEDED`.
+
+### 8.28. Thông báo đẩy (Web Push)
+
+Thông báo riêng (mục 8.22) đi qua STOMP nên chỉ tới khi trang WMS đang mở. Web Push đưa chúng tới thiết bị cả khi đã đóng trình duyệt hoặc PDA tắt màn hình, dưới dạng thông báo của hệ điều hành; bấm vào thì mở đúng màn hình (`link` của thông báo).
+
+**Bật trên một thiết bị:** trang thông báo đẩy, bấm "Bật thông báo", trình duyệt hỏi quyền. Service worker `/sw.js` đăng ký với dịch vụ đẩy của trình duyệt (Chrome/Android: FCM; Firefox: Mozilla; Edge: Microsoft; Safari: Apple) bằng khóa công khai VAPID của server, rồi gửi `endpoint` và khóa của nó về `push_subscriptions`. Mỗi thiết bị chọn loại thông báo nhận (`codes`, mặc định tất cả). Mỗi người tối đa 20 thiết bị, thiết bị lâu không cập nhật bị bỏ trước.
+
+**Khi nào đẩy:** mỗi lần `notifications` có dòng mới cho một người, sau khi giao dịch commit (giao dịch hủy thì không gửi), **chỉ khi người đó không có trang WMS nào đang kết nối STOMP**. Trang đang mở đã nhận trên chuông, đẩy thêm là báo lặp. PDA đang khóa PIN (mục 8.27) không giữ kết nối nên vẫn nhận đẩy.
+
+| Thông báo | Tiêu đề | Độ khẩn |
+|---|---|---|
+| `TASK_ASSIGNED` | Tác vụ mới | `high` (đánh thức máy) |
+| `ADJUSTMENT_PENDING`, `ADJUSTMENT_APPROVED`, `ADJUSTMENT_REJECTED` | Chờ duyệt / đã duyệt / bị từ chối điều chỉnh | `normal` |
+| `TRANSFER_IN_TRANSIT` | Hàng chuyển kho đang tới | `normal` |
+| `STOCK_ALERTS` | Cảnh báo tồn kho | `normal` |
+
+Câu chữ do server soạn theo ngôn ngữ của người nhận (`users.locale`), vì service worker không có bộ dịch của trang. Nội dung được mã hóa đầu-cuối cho trình duyệt (RFC 8291, `aes128gcm`): dịch vụ đẩy không đọc được. Thông báo giữ ở dịch vụ đẩy tối đa 24 giờ nếu máy đang tắt.
+
+**Gửi và lỗi:** gửi trên luồng riêng, lỗi chỉ ghi log. Dịch vụ đẩy trả 404 hoặc 410 (trình duyệt đã bỏ đăng ký, xóa dữ liệu) thì xóa thiết bị; lỗi khác tăng `failure_count`, 10 lần liên tiếp thì xóa.
+
+**Bảo mật:**
+
+- Server chỉ gửi tới HTTPS của các dịch vụ đẩy đã biết (`wms.push.allowed-hosts`), không gửi tới địa chỉ người dùng tự nhập (chặn SSRF).
+- Khóa VAPID ký mọi lần gửi (JWT ES256, RFC 8292). Server tự tạo cặp khóa lần đầu và lưu trong `push_vapid_keys`; môi trường thật nên đặt cố định qua `WMS_PUSH_VAPID_PUBLIC_KEY` / `WMS_PUSH_VAPID_PRIVATE_KEY` và `WMS_PUSH_SUBJECT` (mailto hoặc https của đơn vị vận hành). Đổi khóa thì mọi thiết bị phải bật lại.
+- **Đăng xuất gỡ thiết bị khỏi tài khoản** (máy dùng chung không nhận thông báo của người trước); trình duyệt vẫn giữ quyền, người sau bật lại không bị hỏi lần nữa. Một `endpoint` đăng ký lại bởi người khác thì chuyển sang người đó.
+- Cần trang chạy qua HTTPS (trên máy phát triển, `localhost` được coi là an toàn). iPhone/iPad chỉ nhận đẩy khi đã thêm WMS vào màn hình chính (iOS 16.4 trở lên).
 ---
 
 ## 9. Thiết kế giao diện
@@ -3027,6 +3087,7 @@ Sau khi đăng nhập, người dùng có vai trò `PICKER` được đưa thẳ
 | `/system/users`, `/system/roles`, `/system/settings`, `/system/audit` | Quản trị hệ thống: người dùng, vai trò và ma trận quyền, cấu hình theo phạm vi, nhật ký | `USER_MANAGE`, `ROLE_MANAGE`, `SETTINGS_MANAGE`, `AUDIT_VIEW` | `/users`, `/roles`, `/permissions`, `/settings`, `/audit-logs` | SYS-01…SYS-04 |
 | `/system/integrations` | Tích hợp, 2 tab. API client: mã, tên, phần đầu key, scope, kho, giới hạn gọi mỗi phút (riêng hoặc mặc định), dùng lần cuối; thêm / sửa, đổi key, ngừng dùng; key mới hiện một lần kèm nút sao chép. Webhook: địa chỉ, sự kiện, tình trạng gửi (lần gửi được gần nhất, số đang chờ, số hết lượt thử); gửi thử, đổi secret, xóa; nhật ký gửi lọc theo trạng thái, bấm dòng để xem nội dung, gửi lại; hướng dẫn kiểm tra chữ ký | `INTEGRATION_MANAGE` | `/api-clients`, `/webhooks`, `/webhook-deliveries` | SYS-06 |
 | `/account/password` | Đổi mật khẩu; bắt buộc sau khi đăng nhập bằng mật khẩu tạm | đã đăng nhập | `/auth/me/password` | SYS-01 |
+| `/account/notifications` | Thông báo đẩy: bật/tắt trên máy này, chọn loại thông báo máy này nhận, gửi thử, gỡ thiết bị khác. Mở từ chuông thông báo; trên PDA là `/pda/notifications` (link ở chân màn hình) | đã đăng nhập | `/push/*` | SYS-05 |
 
 ### 9.3. Bố cục và ba mẫu trang
 
@@ -3383,6 +3444,7 @@ erDiagram
   warehouses ||--o{ webhook_deliveries : "warehouse_id"
   users ||--o{ notifications : "user_id"
   warehouses ||--o{ notifications : "warehouse_id"
+  users ||--o{ push_subscriptions : "user_id"
   users ||--o{ refresh_tokens : "user_id"
   roles ||--o{ role_permissions : "role_id"
   permissions ||--o{ role_permissions : "permission_id"
@@ -4280,6 +4342,35 @@ create table notifications (
 );
 create index ix_notifications_user_id_read_at on notifications (user_id, read_at);
 
+-- push_subscriptions
+create table push_subscriptions (
+  id bigint generated always as identity primary key,
+  user_id bigint not null references users(id),
+  endpoint varchar(1000) not null unique,
+  p256dh varchar(200) not null,
+  auth varchar(100) not null,
+  codes varchar(300),
+  user_agent varchar(255),
+  last_success_at timestamptz,
+  failure_count integer not null default 0,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_push_subscriptions_user_id on push_subscriptions (user_id);
+
+-- push_vapid_keys
+create table push_vapid_keys (
+  id bigint generated always as identity primary key,
+  public_key varchar(100) not null,
+  private_key varchar(100) not null,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+
 -- Refresh tokens per login session (hash only, rotated on use)
 create table refresh_tokens (
   id bigint generated always as identity primary key,
@@ -4409,7 +4500,7 @@ create index ix_audit_logs_created_at_desc on audit_logs (created_at desc);
 | 10 | Người duyệt bản dịch tiếng Anh | Cần chỉ định người chịu trách nhiệm thuật ngữ tiếng Anh (ví dụ "phiếu nhập" là *inbound order* hay *receipt*) |
 | 11 | ~~Nhãn có dấu tiếng Việt trên máy in Zebra~~ | **Không cần** (quyết định ở bản 0.28): nhãn in bằng PDF, PDF đã có dấu. File ZPL vẫn tải được nhưng in không dấu; nếu sau này dùng ZPL thì nạp font TTF có dấu vào máy in rồi đặt `wms.labels.zpl-font` (mục 8.16) |
 | 12 | ~~In thẳng ra máy in nhãn mạng~~ | **Không làm** (quyết định ở bản 0.28): mọi nhãn và chứng từ xuất PDF, người dùng in từ trình duyệt hoặc máy tính. Không quản lý máy in, không gửi qua cổng 9100 |
-| 13 | Thông báo đẩy khi trình duyệt đóng | SYS-05 chỉ gửi khi trang đang mở; muốn báo cả lúc đóng trình duyệt hoặc PDA khóa màn hình thì cần Web Push (service worker) hoặc ứng dụng PDA gốc. Chạy nhiều backend thì thay broker trong bộ nhớ bằng RabbitMQ (mục 7.4.8) |
+| 13 | ~~Thông báo đẩy khi trình duyệt đóng~~ | **Đã xong** ở bản 0.29 (mục 8.28): Web Push qua service worker, mã hóa và ký VAPID trong backend. Chạy nhiều backend thì vẫn cần thay broker STOMP trong bộ nhớ bằng RabbitMQ (mục 7.4.8) để biết người dùng đang mở trang ở máy chủ nào |
 
 ## 13. Lịch sử thay đổi
 
@@ -4432,6 +4523,7 @@ create index ix_audit_logs_created_at_desc on audit_logs (created_at desc);
 | 0.18 | 12/12/2026 | Dữ liệu gốc: màn hình danh mục và đơn vị tính, đối tác, kho và khu, vị trí (sinh hàng loạt, khóa, in nhãn), lô hàng (tạm giữ, sửa ngày); sản phẩm thêm kích thước, ảnh, tồn tối đa, đơn vị quy đổi trên cùng hộp sửa; barcode không trùng giữa sản phẩm và đơn vị quy đổi. Nhập sản phẩm và vị trí từ Excel có chạy thử và báo lỗi từng dòng (mục 8.20, 7.4.2, 9.2) |
 | 0.19 | 12/12/2026 | Bổ sung hàng (TSK-04): kiểm tra định kỳ, sau phát hành đợt / đơn, sau mỗi lần soạn từ vị trí cố định và bấm tay; tính cả hàng đang mang tới; làm tròn theo thùng; nguồn FEFO ở khu lưu trữ; giữ hàng nguồn khi sinh tác vụ, trả lại khi hủy; báo thiếu khi kho không đủ; màn hình mức tồn và PDA 4 bước. Khóa cấu hình `replenish.intervalMinutes`, `replenish.roundToCase` (mục 8.11, 8.12, 8.13, 7.4.6, 9.2) |
 | 0.20 | 12/12/2026 | Chuyển kho (INV-04): bảng `transfer_orders`, `transfer_order_lines`; xác nhận sinh đơn xuất `TRANSFER`, giao sinh phiếu nhập `TRANSFER` theo lô thực xuất; trạng thái đang vận chuyển, hao hụt khi đóng phiếu nhập thiếu; hủy theo đơn xuất; phiếu nhập chuyển kho không hủy được; nhận hàng tự lấy lô khi phiếu nhập chỉ báo một lô. Tiền tố `CK` (mục 8.14, 8.21, 7.4.4, 9.2) |
+| 0.29 | 13/12/2026 | Thông báo đẩy (Web Push): bảng `push_subscriptions`, `push_vapid_keys`; API `/push/*`; service worker `/sw.js`; trang thông báo đẩy trên web và PDA; chỉ đẩy khi người dùng không mở trang; nội dung mã hóa RFC 8291, ký VAPID; đăng xuất gỡ thiết bị; mã lỗi `PUSH_SUBSCRIPTION_INVALID`. Flyway V19 (mục 7.4.4, 8.28, 9.2) |
 | 0.28 | 13/12/2026 | Chốt in nhãn bằng PDF: bỏ mục mở in thẳng ra máy in mạng và font ZPL có dấu (mục 11). Mã PIN mở khóa PDA: cột `users.pin_hash`, `pin_set_at`, `refresh_tokens.locked_at`, `pin_failures`; API `/auth/lock`, `/auth/unlock`, `/auth/me/pin`; PDA tự khóa sau `auth.pdaLockMinutes` phút, nút khóa, màn khóa bàn phím số, trang đặt PIN; sai quá `auth.maxPinAttempts` lần thì thu hồi phiên; mã lỗi `PIN_WEAK`, `PIN_NOT_SET`, `PIN_INVALID`, `PIN_ATTEMPTS_EXCEEDED`, `SESSION_LOCKED`. Flyway V18 (mục 7.4.4, 8.27, 9.6) |
 | 0.27 | 13/12/2026 | Pallet và mã LPN: bảng `lpns`, `lpn_contents`, cột `receipt_lines.lpn_id`, `tasks.lpn_id`; tạo và in nhãn LPN; nhận hàng vào pallet; cất cả pallet (hoàn tất mọi tác vụ cất hàng của LPN) hoặc chuyển nguyên pallet bằng hai lần quét; nội dung pallet tự trừ khi hàng rời vị trí bằng luồng khác; màn PDA và trang quản lý LPN; mã lỗi `LPN_NOT_FOUND`. Flyway V17 (mục 7.4.4, 8.26, 9.2) |
 | 0.26 | 13/12/2026 | Quản lý serial: bảng `serial_numbers`, `serial_events`; quét serial khi nhận hàng, đóng gói, khách trả hàng (kiểm tra theo đơn gốc), chia serial khi kiểm tra hàng trả; giao hàng chuyển serial sang `SHIPPED`; hủy dòng nhận, bỏ hàng khỏi thùng, hủy đơn trả serial về trạng thái trước; trang tra cứu serial và lịch sử; mã lỗi `SERIAL_*`. Flyway V16 (mục 7.4.4, 8.25, 9.2) |

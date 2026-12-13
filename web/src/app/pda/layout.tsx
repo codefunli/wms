@@ -17,6 +17,7 @@ export default function PdaLayout({ children }: { children: React.ReactNode }) {
   const t = useTranslations("pda");
   const tn = useTranslations("nav");
   const tp = useTranslations("pin");
+  const tno = useTranslations("notify");
   const router = useRouter();
   const [user, setUser] = useState<Me | null>(null);
   const [locked, setLocked] = useState(false);
@@ -96,6 +97,7 @@ export default function PdaLayout({ children }: { children: React.ReactNode }) {
       <footer className="flex justify-center gap-6 p-3 text-xs text-slate-400">
         <Link href="/dashboard" className="underline">{t("desktop")}</Link>
         <Link href="/pda/pin" className="underline">{tp("title")}</Link>
+        <Link href="/pda/notifications" className="underline">{tno("pushSettings")}</Link>
         {/* Shared handhelds: the next person on the shift must not continue this session */}
         <button className="underline" onClick={async () => { await logout(); router.replace("/login"); }}>{tn("logout")}</button>
       </footer>

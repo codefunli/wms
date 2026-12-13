@@ -104,7 +104,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </tr>
 </thead><tbody><tr>
 <td><strong>Phiên bản</strong></td>
-<td>0.28</td>
+<td>0.29</td>
 </tr>
 <tr>
 <td><strong>Cập nhật</strong></td>
@@ -1140,6 +1140,11 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <td>401</td>
 <td><code>PIN_ATTEMPTS_EXCEEDED</code></td>
 <td>Sai PIN quá số lần, phiên bị thu hồi</td>
+</tr>
+<tr>
+<td>422</td>
+<td><code>PUSH_SUBSCRIPTION_INVALID</code></td>
+<td>Đăng ký đẩy không hợp lệ: khóa sai, địa chỉ không phải dịch vụ đẩy của trình duyệt, mã thông báo lạ</td>
 </tr>
 <tr>
 <td>423</td>
@@ -2485,6 +2490,41 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <td>POST</td>
 <td><code>/notifications/read-all</code></td>
 <td>Đánh dấu đã đọc hết</td>
+<td>đăng nhập</td>
+<td>SYS-05</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/push/public-key</code></td>
+<td>Khóa công khai VAPID của server, dùng khi trình duyệt đăng ký nhận đẩy</td>
+<td>đăng nhập</td>
+<td>SYS-05</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/push/subscriptions</code></td>
+<td>Các thiết bị đang nhận thông báo đẩy của chính mình</td>
+<td>đăng nhập</td>
+<td>SYS-05</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/push/subscriptions</code></td>
+<td>Đăng ký thiết bị này <code>{ endpoint, p256dh, auth, codes[] }</code>; cùng <code>endpoint</code> thì cập nhật (đổi loại thông báo, hoặc máy chuyển sang người khác)</td>
+<td>đăng nhập</td>
+<td>SYS-05</td>
+</tr>
+<tr>
+<td>DELETE</td>
+<td><code>/push/subscriptions?endpoint=</code>, <code>/push/subscriptions/{id}</code></td>
+<td>Bỏ một thiết bị (tắt trên máy này, đăng xuất, gỡ máy cũ)</td>
+<td>đăng nhập</td>
+<td>SYS-05</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/push/test</code></td>
+<td>Gửi thông báo thử tới mọi thiết bị của mình, kể cả khi đang mở trang</td>
 <td>đăng nhập</td>
 <td>SYS-05</td>
 </tr>
@@ -4632,6 +4672,45 @@ RETURNING last_value;</code></pre>
 </tr>
 </tbody></table></div>
 <p>PIN chỉ mở được phiên đang có trên chính máy đó (cookie HttpOnly), không dùng để đăng nhập; số lần thử bị giới hạn theo phiên nên dò PIN không có lợi. Nhật ký ghi <code>PIN_SET</code>, <code>PIN_REMOVED</code>, <code>PIN_ATTEMPTS_EXCEEDED</code>.</p>
+<h3 id="828-thong-bao-day-web-push">8.28. Thông báo đẩy (Web Push)</h3>
+<p>Thông báo riêng (mục 8.22) đi qua STOMP nên chỉ tới khi trang WMS đang mở. Web Push đưa chúng tới thiết bị cả khi đã đóng trình duyệt hoặc PDA tắt màn hình, dưới dạng thông báo của hệ điều hành; bấm vào thì mở đúng màn hình (<code>link</code> của thông báo).</p>
+<p><strong>Bật trên một thiết bị:</strong> trang thông báo đẩy, bấm &quot;Bật thông báo&quot;, trình duyệt hỏi quyền. Service worker <code>/sw.js</code> đăng ký với dịch vụ đẩy của trình duyệt (Chrome/Android: FCM; Firefox: Mozilla; Edge: Microsoft; Safari: Apple) bằng khóa công khai VAPID của server, rồi gửi <code>endpoint</code> và khóa của nó về <code>push_subscriptions</code>. Mỗi thiết bị chọn loại thông báo nhận (<code>codes</code>, mặc định tất cả). Mỗi người tối đa 20 thiết bị, thiết bị lâu không cập nhật bị bỏ trước.</p>
+<p><strong>Khi nào đẩy:</strong> mỗi lần <code>notifications</code> có dòng mới cho một người, sau khi giao dịch commit (giao dịch hủy thì không gửi), <strong>chỉ khi người đó không có trang WMS nào đang kết nối STOMP</strong>. Trang đang mở đã nhận trên chuông, đẩy thêm là báo lặp. PDA đang khóa PIN (mục 8.27) không giữ kết nối nên vẫn nhận đẩy.</p>
+<div class="tw"><table class="stack"><thead><tr>
+<th>Thông báo</th>
+<th>Tiêu đề</th>
+<th>Độ khẩn</th>
+</tr>
+</thead><tbody><tr>
+<td><code>TASK_ASSIGNED</code></td>
+<td>Tác vụ mới</td>
+<td><code>high</code> (đánh thức máy)</td>
+</tr>
+<tr>
+<td><code>ADJUSTMENT_PENDING</code>, <code>ADJUSTMENT_APPROVED</code>, <code>ADJUSTMENT_REJECTED</code></td>
+<td>Chờ duyệt / đã duyệt / bị từ chối điều chỉnh</td>
+<td><code>normal</code></td>
+</tr>
+<tr>
+<td><code>TRANSFER_IN_TRANSIT</code></td>
+<td>Hàng chuyển kho đang tới</td>
+<td><code>normal</code></td>
+</tr>
+<tr>
+<td><code>STOCK_ALERTS</code></td>
+<td>Cảnh báo tồn kho</td>
+<td><code>normal</code></td>
+</tr>
+</tbody></table></div>
+<p>Câu chữ do server soạn theo ngôn ngữ của người nhận (<code>users.locale</code>), vì service worker không có bộ dịch của trang. Nội dung được mã hóa đầu-cuối cho trình duyệt (RFC 8291, <code>aes128gcm</code>): dịch vụ đẩy không đọc được. Thông báo giữ ở dịch vụ đẩy tối đa 24 giờ nếu máy đang tắt.</p>
+<p><strong>Gửi và lỗi:</strong> gửi trên luồng riêng, lỗi chỉ ghi log. Dịch vụ đẩy trả 404 hoặc 410 (trình duyệt đã bỏ đăng ký, xóa dữ liệu) thì xóa thiết bị; lỗi khác tăng <code>failure_count</code>, 10 lần liên tiếp thì xóa.</p>
+<p><strong>Bảo mật:</strong></p>
+<ul>
+<li>Server chỉ gửi tới HTTPS của các dịch vụ đẩy đã biết (<code>wms.push.allowed-hosts</code>), không gửi tới địa chỉ người dùng tự nhập (chặn SSRF).</li>
+<li>Khóa VAPID ký mọi lần gửi (JWT ES256, RFC 8292). Server tự tạo cặp khóa lần đầu và lưu trong <code>push_vapid_keys</code>; môi trường thật nên đặt cố định qua <code>WMS_PUSH_VAPID_PUBLIC_KEY</code> / <code>WMS_PUSH_VAPID_PRIVATE_KEY</code> và <code>WMS_PUSH_SUBJECT</code> (mailto hoặc https của đơn vị vận hành). Đổi khóa thì mọi thiết bị phải bật lại.</li>
+<li><strong>Đăng xuất gỡ thiết bị khỏi tài khoản</strong> (máy dùng chung không nhận thông báo của người trước); trình duyệt vẫn giữ quyền, người sau bật lại không bị hỏi lần nữa. Một <code>endpoint</code> đăng ký lại bởi người khác thì chuyển sang người đó.</li>
+<li>Cần trang chạy qua HTTPS (trên máy phát triển, <code>localhost</code> được coi là an toàn). iPhone/iPad chỉ nhận đẩy khi đã thêm WMS vào màn hình chính (iOS 16.4 trở lên).</li>
+</ul>
 
 <h2 id="9-thiet-ke-giao-dien">9. Thiết kế giao diện</h2>
 <h3 id="91-nguyen-tac">9.1. Nguyên tắc</h3>
@@ -4916,6 +4995,13 @@ RETURNING last_value;</code></pre>
 <td>đã đăng nhập</td>
 <td><code>/auth/me/password</code></td>
 <td>SYS-01</td>
+</tr>
+<tr>
+<td><code>/account/notifications</code></td>
+<td>Thông báo đẩy: bật/tắt trên máy này, chọn loại thông báo máy này nhận, gửi thử, gỡ thiết bị khác. Mở từ chuông thông báo; trên PDA là <code>/pda/notifications</code> (link ở chân màn hình)</td>
+<td>đã đăng nhập</td>
+<td><code>/push/*</code></td>
+<td>SYS-05</td>
 </tr>
 </tbody></table></div>
 <h3 id="93-bo-cuc-va-ba-mau-trang">9.3. Bố cục và ba mẫu trang</h3>
@@ -5365,8 +5451,8 @@ RETURNING last_value;</code></pre>
 </tr>
 <tr>
 <td>13</td>
-<td>Thông báo đẩy khi trình duyệt đóng</td>
-<td>SYS-05 chỉ gửi khi trang đang mở; muốn báo cả lúc đóng trình duyệt hoặc PDA khóa màn hình thì cần Web Push (service worker) hoặc ứng dụng PDA gốc. Chạy nhiều backend thì thay broker trong bộ nhớ bằng RabbitMQ (mục 7.4.8)</td>
+<td><del>Thông báo đẩy khi trình duyệt đóng</del></td>
+<td><strong>Đã xong</strong> ở bản 0.29 (mục 8.28): Web Push qua service worker, mã hóa và ký VAPID trong backend. Chạy nhiều backend thì vẫn cần thay broker STOMP trong bộ nhớ bằng RabbitMQ (mục 7.4.8) để biết người dùng đang mở trang ở máy chủ nào</td>
 </tr>
 </tbody></table></div>
 <h2 id="13-lich-su-thay-doi">13. Lịch sử thay đổi</h2>
@@ -5459,6 +5545,11 @@ RETURNING last_value;</code></pre>
 <td>0.20</td>
 <td>12/12/2026</td>
 <td>Chuyển kho (INV-04): bảng <code>transfer_orders</code>, <code>transfer_order_lines</code>; xác nhận sinh đơn xuất <code>TRANSFER</code>, giao sinh phiếu nhập <code>TRANSFER</code> theo lô thực xuất; trạng thái đang vận chuyển, hao hụt khi đóng phiếu nhập thiếu; hủy theo đơn xuất; phiếu nhập chuyển kho không hủy được; nhận hàng tự lấy lô khi phiếu nhập chỉ báo một lô. Tiền tố <code>CK</code> (mục 8.14, 8.21, 7.4.4, 9.2)</td>
+</tr>
+<tr>
+<td>0.29</td>
+<td>13/12/2026</td>
+<td>Thông báo đẩy (Web Push): bảng <code>push_subscriptions</code>, <code>push_vapid_keys</code>; API <code>/push/*</code>; service worker <code>/sw.js</code>; trang thông báo đẩy trên web và PDA; chỉ đẩy khi người dùng không mở trang; nội dung mã hóa RFC 8291, ký VAPID; đăng xuất gỡ thiết bị; mã lỗi <code>PUSH_SUBSCRIPTION_INVALID</code>. Flyway V19 (mục 7.4.4, 8.28, 9.2)</td>
 </tr>
 <tr>
 <td>0.28</td>
@@ -5999,6 +6090,18 @@ code|varchar(50)|NN|TASK_ASSIGNED, ADJUSTMENT_PENDING, ADJUSTMENT_APPROVED, ADJU
 params|jsonb||Tham số của thông báo (số chứng từ, lý do…)
 link|varchar(255)||Đường dẫn trên web để mở chứng từ
 read_at|timestamptz||`,{i:['user_id, read_at']});
+t('push_subscriptions','sys','Thiết bị nhận thông báo đẩy (Web Push) của người dùng: mỗi trình duyệt hoặc PDA đã bật thông báo là một dòng.',`
+user_id|bigint|NN FK:users|
+endpoint|varchar(1000)|NN UQ|Địa chỉ dịch vụ đẩy của trình duyệt (FCM, Mozilla, Microsoft, Apple)
+p256dh|varchar(200)|NN|Khóa công khai của trình duyệt để mã hóa nội dung
+auth|varchar(100)|NN|Bí mật xác thực của trình duyệt
+codes|varchar(300)||Mã thông báo gửi tới máy này, cách nhau bằng dấu phẩy; trống là tất cả
+user_agent|varchar(255)||Tên trình duyệt, máy, để người dùng nhận ra
+last_success_at|timestamptz||
+failure_count|integer|NN|Số lần gửi lỗi liên tiếp; dịch vụ đẩy báo đăng ký hết hạn (404, 410) thì xóa dòng|default 0`,{i:['user_id']});
+t('push_vapid_keys','sys','Cặp khóa VAPID của server ký mọi thông báo đẩy; tạo một lần (hoặc lấy từ cấu hình). Đổi khóa thì mọi đăng ký cũ hết dùng được.',`
+public_key|varchar(100)|NN|Khóa công khai P-256 (base64url, 65 byte)
+private_key|varchar(100)|NN|Khóa bí mật (base64url, 32 byte)`);
 t('refresh_tokens','sys','Refresh token của từng phiên đăng nhập; chỉ lưu mã băm, xoay vòng mỗi lần làm mới.',`
 user_id|bigint|NN FK:users|
 token_hash|char(64)|NN UQ|SHA-256 của token; token gốc chỉ nằm trong cookie HttpOnly
@@ -6058,7 +6161,7 @@ for(const x of T)for(const c of x.c){const d=fkOf(c);if(!d||d===x.n)continue;con
 const nFk=T.reduce((a,x)=>a+x.c.filter(c=>fkOf(c)).length,0);
 const esc=s=>String(s).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const aid=n=>'t-'+n.replace(/_/g,'-');
-document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.28</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>184</b>dòng endpoint</span>`;
+document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.29</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>189</b>dòng endpoint</span>`;
 
 /* ---------- diagram ---------- */
 const CW=240,BW=190,BH=30,GAP=12,X0=20,Y0=58;const pos={};

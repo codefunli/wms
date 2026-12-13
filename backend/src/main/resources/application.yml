@@ -59,6 +59,15 @@ wms:
     # true only for local development: allows http:// and private addresses (SSRF protection off)
     allow-insecure: ${WMS_WEBHOOKS_ALLOW_INSECURE:false}
     poll-ms: 5000
+  push:
+    # Web Push (design doc 8.28). The VAPID key pair is generated and stored in the database on first use unless set
+    # here (base64url: public 65 bytes, private 32 bytes); changing it invalidates every subscription.
+    subject: ${WMS_PUSH_SUBJECT:mailto:admin@localhost}
+    vapid-public-key: ${WMS_PUSH_VAPID_PUBLIC_KEY:}
+    vapid-private-key: ${WMS_PUSH_VAPID_PRIVATE_KEY:}
+    # The server posts to the browser's push service only: HTTPS to these hosts (and their subdomains)
+    allowed-hosts: fcm.googleapis.com,push.services.mozilla.com,notify.windows.com,push.apple.com
+    allow-insecure: false
   abc:
     # Nightly ABC recalculation (business time zone Asia/Ho_Chi_Minh)
     cron: "0 30 1 * * *"

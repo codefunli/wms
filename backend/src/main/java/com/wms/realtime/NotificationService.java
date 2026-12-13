@@ -45,8 +45,11 @@ public class NotificationService {
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
     private final RealtimePublisher publisher;
+    private final com.wms.realtime.push.PushService push;
 
-    public NotificationService(JdbcTemplate jdbc, ObjectMapper json, RealtimePublisher publisher) {
+    public NotificationService(JdbcTemplate jdbc, ObjectMapper json, RealtimePublisher publisher,
+                               com.wms.realtime.push.PushService push) {
+        this.push = push;
         this.jdbc = jdbc;
         this.json = json;
         this.publisher = publisher;
@@ -63,8 +66,11 @@ public class NotificationService {
                 insert into notifications (user_id, warehouse_id, code, params, link, created_at, created_by)
                 values (?, ?, ?, ?::jsonb, ?, ?, ?) returning id""", Long.class,
                 userId, warehouseId, code, write(params), link, Timestamp.from(now), CurrentUser.idOrNull());
-        publisher.toUser(userId, new NotificationView(id, code, params == null ? Map.of() : Map.copyOf(params), link,
-                warehouseId, now, null));
+        NotificationView view = new NotificationView(id, code, params == null ? Map.of() : Map.copyOf(params), link,
+                warehouseId, now, null);
+        publisher.toUser(userId, view);
+        // Devices of a user with no WMS page open get it as a system notification (design doc 8.28)
+        push.notified(userId, view);
     }
 
     /**

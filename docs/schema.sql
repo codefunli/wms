@@ -877,6 +877,35 @@ create table notifications (
 );
 create index ix_notifications_user_id_read_at on notifications (user_id, read_at);
 
+-- push_subscriptions
+create table push_subscriptions (
+  id bigint generated always as identity primary key,
+  user_id bigint not null references users(id),
+  endpoint varchar(1000) not null unique,
+  p256dh varchar(200) not null,
+  auth varchar(100) not null,
+  codes varchar(300),
+  user_agent varchar(255),
+  last_success_at timestamptz,
+  failure_count integer not null default 0,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_push_subscriptions_user_id on push_subscriptions (user_id);
+
+-- push_vapid_keys
+create table push_vapid_keys (
+  id bigint generated always as identity primary key,
+  public_key varchar(100) not null,
+  private_key varchar(100) not null,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+
 -- Refresh tokens per login session (hash only, rotated on use)
 create table refresh_tokens (
   id bigint generated always as identity primary key,

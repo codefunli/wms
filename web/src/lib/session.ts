@@ -129,6 +129,8 @@ export async function unlockSession(pin: string): Promise<void> {
 /** Ends the session on the server (revokes the refresh token) and here. */
 export async function logout() {
   try {
+    // While the access token is still valid: this device stops getting the user's push notifications
+    if (accessToken) await (await import("./push")).forgetDeviceOnServer();
     await fetch("/api/v1/auth/logout", { method: "POST" });
   } finally {
     clearSession();
