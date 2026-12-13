@@ -48,7 +48,7 @@ API REST, tài liệu hóa bằng OpenAPI 3 (springdoc-openapi). Swagger UI tạ
 | 422 | `WRONG_LOCATION` / `WRONG_PRODUCT` / `WRONG_LOT` | Quét sai vị trí, sản phẩm hoặc lô so với tác vụ |
 | 422 | `LOCATION_BLOCKED` / `LOCATION_FULL` | Vị trí bị khóa / vượt sức chứa |
 | 422 | `LOT_REQUIRED` / `EXPIRY_REQUIRED` | SKU có theo dõi lô hoặc hạn dùng nhưng không nhập |
-| 422 | `SERIAL_COUNT_MISMATCH`, `SERIAL_DUPLICATE`, `SERIAL_INVALID`, `SERIAL_NOT_FOUND`, `SERIAL_NOT_AVAILABLE`, `SERIAL_NOT_ON_ORDER` | Serial thiếu, trùng, sai định dạng, không có, đang ở trạng thái khác, hoặc không thuộc đơn gốc (mục 8.25) |
+| 422 | `SERIAL_COUNT_MISMATCH`, `SERIAL_DUPLICATE`, `SERIAL_INVALID`, `SERIAL_NOT_FOUND`, `SERIAL_NOT_AVAILABLE`, `SERIAL_NOT_ON_ORDER`, `SERIAL_ALREADY_COUNTED` | Serial thiếu, trùng, sai định dạng, không có, đang ở trạng thái khác, không thuộc đơn gốc (mục 8.25), hoặc đã đếm ở vị trí khác trong cùng phiếu kiểm kê (mục 8.10) |
 | 422 | `LPN_NOT_FOUND` | Mã LPN không có trong kho (chưa tạo hoặc thuộc kho khác) |
 | 422 | `PIN_WEAK`, `PIN_NOT_SET`, `PIN_INVALID` | Mã PIN không hợp lệ, chưa đặt PIN, sai PIN (kèm số lần còn lại) |
 | 401 | `PIN_ATTEMPTS_EXCEEDED` | Sai PIN quá số lần, phiên bị thu hồi |
@@ -204,10 +204,11 @@ Quy tắc phân quyền, khóa tài khoản và thu hồi phiên ở mục 8.19.
 | POST | `/inventory/status-changes` | Đổi trạng thái tồn (ví dụ `AVAILABLE` → `QUARANTINE`) | `INVENTORY_ADJUST` | INV-05 |
 | GET | `/inventory/alerts?warehouseId=&type=&days=` | Cảnh báo; `type=LOW_STOCK\|EXPIRING\|SLOW_MOVING`, `days` (mục 8.10) | `INVENTORY_VIEW` | INV-08 |
 | GET / POST | `/cycle-counts` | Danh sách / lập phiếu kiểm kê (theo khu, vị trí, sản phẩm hoặc toàn kho) | `COUNT_VIEW` / `COUNT_MANAGE` | INV-06 |
-| GET | `/cycle-counts/{id}` | Chi tiết kèm dòng; kiểm mù thì ẩn `systemQty` với người đếm | `COUNT_VIEW` | INV-06 |
+| GET | `/cycle-counts/{id}` | Chi tiết kèm dòng, pallet đã quét (`lpns`) và serial sẽ đổi trạng thái (`serials`: `FOUND` / `MISSING`); kiểm mù thì ẩn `systemQty` và serial thất lạc với người đếm | `COUNT_VIEW` | INV-06 |
 | POST | `/cycle-counts/{id}/start` | Chụp số tồn vào dòng, sinh tác vụ `COUNT` | `COUNT_MANAGE` | INV-06 |
 | GET | `/cycle-counts/{id}/locations/{locationId}/lines` | Dòng của một vị trí cho màn hình đếm (kiểm mù thì không có số trên sổ) | `COUNT_EXECUTE` | INV-06 |
-| POST | `/cycle-counts/{id}/count` | **Quét đếm:** `locationId`, `productId`, `lotId` hoặc `lotNo`, `qty`, `mode=SET\|ADD` | `COUNT_EXECUTE` | INV-06 |
+| POST | `/cycle-counts/{id}/count` | **Quét đếm:** `locationId`, `productId`, `lotId` hoặc `lotNo`, `qty`, `mode=SET\|ADD`; `serials[]` một serial mỗi đơn vị nếu SKU quản lý serial | `COUNT_EXECUTE` | INV-06 |
+| POST | `/cycle-counts/{id}/lpns` | **Đếm pallet:** `locationId`, `lpnCode`, `intact` (nguyên pallet như nhãn) hoặc `items[]` (`productId`, lô, `qty`, `serials[]`); pallet sai vị trí được chuyển trên sổ; quét lại thay lần trước (mục 8.10) | `COUNT_EXECUTE` | INV-06 |
 | POST | `/cycle-counts/{id}/locations/{locationId}/close` | **Xong vị trí:** dòng chưa đếm ghi 0, đóng tác vụ `COUNT` | `COUNT_EXECUTE` | INV-06 |
 | POST | `/cycle-counts/{id}/recount` | Yêu cầu đếm lại `lineIds[]`; phiếu về `IN_PROGRESS`, sinh tác vụ mới | `COUNT_MANAGE` | INV-06 |
 | POST | `/cycle-counts/{id}/cancel` | Hủy phiếu, hủy tác vụ đang mở | `COUNT_MANAGE` | INV-06 |

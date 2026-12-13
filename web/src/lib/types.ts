@@ -180,7 +180,15 @@ export type CountView = {
   locationCode?: string | null; sku?: string | null; abcClass?: string | null; maxLocations?: number | null; scheduledDate?: string | null;
   startedAt?: string | null; completedAt?: string | null; note?: string | null; showSystemQty: boolean;
   locations: { locationId: number; locationCode: string; taskId: number; taskStatus: string; lines: number; counted: number }[];
-  lines: CountLine[]; adjustments: { id: number; adjNo: string; status: string }[]; version: number;
+  lines: CountLine[]; adjustments: { id: number; adjNo: string; status: string }[]; lpns: CountLpn[]; serials: CountSerial[]; version: number;
+};
+export type CountLpn = {
+  lpnId: number; lpnNo: string; locationCode: string; bookLocationCode?: string | null; bookStatus: string; scanned: boolean;
+  intact: boolean; matches: boolean; moved: boolean; countedByName?: string | null; countedAt?: string | null;
+};
+export type CountSerial = {
+  serialNo: string; productId: number; sku: string; finding: "FOUND" | "MISSING"; locationCode?: string | null;
+  bookStatus?: string | null; bookWarehouseCode?: string | null;
 };
 export type AdjustmentSummary = {
   id: number; adjNo: string; reasonCode: string; status: string; cycleCountId?: number | null; countNo?: string | null; lineCount: number;

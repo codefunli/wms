@@ -447,7 +447,7 @@
     "nextPick": "Soạn tiếp",
     "countQueue": "Tác vụ kiểm kê",
     "countScanLocation": "Quét vị trí cần kiểm",
-    "countScanItem": "Quét hàng trong vị trí",
+    "countScanItem": "Quét hàng hoặc nhãn pallet (LPN) trong vị trí",
     "countQty": "Số đếm được",
     "countAdd": "Cộng thêm",
     "countSet": "Ghi đè",
@@ -478,7 +478,19 @@
     "palletNew": "Pallet mới",
     "palletDone": "Xong pallet",
     "scanLpnToPutaway": "Quét LPN để cất cả pallet",
-    "palletItems": "{n} mã hàng"
+    "palletItems": "Hàng đếm trên pallet",
+    "scanGoodsOrLpn": "Quét hàng hoặc LPN",
+    "palletTitle": "Pallet {lpn}",
+    "palletBookAt": "Trên sổ ở {location}",
+    "palletNoBook": "Pallet chưa có hàng trên sổ: mở ra đếm từng mã.",
+    "palletIntact": "Nguyên pallet như nhãn",
+    "palletOpen": "Mở ra đếm từng mã",
+    "palletAddItem": "Thêm vào pallet",
+    "palletSave": "Lưu pallet ({n, plural, other {# mã}})",
+    "palletDrop": "Bỏ pallet",
+    "palletSaved": "Đã đếm pallet {lpn}",
+    "palletMoved": "Pallet {lpn} ghi ở {from}; đã chuyển về vị trí này trên sổ.",
+    "serialCountHint": "Quét serial từng đơn vị; số lượng là số serial đã quét."
   },
   "strategy": {
     "title": "Chiến lược kho",
@@ -659,7 +671,22 @@
     "newQty": "Số đúng",
     "lookupLocation": "Nhập mã vị trí rồi Enter",
     "chooseLot": "Chọn lô",
-    "noLot": "Không lô"
+    "noLot": "Không lô",
+    "countLpns": "Pallet (LPN)",
+    "countSerials": "Serial thay đổi khi hoàn tất",
+    "lpnIntact": "Nguyên pallet",
+    "lpnOpened": "Mở ra đếm",
+    "lpnMatches": "Khớp nhãn",
+    "lpnDiffers": "Khác nhãn",
+    "lpnMovedFrom": "Chuyển trên sổ từ {from}",
+    "lpnNotScanned": "Có trên sổ ở vị trí đã đếm nhưng không ai quét",
+    "serialFound": "Tìm thấy",
+    "serialMissing": "Thất lạc",
+    "serialBook": "Trên sổ",
+    "serialUnknown": "Chưa có trên hệ thống",
+    "serialsNote": "Serial tìm thấy sẽ về trạng thái Trong kho; serial thất lạc chỉ tính cho sản phẩm mà mọi vị trí có hàng đều nằm trong phiếu này.",
+    "lpnCol": "LPN",
+    "resultCol": "Kết quả"
   },
   "returns": {
     "title": "Trả hàng",
@@ -1178,7 +1205,9 @@
       "RETURN_REVERSED": "Hủy dòng trả",
       "RESTOCKED": "Nhập lại kho",
       "SCRAPPED": "Hủy bỏ",
-      "RETURNED_TO_VENDOR": "Trả nhà cung cấp"
+      "RETURNED_TO_VENDOR": "Trả nhà cung cấp",
+      "COUNT_FOUND": "Kiểm kê tìm thấy",
+      "COUNT_MISSING": "Kiểm kê không thấy"
     }
   },
   "lpn": {

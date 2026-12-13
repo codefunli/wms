@@ -447,7 +447,7 @@
     "nextPick": "Next pick",
     "countQueue": "Count tasks",
     "countScanLocation": "Scan the bin to count",
-    "countScanItem": "Scan goods in the bin",
+    "countScanItem": "Scan goods or a pallet label (LPN) in the bin",
     "countQty": "Counted qty",
     "countAdd": "Add",
     "countSet": "Replace",
@@ -478,7 +478,19 @@
     "palletNew": "New pallet",
     "palletDone": "Pallet done",
     "scanLpnToPutaway": "Scan an LPN to put the whole pallet away",
-    "palletItems": "{n, plural, one {# product} other {# products}}"
+    "palletItems": "Counted on the pallet",
+    "scanGoodsOrLpn": "Scan goods or LPN",
+    "palletTitle": "Pallet {lpn}",
+    "palletBookAt": "On the books at {location}",
+    "palletNoBook": "The pallet holds nothing on the books: open it and count each item.",
+    "palletIntact": "Whole pallet as labelled",
+    "palletOpen": "Open and count each item",
+    "palletAddItem": "Add to pallet",
+    "palletSave": "Save pallet ({n, plural, one {# item} other {# items}})",
+    "palletDrop": "Drop pallet",
+    "palletSaved": "Pallet {lpn} counted",
+    "palletMoved": "Pallet {lpn} was booked at {from}; moved to this bin on the books.",
+    "serialCountHint": "Scan the serial of each unit; the quantity is the number of serials scanned."
   },
   "strategy": {
     "title": "Warehouse strategies",
@@ -659,7 +671,22 @@
     "newQty": "Correct qty",
     "lookupLocation": "Type a location code and press Enter",
     "chooseLot": "Choose lot",
-    "noLot": "No lot"
+    "noLot": "No lot",
+    "countLpns": "Pallets (LPN)",
+    "countSerials": "Serials changed on completion",
+    "lpnIntact": "Whole pallet",
+    "lpnOpened": "Opened and counted",
+    "lpnMatches": "Matches label",
+    "lpnDiffers": "Differs from label",
+    "lpnMovedFrom": "Moved on the books from {from}",
+    "lpnNotScanned": "Booked in a counted bin but nobody scanned it",
+    "serialFound": "Found",
+    "serialMissing": "Missing",
+    "serialBook": "On the books",
+    "serialUnknown": "Not in the system",
+    "serialsNote": "Found serials become In stock; missing serials are only reported for products whose every bin with stock is part of this count.",
+    "lpnCol": "LPN",
+    "resultCol": "Result"
   },
   "returns": {
     "title": "Returns",
@@ -1178,7 +1205,9 @@
       "RETURN_REVERSED": "Return line undone",
       "RESTOCKED": "Restocked",
       "SCRAPPED": "Scrapped",
-      "RETURNED_TO_VENDOR": "Returned to vendor"
+      "RETURNED_TO_VENDOR": "Returned to vendor",
+      "COUNT_FOUND": "Found by a count",
+      "COUNT_MISSING": "Not found by a count"
     }
   },
   "lpn": {

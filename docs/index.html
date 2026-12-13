@@ -104,7 +104,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </tr>
 </thead><tbody><tr>
 <td><strong>Phiên bản</strong></td>
-<td>0.29</td>
+<td>0.30</td>
 </tr>
 <tr>
 <td><strong>Cập nhật</strong></td>
@@ -1123,8 +1123,8 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </tr>
 <tr>
 <td>422</td>
-<td><code>SERIAL_COUNT_MISMATCH</code>, <code>SERIAL_DUPLICATE</code>, <code>SERIAL_INVALID</code>, <code>SERIAL_NOT_FOUND</code>, <code>SERIAL_NOT_AVAILABLE</code>, <code>SERIAL_NOT_ON_ORDER</code></td>
-<td>Serial thiếu, trùng, sai định dạng, không có, đang ở trạng thái khác, hoặc không thuộc đơn gốc (mục 8.25)</td>
+<td><code>SERIAL_COUNT_MISMATCH</code>, <code>SERIAL_DUPLICATE</code>, <code>SERIAL_INVALID</code>, <code>SERIAL_NOT_FOUND</code>, <code>SERIAL_NOT_AVAILABLE</code>, <code>SERIAL_NOT_ON_ORDER</code>, <code>SERIAL_ALREADY_COUNTED</code></td>
+<td>Serial thiếu, trùng, sai định dạng, không có, đang ở trạng thái khác, không thuộc đơn gốc (mục 8.25), hoặc đã đếm ở vị trí khác trong cùng phiếu kiểm kê (mục 8.10)</td>
 </tr>
 <tr>
 <td>422</td>
@@ -1872,7 +1872,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <tr>
 <td>GET</td>
 <td><code>/cycle-counts/{id}</code></td>
-<td>Chi tiết kèm dòng; kiểm mù thì ẩn <code>systemQty</code> với người đếm</td>
+<td>Chi tiết kèm dòng, pallet đã quét (<code>lpns</code>) và serial sẽ đổi trạng thái (<code>serials</code>: <code>FOUND</code> / <code>MISSING</code>); kiểm mù thì ẩn <code>systemQty</code> và serial thất lạc với người đếm</td>
 <td><code>COUNT_VIEW</code></td>
 <td>INV-06</td>
 </tr>
@@ -1893,7 +1893,14 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <tr>
 <td>POST</td>
 <td><code>/cycle-counts/{id}/count</code></td>
-<td><strong>Quét đếm:</strong> <code>locationId</code>, <code>productId</code>, <code>lotId</code> hoặc <code>lotNo</code>, <code>qty</code>, <code>mode=SET|ADD</code></td>
+<td><strong>Quét đếm:</strong> <code>locationId</code>, <code>productId</code>, <code>lotId</code> hoặc <code>lotNo</code>, <code>qty</code>, <code>mode=SET|ADD</code>; <code>serials[]</code> một serial mỗi đơn vị nếu SKU quản lý serial</td>
+<td><code>COUNT_EXECUTE</code></td>
+<td>INV-06</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/cycle-counts/{id}/lpns</code></td>
+<td><strong>Đếm pallet:</strong> <code>locationId</code>, <code>lpnCode</code>, <code>intact</code> (nguyên pallet như nhãn) hoặc <code>items[]</code> (<code>productId</code>, lô, <code>qty</code>, <code>serials[]</code>); pallet sai vị trí được chuyển trên sổ; quét lại thay lần trước (mục 8.10)</td>
 <td><code>COUNT_EXECUTE</code></td>
 <td>INV-06</td>
 </tr>
@@ -3656,6 +3663,60 @@ line.setAllocatedQty(line.getOrderedQtyBase().subtract(remaining));</code></pre>
 </tbody></table></div>
 <p><strong>Chọn vị trí khi bắt đầu:</strong> vị trí của kho trừ <code>DOCK</code>; khi không chỉ định vị trí cụ thể thì chỉ lấy vị trí <code>AVAILABLE</code> và bỏ các khu trung chuyển (<code>RECEIVING</code>, <code>STAGING</code>, <code>SHIPPING</code>). Vị trí đang thuộc phiếu kiểm kê khác chưa xong bị bỏ qua để hai phiếu không tranh nhau. Mỗi vị trí có một tác vụ <code>COUNT</code>; mỗi (vị trí, sản phẩm, lô) đang có hàng thành một dòng với <code>system_qty</code> = tổng <code>qty_on_hand</code> mọi trạng thái, chụp lúc <code>started_at</code>.</p>
 <p><strong>Đếm trên PDA:</strong> quét vị trí → quét hàng (quét thùng cộng theo hệ số; GS1 cho lô) → nhập số, chế độ <em>Cộng thêm</em> hoặc <em>Ghi đè</em> → <em>Xong vị trí</em>: mặt hàng chưa đếm ghi nhận 0. Hàng không có trên sổ tạo dòng mới (<code>system_qty</code> là số trên sổ lúc chụp, thường 0). Sản phẩm quản lý lô bắt buộc có lô.</p>
+<p><strong>Đếm theo pallet (LPN, mục 8.26):</strong> ở bước quét hàng có thể quét nhãn pallet (<code>POST /cycle-counts/{id}/lpns</code>).</p>
+<div class="tw"><table class="stack"><thead><tr>
+<th>Tình huống</th>
+<th>Xử lý</th>
+</tr>
+</thead><tbody><tr>
+<td><em>Nguyên pallet như nhãn</em></td>
+<td>Cộng nội dung pallet trên sổ vào các dòng của vị trí (chế độ cộng thêm) bằng một lần bấm. Chỉ dùng cho LPN <code>ACTIVE</code> có hàng trên sổ; pallet có hàng quản lý serial phải mở ra đếm</td>
+</tr>
+<tr>
+<td><em>Mở ra đếm từng mã</em></td>
+<td>Quét từng mặt hàng vào pallet trên máy, <em>Lưu pallet</em> gửi cả danh sách. Nội dung pallet trở thành số đếm được; phần vượt tồn của vị trí bị cắt khi ghi sổ (như mục 8.26), phần thừa chờ duyệt nằm ngoài pallet. LPN <code>NEW</code> / <code>EMPTY</code> có hàng thì thành <code>ACTIVE</code> tại vị trí đang đếm</td>
+</tr>
+<tr>
+<td>Pallet nằm sai vị trí</td>
+<td>Sổ ghi pallet ở vị trí Y nhưng quét thấy ở X: hệ thống <strong>chuyển pallet trên sổ</strong> từ Y sang X trước khi cộng (như <em>Chuyển nguyên pallet</em>). Nếu Y đã đếm trong phiếu này (không thấy pallet), chênh lệch của dòng ở Y được cộng lại phần pallet, vì sổ sai chứ kệ không thiếu. Hàng giữ cho đơn xuất không đi theo pallet: <code>INVALID_STATE</code></td>
+</tr>
+<tr>
+<td>Quét lại cùng pallet</td>
+<td>Lần đếm trước bị trừ khỏi vị trí cũ rồi đếm lại; bản ghi giữ trạng thái sổ ở lần quét đầu</td>
+</tr>
+<tr>
+<td>Pallet có trên sổ ở vị trí đã xong nhưng không ai quét</td>
+<td>Liệt kê trên màn duyệt (người được xem số sổ); số lượng vẫn theo số đếm của vị trí, pallet tự trừ khi điều chỉnh ghi sổ</td>
+</tr>
+</tbody></table></div>
+<p>Mỗi lần quét lưu một dòng <code>cycle_count_lpns</code>: vị trí thấy, vị trí và nội dung trên sổ, nguyên pallet hay mở ra, khớp nhãn hay không.</p>
+<p><strong>Đếm theo serial (mục 8.25):</strong> sản phẩm quản lý serial đếm bằng cách quét serial từng đơn vị; số đếm là số serial (<code>serials[]</code> trong <code>/count</code> và trong từng mặt hàng của pallet), lưu ở <code>cycle_count_serials</code>.</p>
+<div class="tw"><table class="stack"><thead><tr>
+<th>Quy tắc</th>
+<th>Chi tiết</th>
+</tr>
+</thead><tbody><tr>
+<td>Khi quét</td>
+<td>Chuẩn hóa và kiểm tra như mục 8.25. Một serial chỉ đếm một lần trong phiếu (<code>SERIAL_ALREADY_COUNTED</code>, kèm vị trí đã đếm). Serial đang <code>PACKED</code> hoặc <code>IN_RETURN</code> bị từ chối (<code>SERIAL_NOT_AVAILABLE</code>). Serial lạ, ở kho khác, đã giao, đã hủy hoặc <code>MISSING</code> vẫn nhận</td>
+</tr>
+<tr>
+<td>Tìm thấy</td>
+<td>Khi hoàn tất, serial quét được mà sổ không ghi trong kho này về <code>IN_STOCK</code> tại kho, theo lô của dòng (sự kiện <code>COUNT_FOUND</code>); serial lạ được tạo mới</td>
+</tr>
+<tr>
+<td>Thất lạc</td>
+<td>Serial <code>IN_STOCK</code> của kho, thuộc sản phẩm có trong phiếu, không ai quét → <code>MISSING</code> (sự kiện <code>COUNT_MISSING</code>). Chỉ áp dụng khi <strong>mọi vị trí đang có hàng của sản phẩm trong kho đều thuộc phiếu</strong> và mọi dòng của sản phẩm đã đếm; nếu không, đơn vị đó có thể chỉ đang ở vị trí chưa đếm</td>
+</tr>
+<tr>
+<td>Gặp lại</td>
+<td>Serial <code>MISSING</code> được nhận lại khi nhận hàng, đóng gói hoặc kiểm kê sau</td>
+</tr>
+<tr>
+<td>Số lượng</td>
+<td>Serial chỉ là sổ theo dõi; số lượng tồn vẫn điều chỉnh theo chênh lệch của dòng như trên</td>
+</tr>
+</tbody></table></div>
+<p>Màn duyệt kiểm kê liệt kê pallet đã quét và các serial sẽ đổi trạng thái khi hoàn tất (serial thất lạc chỉ hiện với người được xem số sổ).</p>
 <div class="tw"><table class="stack"><thead><tr>
 <th>Quy tắc</th>
 <th>Chi tiết</th>
@@ -4552,7 +4613,7 @@ RETURNING last_value;</code></pre>
 </tr>
 </thead><tbody><tr>
 <td>Nhận hàng (<code>POST /receipts/{id}/scan</code>)</td>
-<td>Serial mới, hoặc serial đã giao đi / đã trả nhà cung cấp quay lại (hàng chuyển kho tới, hàng mua lại). Serial đang ở trong một kho: <code>SERIAL_NOT_AVAILABLE</code></td>
+<td>Serial mới, hoặc serial đã giao đi / đã trả nhà cung cấp / thất lạc quay lại (hàng chuyển kho tới, hàng mua lại). Serial đang ở trong một kho: <code>SERIAL_NOT_AVAILABLE</code></td>
 <td><code>IN_STOCK</code></td>
 </tr>
 <tr>
@@ -4585,10 +4646,15 @@ RETURNING last_value;</code></pre>
 <td>Theo cách xử lý: nhập lại kho <code>IN_STOCK</code>, hủy bỏ <code>SCRAPPED</code>, trả nhà cung cấp <code>RETURNED_TO_VENDOR</code></td>
 <td></td>
 </tr>
+<tr>
+<td>Hoàn tất kiểm kê</td>
+<td>Serial quét được ở kệ: <code>IN_STOCK</code> tại kho kiểm. Serial trong kho không ai thấy khi phiếu bao trọn hàng của sản phẩm: <code>MISSING</code> (mục 8.10)</td>
+<td><code>IN_STOCK</code> / <code>MISSING</code></td>
+</tr>
 </tbody></table></div>
 <p><strong>Kiểm tra hàng trả:</strong> dòng có serial chia thành nhiều phần (ví dụ 1 máy tốt nhập lại, 1 máy hỏng hủy) thì mỗi phần phải chỉ rõ serial của nó, số serial bằng số lượng của phần. Dòng chỉ có một phần thì mọi serial theo phần đó.</p>
 <p><strong>Lịch sử:</strong> mọi thay đổi ghi một dòng <code>serial_events</code> (sự kiện, trạng thái trước và sau, kho, chứng từ, người làm, thời điểm); bảng chỉ INSERT, trừ khi xóa dòng nhận một serial mới (serial đó coi như chưa từng có). Trang tra cứu serial (<code>/inventory/serials</code>) cho biết đơn vị đang ở đâu, đã giao theo đơn nào cho khách nào, phục vụ bảo hành và đổi trả.</p>
-<p>Chưa có: kiểm kê theo serial, quét serial khi soạn hàng, in serial trên phiếu giao hàng và gửi serial trong webhook <code>order.shipped</code>.</p>
+<p>Chưa có: quét serial khi soạn hàng, in serial trên phiếu giao hàng và gửi serial trong webhook <code>order.shipped</code>.</p>
 <h3 id="826-pallet-va-ma-lpn">8.26. Pallet và mã LPN</h3>
 <p>LPN (license plate number) là mã dán trên một pallet hoặc thùng hàng. Nhờ LPN, nhân viên cất hoặc chuyển cả pallet bằng hai lần quét (nhãn LPN, vị trí đến) thay vì quét từng mã hàng, từng lô.</p>
 <p><strong>Mô hình:</strong> <code>lpns</code> ghi pallet đang ở vị trí nào, <code>lpn_contents</code> ghi bên trong có gì (sản phẩm, lô, số lượng). Đây là <strong>lớp theo dõi đặt trên tồn kho theo vị trí</strong> (mục 8.1): tồn kho, giữ hàng, sổ giao dịch vẫn tính theo vị trí, sản phẩm, lô, trạng thái như cũ, nên mọi luồng hiện có chạy không đổi.</p>
@@ -4633,7 +4699,7 @@ RETURNING last_value;</code></pre>
 </tr>
 </tbody></table></div>
 <p><strong>Hàng rời pallet bằng luồng khác:</strong> soạn hàng, điều chỉnh, kiểm kê, cất từng tác vụ, chuyển lẻ… chỉ làm giảm tồn tại vị trí. Trước khi giao dịch commit, ở mỗi (vị trí, sản phẩm, lô) vừa giảm, nếu tổng trong các pallet tại đó lớn hơn tồn thực có thì phần chênh được trừ khỏi pallet, <strong>pallet ít hàng nhất trước</strong> (pallet đã mở). Pallet hết hàng chuyển <code>EMPTY</code>. Hàng tăng thêm tại vị trí (kiểm kê thừa, nhập lẻ) là hàng rời, không tự vào pallet.</p>
-<p>Chưa có: xuất nguyên pallet (thùng giao hàng đã có mã riêng ở mục 8.17), gộp hoặc tách pallet, LPN lồng nhau (thùng trong pallet), kiểm kê theo LPN, mã SSCC-18 cho LPN.</p>
+<p>Chưa có: xuất nguyên pallet (thùng giao hàng đã có mã riêng ở mục 8.17), gộp hoặc tách pallet, LPN lồng nhau (thùng trong pallet), mã SSCC-18 cho LPN. Kiểm kê theo pallet: mục 8.10.</p>
 <h3 id="827-ma-pin-mo-khoa-pda">8.27. Mã PIN mở khóa PDA</h3>
 <p>PDA dùng chung trong ca, để trên xe nâng hoặc kệ. Sau một lúc không dùng, máy phải khóa để người khác không thao tác bằng tài khoản đang mở, nhưng người dùng quay lại không phải gõ cả mật khẩu trên bàn phím nhỏ: chỉ cần mã PIN.</p>
 <p><strong>Đặt PIN:</strong> trang <code>/pda/pin</code>, hỏi lại mật khẩu hiện tại (người mượn máy đang mở không đặt được PIN). PIN gồm 4–6 chữ số, không được là một số lặp (1111) hay dãy liên tiếp tăng hoặc giảm (1234, 4321), lỗi <code>PIN_WEAK</code>. Lưu BCrypt trong <code>users.pin_hash</code>. Quên PIN thì đăng nhập bằng mật khẩu rồi đặt lại.</p>
@@ -4886,7 +4952,7 @@ RETURNING last_value;</code></pre>
 </tr>
 <tr>
 <td><code>/inventory/counts</code>, <code>/[id]</code></td>
-<td>Kiểm kê: lập phiếu, theo dõi, duyệt chênh lệch</td>
+<td>Kiểm kê: lập phiếu, theo dõi, duyệt chênh lệch; pallet đã quét và serial tìm thấy / thất lạc</td>
 <td><code>COUNT_VIEW</code></td>
 <td><code>/cycle-counts</code></td>
 <td>INV-06</td>
@@ -5407,12 +5473,12 @@ RETURNING last_value;</code></pre>
 <tr>
 <td>4</td>
 <td><del>Quản lý serial từng sản phẩm</del></td>
-<td><strong>Đã xong</strong> ở bản 0.26 (mục 8.25). Còn có thể làm thêm: kiểm kê theo serial, serial trên phiếu giao và webhook</td>
+<td><strong>Đã xong</strong> ở bản 0.26 (mục 8.25). Kiểm kê theo serial xong ở bản 0.30 (mục 8.10). Còn có thể làm thêm: serial trên phiếu giao và webhook</td>
 </tr>
 <tr>
 <td>5</td>
 <td><del>Quản lý pallet / LPN</del></td>
-<td><strong>Đã xong</strong> ở bản 0.27 (mục 8.26): nhận vào pallet, cất và chuyển nguyên pallet. Còn có thể làm thêm: gộp / tách pallet, kiểm kê theo LPN, SSCC-18</td>
+<td><strong>Đã xong</strong> ở bản 0.27 (mục 8.26): nhận vào pallet, cất và chuyển nguyên pallet. Kiểm kê theo LPN xong ở bản 0.30 (mục 8.10). Còn có thể làm thêm: gộp / tách pallet, SSCC-18</td>
 </tr>
 <tr>
 <td>6</td>
@@ -5545,6 +5611,11 @@ RETURNING last_value;</code></pre>
 <td>0.20</td>
 <td>12/12/2026</td>
 <td>Chuyển kho (INV-04): bảng <code>transfer_orders</code>, <code>transfer_order_lines</code>; xác nhận sinh đơn xuất <code>TRANSFER</code>, giao sinh phiếu nhập <code>TRANSFER</code> theo lô thực xuất; trạng thái đang vận chuyển, hao hụt khi đóng phiếu nhập thiếu; hủy theo đơn xuất; phiếu nhập chuyển kho không hủy được; nhận hàng tự lấy lô khi phiếu nhập chỉ báo một lô. Tiền tố <code>CK</code> (mục 8.14, 8.21, 7.4.4, 9.2)</td>
+</tr>
+<tr>
+<td>0.30</td>
+<td>13/12/2026</td>
+<td>Kiểm kê theo pallet và serial: bảng <code>cycle_count_lpns</code>, <code>cycle_count_serials</code>, trạng thái serial <code>MISSING</code>; API <code>POST /cycle-counts/{id}/lpns</code>, <code>serials[]</code> khi đếm; xác nhận nguyên pallet hoặc mở ra đếm, pallet sai vị trí tự chuyển trên sổ; hoàn tất đưa serial tìm thấy về kho và đánh dấu serial thất lạc; màn duyệt liệt kê pallet và serial; mã lỗi <code>SERIAL_ALREADY_COUNTED</code>. Flyway V20 (mục 7.4.4, 8.10, 8.25, 9.2)</td>
 </tr>
 <tr>
 <td>0.29</td>
@@ -5784,6 +5855,27 @@ status|varchar(20)|NN|PENDING, COUNTED, RECOUNT|default 'PENDING'
 recount_no|integer|NN|Số lần đã đếm lại|default 0
 counted_by|bigint|FK:users|
 counted_at|timestamptz||`,{i:['cycle_count_id','location_id']});
+t('cycle_count_serials','inv','Serial quét được khi kiểm kê sản phẩm quản lý serial; số đếm của dòng là số serial.',`
+cycle_count_id|bigint|NN FK:cycle_counts|
+line_id|bigint|NN FK:cycle_count_lines|Dòng kiểm kê (vị trí, sản phẩm, lô) nơi quét
+product_id|bigint|NN FK:products|
+serial_no|varchar(64)|NN|
+serial_id|bigint|FK:serial_numbers|Trống là serial hệ thống chưa biết
+found_status|varchar(20)||Trạng thái serial trên hệ thống lúc quét; khác IN_STOCK là bất thường
+found_warehouse_id|bigint|FK:warehouses|
+lpn_id|bigint|FK:lpns|Quét khi đếm nội dung một pallet`,{u:[['cycle_count_id','product_id','serial_no']],i:['line_id']});
+t('cycle_count_lpns','inv','Pallet (LPN) quét được khi kiểm kê: ở đâu, đủ như nhãn hay đếm lại từng mã.',`
+cycle_count_id|bigint|NN FK:cycle_counts|
+location_id|bigint|NN FK:locations|Vị trí nơi quét thấy pallet
+lpn_id|bigint|NN FK:lpns|
+book_location_id|bigint|FK:locations|Vị trí trên sổ lúc quét
+book_status|varchar(20)|NN|Trạng thái LPN lúc quét
+intact|boolean|NN|Xác nhận nguyên pallet như nhãn, không mở ra đếm
+matches|boolean|NN|Nội dung đếm được trùng nội dung trên sổ lúc quét
+book_contents|jsonb|NN|Nội dung trên sổ lúc quét: [{productId, lotId, qty}]
+counted|jsonb|NN|Nội dung đếm được: [{productId, lotId, qty}]
+counted_by|bigint|FK:users|
+counted_at|timestamptz|NN|`,{u:[['cycle_count_id','lpn_id']]});
 t('stock_adjustments','inv','Phiếu điều chỉnh tồn; cần duyệt trước khi ghi sổ.',`
 adj_no|varchar(30)|NN UQ|
 warehouse_id|bigint|NN FK:warehouses|
@@ -5837,7 +5929,7 @@ qty|numeric(18,3)|NN|Theo đơn vị cơ sở|check (qty > 0)`,{u:[['lpn_id','pr
 t('serial_numbers','inv','Số serial của từng đơn vị hàng (sản phẩm bật track_serial): ghi nhận khi nhận, đóng gói, giao và trả.',`
 product_id|bigint|NN FK:products|
 serial_no|varchar(64)|NN|Viết hoa, bỏ khoảng trắng hai đầu
-status|varchar(20)|NN|IN_STOCK, PACKED, SHIPPED, IN_RETURN, SCRAPPED, RETURNED_TO_VENDOR
+status|varchar(20)|NN|IN_STOCK, PACKED, SHIPPED, IN_RETURN, SCRAPPED, RETURNED_TO_VENDOR, MISSING
 warehouse_id|bigint|NN FK:warehouses|Kho đang giữ, hoặc kho đã giao đi
 lot_id|bigint|FK:lots|
 receipt_line_id|bigint|FK:receipt_lines|Lần nhận gần nhất
@@ -6161,7 +6253,7 @@ for(const x of T)for(const c of x.c){const d=fkOf(c);if(!d||d===x.n)continue;con
 const nFk=T.reduce((a,x)=>a+x.c.filter(c=>fkOf(c)).length,0);
 const esc=s=>String(s).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const aid=n=>'t-'+n.replace(/_/g,'-');
-document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.29</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>189</b>dòng endpoint</span>`;
+document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.30</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>190</b>dòng endpoint</span>`;
 
 /* ---------- diagram ---------- */
 const CW=240,BW=190,BH=30,GAP=12,X0=20,Y0=58;const pos={};

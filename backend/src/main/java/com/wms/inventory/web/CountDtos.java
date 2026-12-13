@@ -5,6 +5,8 @@ import com.wms.inventory.domain.AdjustmentReason;
 import com.wms.inventory.domain.CycleCountLineStatus;
 import com.wms.inventory.domain.CycleCountStatus;
 import com.wms.inventory.domain.CycleCountType;
+import com.wms.inventory.domain.LpnStatus;
+import com.wms.inventory.domain.SerialStatus;
 import com.wms.inventory.domain.StockAdjustmentStatus;
 import com.wms.inventory.domain.StockStatus;
 import jakarta.validation.Valid;
@@ -38,7 +40,38 @@ public final class CountDtos {
 
     /** One scan on the counting screen; the location and product are already resolved by the client. */
     public record CountEntry(Long version, @NotNull Long locationId, @NotNull Long productId, Long lotId,
-                             @Size(max = 50) String lotNo, @NotNull @PositiveOrZero BigDecimal qty, CountMode mode) {
+                             @Size(max = 50) String lotNo, @NotNull @PositiveOrZero BigDecimal qty, CountMode mode,
+                             @Size(max = 1000) List<String> serials) {
+    }
+
+    /** One product / lot found on a pallet; serial-tracked goods list their serials. */
+    public record LpnCountItem(@NotNull Long productId, Long lotId, @Size(max = 50) String lotNo, @NotNull @PositiveOrZero BigDecimal qty,
+                               @Size(max = 1000) List<String> serials) {
+    }
+
+    /**
+     * A pallet scanned in a bin. intact = confirmed as labelled without opening it (the book contents count);
+     * otherwise items are what was found on it. Scanning the same pallet again replaces the earlier count.
+     */
+    public record LpnCountRequest(@NotNull Long locationId, @NotBlank @Size(max = 30) String lpnCode, boolean intact,
+                                  @Valid @Size(max = 200) List<LpnCountItem> items) {
+    }
+
+    /** A pallet of the count: scanned (where, as labelled or not, moved on the books) or expected in a counted bin but not scanned. */
+    public record CountLpnView(Long lpnId, String lpnNo, String locationCode, String bookLocationCode, LpnStatus bookStatus,
+                               boolean scanned, boolean intact, boolean matches, boolean moved, String countedByName,
+                               Instant countedAt) {
+    }
+
+    public enum SerialFinding { FOUND, MISSING }
+
+    /**
+     * A serial the count changes: FOUND = scanned but not in stock in this warehouse on the books (unknown, at another
+     * warehouse, shipped, missing...); MISSING = in stock on the books but not scanned while the count covered every
+     * bin holding the product.
+     */
+    public record CountSerialView(String serialNo, Long productId, String sku, SerialFinding finding, String locationCode,
+                                  SerialStatus bookStatus, String bookWarehouseCode) {
     }
 
     public record RecountRequest(@NotEmpty List<Long> lineIds) {
@@ -68,7 +101,7 @@ public final class CountDtos {
                             Long productId, String sku, AbcClass abcClass, Integer maxLocations, LocalDate scheduledDate,
                             Instant startedAt, Instant completedAt, String note, boolean showSystemQty,
                             List<CountLocationView> locations, List<CountLineView> lines, List<AdjustmentRef> adjustments,
-                            Long version) {
+                            List<CountLpnView> lpns, List<CountSerialView> serials, Long version) {
     }
 
     public record AdjustmentRef(Long id, String adjNo, StockAdjustmentStatus status) {

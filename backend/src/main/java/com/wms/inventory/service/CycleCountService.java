@@ -14,6 +14,7 @@ import com.wms.inventory.domain.CycleCountLine;
 import com.wms.inventory.domain.CycleCountLineStatus;
 import com.wms.inventory.domain.CycleCountStatus;
 import com.wms.inventory.domain.CycleCountType;
+import com.wms.inventory.domain.LpnStatus;
 import com.wms.inventory.domain.StockAdjustment;
 import com.wms.inventory.domain.StockStatus;
 import com.wms.inventory.domain.TxnType;
@@ -24,6 +25,9 @@ import com.wms.inventory.web.CountDtos.AdjustmentRef;
 import com.wms.inventory.web.CountDtos.CountEntry;
 import com.wms.inventory.web.CountDtos.CountLineView;
 import com.wms.inventory.web.CountDtos.CountLocationView;
+import com.wms.inventory.web.CountDtos.CountLpnView;
+import com.wms.inventory.web.CountDtos.LpnCountItem;
+import com.wms.inventory.web.CountDtos.LpnCountRequest;
 import com.wms.inventory.web.CountDtos.CountMode;
 import com.wms.inventory.web.CountDtos.CountRequest;
 import com.wms.inventory.web.CountDtos.CountSummary;
@@ -39,6 +43,9 @@ import com.wms.task.domain.TaskType;
 import com.wms.task.domain.WarehouseTask;
 import com.wms.task.domain.WarehouseTaskStatus;
 import com.wms.task.repository.WarehouseTaskRepository;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
@@ -46,11 +53,13 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -86,12 +95,29 @@ public class CycleCountService {
     private final Messages messages;
     private final JdbcTemplate jdbc;
     private final EntityManager em;
+    private final CountSerialService countSerials;
+    private final LpnService lpns;
+    private final LpnTracker lpnTracker;
+    private final ObjectMapper json;
 
+    /** One product / lot of a pallet: as on the books, or as counted. */
+    private record PalletItem(Long productId, Long lotId, BigDecimal qty) {
+    }
+
+    private record Counted(Product product, Long lotId, BigDecimal qty, List<String> serials) {
+    }
+
+    // LpnService is lazy: it reaches TaskService, which starts spot counts here after a short pick
     public CycleCountService(CycleCountRepository counts, CycleCountLineRepository lines, StockAdjustmentRepository adjustments,
                              StockAdjustmentService adjust, InventoryService inventory, WarehouseTaskRepository tasks,
                              LocationRepository locations, ZoneRepository zones, ProductRepository products,
                              SettingsService settings, DocumentNumberService numbers, Messages messages, JdbcTemplate jdbc,
-                             EntityManager em) {
+                             EntityManager em, CountSerialService countSerials, @Lazy LpnService lpns, LpnTracker lpnTracker,
+                             ObjectMapper json) {
+        this.countSerials = countSerials;
+        this.lpns = lpns;
+        this.lpnTracker = lpnTracker;
+        this.json = json;
         this.counts = counts;
         this.lines = lines;
         this.adjustments = adjustments;
@@ -182,7 +208,7 @@ public class CycleCountService {
                 c.getLocationId(), c.getLocationId() == null ? null : locations.findById(c.getLocationId()).map(Location::getCode).orElse(null),
                 c.getProductId(), c.getProductId() == null ? null : products.findById(c.getProductId()).map(Product::getSku).orElse(null),
                 c.getAbcClass(), c.getMaxLocations(), c.getScheduledDate(), c.getStartedAt(), c.getCompletedAt(), c.getNote(), show,
-                locs, lineViews(c, null, show), adj, c.getVersion());
+                locs, lineViews(c, null, show), adj, lpnViews(c, null, show), countSerials.findings(c, show), c.getVersion());
     }
 
     /** Lines of one bin for the counting screen (PDA): a blind count never shows the books there. */
@@ -363,41 +389,267 @@ public class CycleCountService {
     public CountLineView count(Long id, CountEntry e) {
         CycleCount c = lockedOpen(id, null, CycleCountStatus.IN_PROGRESS);
         WarehouseTask task = openTask(c, e.locationId());
-        Product p = products.findById(e.productId()).orElseThrow(() -> ApiException.notFound("product", e.productId()));
+        Product p = product(e.productId());
         Long lotId = resolveLot(p, e.lotId(), e.lotNo());
-        CycleCountLine line = lines.findOne(Specs.<CycleCountLine>eq("cycleCountId", c.getId())
-                .and(Specs.eq("locationId", e.locationId())).and(Specs.eq("productId", p.getId()))
-                .and((r, q, cb) -> lotId == null ? cb.isNull(r.get("lotId")) : cb.equal(r.get("lotId"), lotId))).orElse(null);
+        List<String> serials = serialsOf(p, e.serials(), e.qty());
+        CycleCountLine line = record(c, e.locationId(), p, lotId, e.qty(), e.mode() == CountMode.ADD, serials, null);
+        started(task);
+        Long lineId = line.getId();
+        return lineViews(c, e.locationId(), !Boolean.TRUE.equals(c.getBlind())).stream().filter(v -> v.id().equals(lineId)).findFirst().orElseThrow();
+    }
+
+    /**
+     * Counts a pallet found in a bin (design doc 8.10, 8.26). Confirmed as labelled, its book contents are counted;
+     * otherwise the items found on it, and the pallet's contents become what was found. A pallet whose books put it
+     * in another bin is moved there on the books first, so neither bin shows a false difference. Scanning the same
+     * pallet again replaces its earlier count.
+     */
+    public CountLpnView countLpn(Long id, LpnCountRequest r) {
+        CycleCount c = lockedOpen(id, null, CycleCountStatus.IN_PROGRESS);
+        WarehouseTask task = openTask(c, r.locationId());
+        String code = r.lpnCode().trim().toUpperCase(Locale.ROOT);
+        List<Map<String, Object>> found = jdbc.queryForList(
+                "select id, lpn_no, location_id, status from lpns where warehouse_id = ? and lpn_no = ? for update", c.getWarehouseId(), code);
+        if (found.isEmpty()) {
+            throw new ApiException(ErrorCode.LPN_NOT_FOUND, code,
+                    jdbc.queryForObject("select code from warehouses where id = ?", String.class, c.getWarehouseId()));
+        }
+        Long lpnId = (Long) found.get(0).get("id");
+        String lpnNo = (String) found.get(0).get("lpn_no");
+        Long bookLoc = (Long) found.get(0).get("location_id");
+        LpnStatus status = LpnStatus.valueOf((String) found.get(0).get("status"));
+
+        // Counted before in this count: take the earlier count back out of its bin; the record keeps the books seen first
+        Long firstBookLoc = bookLoc;
+        LpnStatus firstStatus = status;
+        String firstBook = null;
+        for (Map<String, Object> prev : jdbc.queryForList("""
+                select location_id, counted::text as counted, book_location_id, book_status, book_contents::text as book
+                from cycle_count_lpns where cycle_count_id = ? and lpn_id = ?""", c.getId(), lpnId)) {
+            firstBookLoc = (Long) prev.get("book_location_id");
+            firstStatus = LpnStatus.valueOf((String) prev.get("book_status"));
+            firstBook = (String) prev.get("book");
+            for (PalletItem it : readItems((String) prev.get("counted"))) {
+                subtract(c, (Long) prev.get("location_id"), it.productId(), it.lotId(), it.qty());
+            }
+            countSerials.clearLpn(c.getId(), lpnId);
+            jdbc.update("delete from cycle_count_lpns where cycle_count_id = ? and lpn_id = ?", c.getId(), lpnId);
+        }
+
+        List<PalletItem> book = status == LpnStatus.ACTIVE ? jdbc.query(
+                "select product_id, lot_id, qty from lpn_contents where lpn_id = ? order by id",
+                (rs, i) -> new PalletItem(rs.getLong(1), (Long) rs.getObject(2), rs.getBigDecimal(3)), lpnId) : List.of();
+        Map<String, Counted> counted = new LinkedHashMap<>();
+        if (r.intact()) {
+            if (book.isEmpty()) {
+                throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.countLpnNoBook", lpnNo));
+            }
+            for (PalletItem b : book) {
+                Product p = product(b.productId());
+                if (Boolean.TRUE.equals(p.getTrackSerial())) {
+                    throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.countLpnSerial", lpnNo, p.getSku()));
+                }
+                counted.put(key(b.productId(), b.lotId()), new Counted(p, b.lotId(), b.qty(), null));
+            }
+        } else {
+            for (LpnCountItem it : r.items() == null ? List.<LpnCountItem>of() : r.items()) {
+                Product p = product(it.productId());
+                Long lotId = resolveLot(p, it.lotId(), it.lotNo());
+                List<String> serials = serialsOf(p, it.serials(), it.qty());
+                Counted before = counted.get(key(p.getId(), lotId));
+                if (before != null) {
+                    List<String> all = serials == null ? null : new ArrayList<>(before.serials());
+                    if (all != null) {
+                        all.addAll(serials);
+                    }
+                    counted.put(key(p.getId(), lotId), new Counted(p, lotId, before.qty().add(it.qty()), all));
+                } else {
+                    counted.put(key(p.getId(), lotId), new Counted(p, lotId, it.qty(), serials));
+                }
+            }
+        }
+
+        boolean moved = false;
+        if (status == LpnStatus.ACTIVE && bookLoc != null && !bookLoc.equals(r.locationId())) {
+            lpns.move(lpnId, locations.findById(r.locationId()).map(Location::getCode).orElseThrow(), true);
+            moved = true;
+            Instant now = Instant.now();
+            for (PalletItem b : book) {
+                // The old bin was already counted without the pallet: its books were wrong by the pallet, not its shelf
+                CycleCountLine y = findLine(c, bookLoc, b.productId(), b.lotId());
+                if (y != null && y.getStatus() == CycleCountLineStatus.COUNTED && y.getCountedAt() != null && y.getCountedAt().isBefore(now)) {
+                    y.setDiffQty(y.getDiffQty().add(b.qty()));
+                }
+                // Goods the books moved in but nobody found on the pallet are measured again here
+                counted.putIfAbsent(key(b.productId(), b.lotId()), new Counted(product(b.productId()), b.lotId(), BigDecimal.ZERO, null));
+            }
+        }
+        for (Counted x : counted.values()) {
+            record(c, r.locationId(), x.product(), x.lotId(), x.qty(), true, x.serials(), lpnId);
+        }
+
+        List<PalletItem> countedItems = counted.values().stream().filter(x -> x.qty().signum() > 0)
+                .map(x -> new PalletItem(x.product().getId(), x.lotId(), x.qty())).toList();
+        if (!r.intact()) {
+            // What was found is what the pallet holds; beyond the bin's stock it is trimmed at commit (LpnTracker)
+            jdbc.update("delete from lpn_contents where lpn_id = ?", lpnId);
+            for (PalletItem it : countedItems) {
+                jdbc.update("insert into lpn_contents (lpn_id, product_id, lot_id, qty, created_by) values (?, ?, ?, ?, ?)",
+                        lpnId, it.productId(), it.lotId(), it.qty(), CurrentUser.idOrNull());
+                lpnTracker.decreased(new StockKey(c.getWarehouseId(), r.locationId(), it.productId(), it.lotId(), StockStatus.AVAILABLE));
+            }
+            jdbc.update("""
+                    update lpns set status = ?, location_id = ?, version = version + 1, updated_at = now(), updated_by = ? where id = ?""",
+                    countedItems.isEmpty() ? "EMPTY" : "ACTIVE", countedItems.isEmpty() ? null : r.locationId(), CurrentUser.idOrNull(), lpnId);
+        }
+        jdbc.update("""
+                insert into cycle_count_lpns (cycle_count_id, location_id, lpn_id, book_location_id, book_status, intact, matches,
+                  book_contents, counted, counted_by) values (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?)""",
+                c.getId(), r.locationId(), lpnId, firstBookLoc, firstStatus.name(), r.intact(),
+                sameItems(firstBook == null ? book : readItems(firstBook), countedItems),
+                firstBook == null ? writeItems(book) : firstBook, writeItems(countedItems), CurrentUser.require().id());
+        started(task);
+        return lpnViews(c, lpnId, !Boolean.TRUE.equals(c.getBlind())).get(0);
+    }
+
+    /** Adds to (add) or replaces the counted quantity of a bin / product / lot; serial-tracked goods record their serials. */
+    private CycleCountLine record(CycleCount c, Long locationId, Product p, Long lotId, BigDecimal qty, boolean add, List<String> serials,
+                                  Long lpnId) {
+        CycleCountLine line = findLine(c, locationId, p.getId(), lotId);
         if (line == null) {
             if (c.getProductId() != null && !c.getProductId().equals(p.getId())) {
                 throw new ApiException(ErrorCode.WRONG_PRODUCT, p.getSku(), c.getCountNo());
             }
             line = new CycleCountLine();
             line.setCycleCountId(c.getId());
-            line.setLocationId(e.locationId());
+            line.setLocationId(locationId);
             line.setProductId(p.getId());
             line.setLotId(lotId);
             // The books at snapshot time: what is there now minus what moved in since
-            line.setSystemQty(onHand(e.locationId(), p.getId(), lotId).subtract(movedSince(c, e.locationId(), p.getId(), lotId, Instant.now())));
+            line.setSystemQty(onHand(locationId, p.getId(), lotId).subtract(movedSince(c, locationId, p.getId(), lotId, Instant.now())));
             line.setStatus(CycleCountLineStatus.PENDING);
             line.setRecountNo(0);
         }
-        BigDecimal base = e.mode() == CountMode.ADD && line.getStatus() == CycleCountLineStatus.COUNTED && line.getCountedQty() != null
-                ? line.getCountedQty() : BigDecimal.ZERO;
+        boolean keep = add && line.getStatus() == CycleCountLineStatus.COUNTED && line.getCountedQty() != null;
+        BigDecimal base = keep ? line.getCountedQty() : BigDecimal.ZERO;
         Instant now = Instant.now();
-        line.setCountedQty(base.add(e.qty()));
+        line.setCountedQty(base.add(qty));
         line.setCountedBy(CurrentUser.require().id());
         line.setCountedAt(now);
         line.setStatus(CycleCountLineStatus.COUNTED);
         line.setDiffQty(line.getCountedQty().subtract(expected(c, line, now)));
         lines.saveAndFlush(line);
+        if (serials != null) {
+            countSerials.record(c, line, p, serials, !keep, lpnId);
+        }
+        return line;
+    }
+
+    /** Takes an earlier pallet count back out of a counted line. */
+    private void subtract(CycleCount c, Long locationId, Long productId, Long lotId, BigDecimal qty) {
+        CycleCountLine line = findLine(c, locationId, productId, lotId);
+        if (line == null || line.getStatus() != CycleCountLineStatus.COUNTED || line.getCountedQty() == null) {
+            return;
+        }
+        Instant now = Instant.now();
+        line.setCountedQty(line.getCountedQty().subtract(qty).max(BigDecimal.ZERO));
+        line.setCountedAt(now);
+        line.setDiffQty(line.getCountedQty().subtract(expected(c, line, now)));
+        lines.saveAndFlush(line);
+    }
+
+    private CycleCountLine findLine(CycleCount c, Long locationId, Long productId, Long lotId) {
+        return lines.findOne(Specs.<CycleCountLine>eq("cycleCountId", c.getId())
+                .and(Specs.eq("locationId", locationId)).and(Specs.eq("productId", productId))
+                .and((r, q, cb) -> lotId == null ? cb.isNull(r.get("lotId")) : cb.equal(r.get("lotId"), lotId))).orElse(null);
+    }
+
+    /** Serials are required (one per unit) for a serial-tracked product and refused for any other. */
+    private List<String> serialsOf(Product p, List<String> raw, BigDecimal qty) {
+        if (Boolean.TRUE.equals(p.getTrackSerial())) {
+            return SerialService.parse(p, raw, qty);
+        }
+        if (raw != null && raw.stream().anyMatch(x -> x != null && !x.isBlank())) {
+            throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.countSerialsNotTracked", p.getSku()));
+        }
+        return null;
+    }
+
+    private void started(WarehouseTask task) {
         if (task.getStatus() == WarehouseTaskStatus.PENDING || task.getStatus() == WarehouseTaskStatus.ASSIGNED) {
             task.setStatus(WarehouseTaskStatus.IN_PROGRESS);
             task.setAssignedTo(CurrentUser.require().id());
-            task.setStartedAt(now);
+            task.setStartedAt(Instant.now());
         }
-        Long lineId = line.getId();
-        return lineViews(c, e.locationId(), !Boolean.TRUE.equals(c.getBlind())).stream().filter(v -> v.id().equals(lineId)).findFirst().orElseThrow();
+    }
+
+    private Product product(Long id) {
+        return products.findById(id).orElseThrow(() -> ApiException.notFound("product", id));
+    }
+
+    private static String key(Long productId, Long lotId) {
+        return productId + "/" + lotId;
+    }
+
+    private static boolean sameItems(List<PalletItem> a, List<PalletItem> b) {
+        Map<String, BigDecimal> x = new LinkedHashMap<>();
+        a.forEach(i -> x.merge(key(i.productId(), i.lotId()), i.qty(), BigDecimal::add));
+        Map<String, BigDecimal> y = new LinkedHashMap<>();
+        b.forEach(i -> y.merge(key(i.productId(), i.lotId()), i.qty(), BigDecimal::add));
+        return x.size() == y.size() && x.entrySet().stream().allMatch(en -> y.containsKey(en.getKey())
+                && y.get(en.getKey()).compareTo(en.getValue()) == 0);
+    }
+
+    private String writeItems(List<PalletItem> items) {
+        try {
+            return json.writeValueAsString(items.stream().map(i -> {
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("productId", i.productId());
+                m.put("lotId", i.lotId());
+                m.put("qty", i.qty().stripTrailingZeros().toPlainString());
+                return m;
+            }).toList());
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private List<PalletItem> readItems(String text) {
+        try {
+            List<Map<String, Object>> raw = json.readValue(text, new TypeReference<>() { });
+            return raw.stream().map(m -> new PalletItem(((Number) m.get("productId")).longValue(),
+                    m.get("lotId") == null ? null : ((Number) m.get("lotId")).longValue(), new BigDecimal(String.valueOf(m.get("qty"))))).toList();
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * Pallets of the count: those scanned, then (for whoever may see the books) active pallets that the books put in
+     * a finished bin but nobody scanned.
+     */
+    private List<CountLpnView> lpnViews(CycleCount c, Long onlyLpn, boolean show) {
+        List<CountLpnView> out = new ArrayList<>(jdbc.query("""
+                select k.lpn_id, l.lpn_no, loc.code, bl.code, k.book_status, k.intact, k.matches,
+                       k.book_status = 'ACTIVE' and k.book_location_id is not null and k.book_location_id <> k.location_id,
+                       u.full_name, k.counted_at
+                from cycle_count_lpns k join lpns l on l.id = k.lpn_id join locations loc on loc.id = k.location_id
+                left join locations bl on bl.id = k.book_location_id left join users u on u.id = k.counted_by
+                where k.cycle_count_id = ? and (?::bigint is null or k.lpn_id = ?::bigint)
+                order by loc.code, l.lpn_no""", (rs, i) -> new CountLpnView(rs.getLong(1), rs.getString(2), rs.getString(3),
+                        rs.getString(4), LpnStatus.valueOf(rs.getString(5)), true, rs.getBoolean(6), show && rs.getBoolean(7),
+                        rs.getBoolean(8), rs.getString(9), rs.getTimestamp(10).toInstant()), c.getId(), onlyLpn, onlyLpn));
+        if (onlyLpn == null && show && c.getStatus() != CycleCountStatus.COMPLETED && c.getStatus() != CycleCountStatus.CANCELLED) {
+            out.addAll(jdbc.query("""
+                    select l.id, l.lpn_no, loc.code from lpns l join locations loc on loc.id = l.location_id
+                    where l.status = 'ACTIVE'
+                      and l.location_id in (select t.from_location_id from tasks t where t.ref_type = ? and t.ref_id = ?
+                                            and t.task_type = 'COUNT' and t.status = 'DONE')
+                      and not exists (select 1 from cycle_count_lpns k where k.cycle_count_id = ? and k.lpn_id = l.id)
+                    order by loc.code, l.lpn_no""", (rs, i) -> new CountLpnView(rs.getLong(1), rs.getString(2), rs.getString(3),
+                    rs.getString(3), LpnStatus.ACTIVE, false, false, false, false, null, null), REF_TYPE, c.getId(), c.getId()));
+        }
+        return out;
     }
 
     /**
@@ -452,6 +704,7 @@ public class CycleCountService {
             l.setRecountNo(l.getRecountNo() + 1);
             l.setCountedQty(null);
             l.setDiffQty(null);
+            countSerials.clearLine(l.getId());
             bins.put(l.getLocationId(), true);
         }
         for (Long bin : bins.keySet()) {
@@ -521,6 +774,7 @@ public class CycleCountService {
         if (!review.isEmpty()) {
             adjust.createFromCount(c.getWarehouseId(), c.getId(), c.getCountNo(), review, false);
         }
+        countSerials.complete(c);
         c.setStatus(CycleCountStatus.COMPLETED);
         c.setCompletedAt(Instant.now());
         return c;

@@ -14,6 +14,8 @@ import type { CountView } from "@/lib/types";
 /**
  * One stock count (design doc 8.10): scope, bins and their COUNT tasks, lines with books at snapshot, books at
  * count time, counted and difference; recount selected lines, review, and complete into stock adjustments.
+ * Pallets scanned (or booked in a counted bin and not scanned) and the serials the completion changes are listed
+ * below the lines.
  */
 export default function CountDetail({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -141,6 +143,70 @@ export default function CountDetail({ params }: { params: Promise<{ id: string }
           </tbody>
         </table>
       </Card>
+
+      {c.lpns.length > 0 && (
+        <>
+          <h2 className="mb-2 mt-6 font-semibold">{t("countLpns")}</h2>
+          <Card className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="bg-slate-50 text-slate-500">
+                <tr><Th>{t("lpnCol")}</Th><Th>{t("location")}</Th><Th>{t("resultCol")}</Th><Th>{t("countedBy")}</Th></tr>
+              </thead>
+              <tbody>
+                {c.lpns.map((l) => (
+                  <tr key={l.lpnId} className={`border-t border-slate-100 ${!l.scanned ? "bg-amber-50" : ""}`}>
+                    <Td mono>{l.lpnNo}</Td>
+                    <Td mono>{l.locationCode}</Td>
+                    <Td>
+                      {!l.scanned ? <span className="text-amber-800">{t("lpnNotScanned")}</span> : (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span>{t(l.intact ? "lpnIntact" : "lpnOpened")}</span>
+                          {c.showSystemQty && !l.intact && (
+                            <span className={`rounded px-1.5 py-0.5 text-xs ${l.matches ? "bg-emerald-100 text-emerald-800" : "bg-red-100 text-red-800"}`}>
+                              {t(l.matches ? "lpnMatches" : "lpnDiffers")}
+                            </span>
+                          )}
+                          {l.moved && <span className="rounded bg-sky-100 px-1.5 py-0.5 text-xs text-sky-800">{t("lpnMovedFrom", { from: l.bookLocationCode ?? "—" })}</span>}
+                        </div>
+                      )}
+                    </Td>
+                    <Td className="text-xs">{l.countedByName ?? "—"}{l.countedAt && <div className="text-slate-400">{format.dateTime(new Date(l.countedAt), "dateTime")}</div>}</Td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </Card>
+        </>
+      )}
+
+      {c.serials.length > 0 && (
+        <>
+          <h2 className="mb-1 mt-6 font-semibold">{t("countSerials")}</h2>
+          <p className="mb-2 text-xs text-slate-500">{t("serialsNote")}</p>
+          <Card className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="bg-slate-50 text-slate-500">
+                <tr><Th>Serial</Th><Th>{t("product")}</Th><Th>{t("resultCol")}</Th><Th>{t("location")}</Th><Th>{t("serialBook")}</Th></tr>
+              </thead>
+              <tbody>
+                {c.serials.map((x) => (
+                  <tr key={`${x.productId}-${x.serialNo}-${x.finding}`} className="border-t border-slate-100">
+                    <Td mono>{x.serialNo}</Td>
+                    <Td mono>{x.sku}</Td>
+                    <Td>
+                      <span className={`rounded px-1.5 py-0.5 text-xs ${x.finding === "FOUND" ? "bg-emerald-100 text-emerald-800" : "bg-red-100 text-red-800"}`}>
+                        {t(x.finding === "FOUND" ? "serialFound" : "serialMissing")}
+                      </span>
+                    </Td>
+                    <Td mono>{x.locationCode ?? "—"}</Td>
+                    <Td>{x.bookStatus ? `${label(x.bookStatus)} · ${x.bookWarehouseCode ?? ""}` : <span className="text-slate-500">{t("serialUnknown")}</span>}</Td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </Card>
+        </>
+      )}
     </div>
   );
 }

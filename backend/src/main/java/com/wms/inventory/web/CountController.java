@@ -8,6 +8,8 @@ import com.wms.inventory.domain.CycleCountType;
 import com.wms.inventory.service.CycleCountService;
 import com.wms.inventory.web.CountDtos.CountEntry;
 import com.wms.inventory.web.CountDtos.CountLineView;
+import com.wms.inventory.web.CountDtos.CountLpnView;
+import com.wms.inventory.web.CountDtos.LpnCountRequest;
 import com.wms.inventory.web.CountDtos.CountRequest;
 import com.wms.inventory.web.CountDtos.CountSummary;
 import com.wms.inventory.web.CountDtos.CountView;
@@ -80,6 +82,12 @@ public class CountController {
     @PreAuthorize("hasAuthority('COUNT_EXECUTE')")
     public CountLineView count(@PathVariable Long id, @Valid @RequestBody CountEntry body) {
         return tx.run(() -> counts.count(id, body));
+    }
+
+    @PostMapping("/{id}/lpns")
+    @PreAuthorize("hasAuthority('COUNT_EXECUTE')")
+    public CountLpnView countLpn(@PathVariable Long id, @Valid @RequestBody LpnCountRequest body) {
+        return tx.run(() -> counts.countLpn(id, body));
     }
 
     @PostMapping("/{id}/locations/{locationId}/close")

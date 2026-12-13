@@ -296,6 +296,27 @@ status|varchar(20)|NN|PENDING, COUNTED, RECOUNT|default 'PENDING'
 recount_no|integer|NN|Số lần đã đếm lại|default 0
 counted_by|bigint|FK:users|
 counted_at|timestamptz||`,{i:['cycle_count_id','location_id']});
+t('cycle_count_serials','inv','Serial quét được khi kiểm kê sản phẩm quản lý serial; số đếm của dòng là số serial.',`
+cycle_count_id|bigint|NN FK:cycle_counts|
+line_id|bigint|NN FK:cycle_count_lines|Dòng kiểm kê (vị trí, sản phẩm, lô) nơi quét
+product_id|bigint|NN FK:products|
+serial_no|varchar(64)|NN|
+serial_id|bigint|FK:serial_numbers|Trống là serial hệ thống chưa biết
+found_status|varchar(20)||Trạng thái serial trên hệ thống lúc quét; khác IN_STOCK là bất thường
+found_warehouse_id|bigint|FK:warehouses|
+lpn_id|bigint|FK:lpns|Quét khi đếm nội dung một pallet`,{u:[['cycle_count_id','product_id','serial_no']],i:['line_id']});
+t('cycle_count_lpns','inv','Pallet (LPN) quét được khi kiểm kê: ở đâu, đủ như nhãn hay đếm lại từng mã.',`
+cycle_count_id|bigint|NN FK:cycle_counts|
+location_id|bigint|NN FK:locations|Vị trí nơi quét thấy pallet
+lpn_id|bigint|NN FK:lpns|
+book_location_id|bigint|FK:locations|Vị trí trên sổ lúc quét
+book_status|varchar(20)|NN|Trạng thái LPN lúc quét
+intact|boolean|NN|Xác nhận nguyên pallet như nhãn, không mở ra đếm
+matches|boolean|NN|Nội dung đếm được trùng nội dung trên sổ lúc quét
+book_contents|jsonb|NN|Nội dung trên sổ lúc quét: [{productId, lotId, qty}]
+counted|jsonb|NN|Nội dung đếm được: [{productId, lotId, qty}]
+counted_by|bigint|FK:users|
+counted_at|timestamptz|NN|`,{u:[['cycle_count_id','lpn_id']]});
 t('stock_adjustments','inv','Phiếu điều chỉnh tồn; cần duyệt trước khi ghi sổ.',`
 adj_no|varchar(30)|NN UQ|
 warehouse_id|bigint|NN FK:warehouses|
@@ -349,7 +370,7 @@ qty|numeric(18,3)|NN|Theo đơn vị cơ sở|check (qty > 0)`,{u:[['lpn_id','pr
 t('serial_numbers','inv','Số serial của từng đơn vị hàng (sản phẩm bật track_serial): ghi nhận khi nhận, đóng gói, giao và trả.',`
 product_id|bigint|NN FK:products|
 serial_no|varchar(64)|NN|Viết hoa, bỏ khoảng trắng hai đầu
-status|varchar(20)|NN|IN_STOCK, PACKED, SHIPPED, IN_RETURN, SCRAPPED, RETURNED_TO_VENDOR
+status|varchar(20)|NN|IN_STOCK, PACKED, SHIPPED, IN_RETURN, SCRAPPED, RETURNED_TO_VENDOR, MISSING
 warehouse_id|bigint|NN FK:warehouses|Kho đang giữ, hoặc kho đã giao đi
 lot_id|bigint|FK:lots|
 receipt_line_id|bigint|FK:receipt_lines|Lần nhận gần nhất

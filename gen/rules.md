@@ -365,6 +365,30 @@ sequenceDiagram
 
 **Đếm trên PDA:** quét vị trí → quét hàng (quét thùng cộng theo hệ số; GS1 cho lô) → nhập số, chế độ *Cộng thêm* hoặc *Ghi đè* → *Xong vị trí*: mặt hàng chưa đếm ghi nhận 0. Hàng không có trên sổ tạo dòng mới (`system_qty` là số trên sổ lúc chụp, thường 0). Sản phẩm quản lý lô bắt buộc có lô.
 
+**Đếm theo pallet (LPN, mục 8.26):** ở bước quét hàng có thể quét nhãn pallet (`POST /cycle-counts/{id}/lpns`).
+
+| Tình huống | Xử lý |
+|---|---|
+| *Nguyên pallet như nhãn* | Cộng nội dung pallet trên sổ vào các dòng của vị trí (chế độ cộng thêm) bằng một lần bấm. Chỉ dùng cho LPN `ACTIVE` có hàng trên sổ; pallet có hàng quản lý serial phải mở ra đếm |
+| *Mở ra đếm từng mã* | Quét từng mặt hàng vào pallet trên máy, *Lưu pallet* gửi cả danh sách. Nội dung pallet trở thành số đếm được; phần vượt tồn của vị trí bị cắt khi ghi sổ (như mục 8.26), phần thừa chờ duyệt nằm ngoài pallet. LPN `NEW` / `EMPTY` có hàng thì thành `ACTIVE` tại vị trí đang đếm |
+| Pallet nằm sai vị trí | Sổ ghi pallet ở vị trí Y nhưng quét thấy ở X: hệ thống **chuyển pallet trên sổ** từ Y sang X trước khi cộng (như *Chuyển nguyên pallet*). Nếu Y đã đếm trong phiếu này (không thấy pallet), chênh lệch của dòng ở Y được cộng lại phần pallet, vì sổ sai chứ kệ không thiếu. Hàng giữ cho đơn xuất không đi theo pallet: `INVALID_STATE` |
+| Quét lại cùng pallet | Lần đếm trước bị trừ khỏi vị trí cũ rồi đếm lại; bản ghi giữ trạng thái sổ ở lần quét đầu |
+| Pallet có trên sổ ở vị trí đã xong nhưng không ai quét | Liệt kê trên màn duyệt (người được xem số sổ); số lượng vẫn theo số đếm của vị trí, pallet tự trừ khi điều chỉnh ghi sổ |
+
+Mỗi lần quét lưu một dòng `cycle_count_lpns`: vị trí thấy, vị trí và nội dung trên sổ, nguyên pallet hay mở ra, khớp nhãn hay không.
+
+**Đếm theo serial (mục 8.25):** sản phẩm quản lý serial đếm bằng cách quét serial từng đơn vị; số đếm là số serial (`serials[]` trong `/count` và trong từng mặt hàng của pallet), lưu ở `cycle_count_serials`.
+
+| Quy tắc | Chi tiết |
+|---|---|
+| Khi quét | Chuẩn hóa và kiểm tra như mục 8.25. Một serial chỉ đếm một lần trong phiếu (`SERIAL_ALREADY_COUNTED`, kèm vị trí đã đếm). Serial đang `PACKED` hoặc `IN_RETURN` bị từ chối (`SERIAL_NOT_AVAILABLE`). Serial lạ, ở kho khác, đã giao, đã hủy hoặc `MISSING` vẫn nhận |
+| Tìm thấy | Khi hoàn tất, serial quét được mà sổ không ghi trong kho này về `IN_STOCK` tại kho, theo lô của dòng (sự kiện `COUNT_FOUND`); serial lạ được tạo mới |
+| Thất lạc | Serial `IN_STOCK` của kho, thuộc sản phẩm có trong phiếu, không ai quét → `MISSING` (sự kiện `COUNT_MISSING`). Chỉ áp dụng khi **mọi vị trí đang có hàng của sản phẩm trong kho đều thuộc phiếu** và mọi dòng của sản phẩm đã đếm; nếu không, đơn vị đó có thể chỉ đang ở vị trí chưa đếm |
+| Gặp lại | Serial `MISSING` được nhận lại khi nhận hàng, đóng gói hoặc kiểm kê sau |
+| Số lượng | Serial chỉ là sổ theo dõi; số lượng tồn vẫn điều chỉnh theo chênh lệch của dòng như trên |
+
+Màn duyệt kiểm kê liệt kê pallet đã quét và các serial sẽ đổi trạng thái khi hoàn tất (serial thất lạc chỉ hiện với người được xem số sổ).
+
 | Quy tắc | Chi tiết |
 |---|---|
 | Kiểm mù | `{count.blindDefault}` = true: người đếm không thấy `system_qty` |
@@ -828,19 +852,20 @@ Sản phẩm bật `track_serial` (điện thoại, laptop, đồ điện máy c
 
 | Sự kiện | Điều kiện | Trạng thái sau |
 |---|---|---|
-| Nhận hàng (`POST /receipts/{id}/scan`) | Serial mới, hoặc serial đã giao đi / đã trả nhà cung cấp quay lại (hàng chuyển kho tới, hàng mua lại). Serial đang ở trong một kho: `SERIAL_NOT_AVAILABLE` | `IN_STOCK` |
+| Nhận hàng (`POST /receipts/{id}/scan`) | Serial mới, hoặc serial đã giao đi / đã trả nhà cung cấp / thất lạc quay lại (hàng chuyển kho tới, hàng mua lại). Serial đang ở trong một kho: `SERIAL_NOT_AVAILABLE` | `IN_STOCK` |
 | Xóa dòng nhận | Serial mới bị xóa hẳn; serial quay lại trở về trạng thái và kho trước đó | |
 | Đóng gói (`POST /packages/{id}/scan`) | Serial `IN_STOCK` ở đúng kho của đơn. Serial **chưa từng ghi nhận** vẫn được nhận và tạo mới: hàng vào kho trước khi bật theo dõi, tồn đầu kỳ, điều chỉnh tăng. Serial ghi theo dòng đơn và lô của thùng | `PACKED` |
 | Bỏ hàng khỏi thùng, hủy đơn đã đóng gói | Serial của dòng thùng đó | `IN_STOCK` |
 | Giao (`POST /shipments/{id}/ship`) | Mỗi dòng thùng có serial phải đủ một serial mỗi đơn vị (có thể thiếu nếu bật theo dõi sau khi đóng gói), thiếu thì `SERIAL_COUNT_MISMATCH` và phải mở lại thùng đóng lại | `SHIPPED` |
 | Khách trả (`POST /return-orders/{id}/receive`) | Phiếu trả có đơn gốc: serial phải đã giao theo đơn đó (`SERIAL_NOT_ON_ORDER`). Phiếu không có đơn gốc: serial lạ vẫn nhận, kèm cảnh báo `SERIAL_UNKNOWN`. Serial chưa giao: `SERIAL_NOT_AVAILABLE` | `IN_RETURN` |
 | Đóng phiếu trả | Theo cách xử lý: nhập lại kho `IN_STOCK`, hủy bỏ `SCRAPPED`, trả nhà cung cấp `RETURNED_TO_VENDOR` | |
+| Hoàn tất kiểm kê | Serial quét được ở kệ: `IN_STOCK` tại kho kiểm. Serial trong kho không ai thấy khi phiếu bao trọn hàng của sản phẩm: `MISSING` (mục 8.10) | `IN_STOCK` / `MISSING` |
 
 **Kiểm tra hàng trả:** dòng có serial chia thành nhiều phần (ví dụ 1 máy tốt nhập lại, 1 máy hỏng hủy) thì mỗi phần phải chỉ rõ serial của nó, số serial bằng số lượng của phần. Dòng chỉ có một phần thì mọi serial theo phần đó.
 
 **Lịch sử:** mọi thay đổi ghi một dòng `serial_events` (sự kiện, trạng thái trước và sau, kho, chứng từ, người làm, thời điểm); bảng chỉ INSERT, trừ khi xóa dòng nhận một serial mới (serial đó coi như chưa từng có). Trang tra cứu serial (`/inventory/serials`) cho biết đơn vị đang ở đâu, đã giao theo đơn nào cho khách nào, phục vụ bảo hành và đổi trả.
 
-Chưa có: kiểm kê theo serial, quét serial khi soạn hàng, in serial trên phiếu giao hàng và gửi serial trong webhook `order.shipped`.
+Chưa có: quét serial khi soạn hàng, in serial trên phiếu giao hàng và gửi serial trong webhook `order.shipped`.
 
 ### 8.26. Pallet và mã LPN
 
@@ -867,7 +892,7 @@ LPN (license plate number) là mã dán trên một pallet hoặc thùng hàng. 
 
 **Hàng rời pallet bằng luồng khác:** soạn hàng, điều chỉnh, kiểm kê, cất từng tác vụ, chuyển lẻ… chỉ làm giảm tồn tại vị trí. Trước khi giao dịch commit, ở mỗi (vị trí, sản phẩm, lô) vừa giảm, nếu tổng trong các pallet tại đó lớn hơn tồn thực có thì phần chênh được trừ khỏi pallet, **pallet ít hàng nhất trước** (pallet đã mở). Pallet hết hàng chuyển `EMPTY`. Hàng tăng thêm tại vị trí (kiểm kê thừa, nhập lẻ) là hàng rời, không tự vào pallet.
 
-Chưa có: xuất nguyên pallet (thùng giao hàng đã có mã riêng ở mục 8.17), gộp hoặc tách pallet, LPN lồng nhau (thùng trong pallet), kiểm kê theo LPN, mã SSCC-18 cho LPN.
+Chưa có: xuất nguyên pallet (thùng giao hàng đã có mã riêng ở mục 8.17), gộp hoặc tách pallet, LPN lồng nhau (thùng trong pallet), mã SSCC-18 cho LPN. Kiểm kê theo pallet: mục 8.10.
 
 ### 8.27. Mã PIN mở khóa PDA
 

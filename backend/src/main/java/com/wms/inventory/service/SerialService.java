@@ -88,6 +88,53 @@ public class SerialService {
         return s;
     }
 
+    // ---------- counting
+
+    /**
+     * A serial scanned by a stock count (design doc 8.10): unknown or out of stock on the books is fine (the count
+     * finds it), a unit packed in a carton or in an open return is refused. Returns null when unknown.
+     */
+    public Serial forCount(Product p, String serialNo) {
+        Serial x = find(p.getId(), serialNo, false);
+        if (x != null && (x.status() == SerialStatus.PACKED || x.status() == SerialStatus.IN_RETURN)) {
+            throw notAvailable(p, x);
+        }
+        return x;
+    }
+
+    /** Count completion: a serial seen on the shelf is in stock in the counted warehouse, in the lot it was counted in. */
+    public void foundByCount(Product p, String serialNo, Long warehouseId, Long lotId, Long countId, String countNo) {
+        Serial x = find(p.getId(), serialNo, true);
+        if (x == null) {
+            Long id = jdbc.queryForObject("""
+                    insert into serial_numbers (product_id, serial_no, status, warehouse_id, lot_id, received_at, created_by)
+                    values (?, ?, 'IN_STOCK', ?, ?, now(), ?) returning id""", Long.class, p.getId(), serialNo, warehouseId, lotId,
+                    CurrentUser.idOrNull());
+            event(id, "COUNT_FOUND", null, SerialStatus.IN_STOCK, warehouseId, "CYCLE_COUNT", countId, countNo);
+            return;
+        }
+        if (x.status() == SerialStatus.IN_STOCK && x.warehouseId().equals(warehouseId)) {
+            return;
+        }
+        if (x.status() == SerialStatus.PACKED || x.status() == SerialStatus.IN_RETURN) {
+            // Packed or returned since it was scanned: the later document wins
+            throw notAvailable(p, x);
+        }
+        jdbc.update("""
+                update serial_numbers set status = 'IN_STOCK', warehouse_id = ?, lot_id = ?, version = version + 1, updated_at = now(),
+                  updated_by = ? where id = ?""", warehouseId, lotId, CurrentUser.idOrNull(), x.id());
+        event(x.id(), "COUNT_FOUND", x.status(), SerialStatus.IN_STOCK, warehouseId, "CYCLE_COUNT", countId, countNo);
+    }
+
+    /** Count completion: a serial in stock on the books that the count did not find. */
+    public void missingByCount(Long serialId, Long countId, String countNo) {
+        for (Serial x : where("id = ? and status = 'IN_STOCK'", serialId)) {
+            jdbc.update("update serial_numbers set status = 'MISSING', version = version + 1, updated_at = now(), updated_by = ? where id = ?",
+                    CurrentUser.idOrNull(), x.id());
+            event(x.id(), "COUNT_MISSING", SerialStatus.IN_STOCK, SerialStatus.MISSING, x.warehouseId(), "CYCLE_COUNT", countId, countNo);
+        }
+    }
+
     // ---------- receipt
 
     /**
@@ -103,7 +150,7 @@ public class SerialService {
                         values (?, ?, 'IN_STOCK', ?, ?, ?, now(), ?) returning id""", Long.class,
                         p.getId(), s, warehouseId, lotId, receiptLineId, CurrentUser.idOrNull());
                 event(id, "RECEIVED", null, SerialStatus.IN_STOCK, warehouseId, "RECEIPT", receiptId, receiptNo);
-            } else if (x.status() == SerialStatus.SHIPPED || x.status() == SerialStatus.RETURNED_TO_VENDOR) {
+            } else if (x.status() == SerialStatus.SHIPPED || x.status() == SerialStatus.RETURNED_TO_VENDOR || x.status() == SerialStatus.MISSING) {
                 jdbc.update("""
                         update serial_numbers set status = 'IN_STOCK', warehouse_id = ?, lot_id = ?, receipt_line_id = ?, received_at = now(),
                           version = version + 1, updated_at = now(), updated_by = ? where id = ?""",
@@ -148,6 +195,11 @@ public class SerialService {
             Serial x = find(p.getId(), s, true);
             if (x == null) {
                 out.add(new Serial(null, p.getId(), s, null, warehouseId, null, null, null));
+                continue;
+            }
+            // A unit a count could not find is accepted again when it turns up at packing
+            if (x.status() == SerialStatus.MISSING) {
+                out.add(x);
                 continue;
             }
             if (x.status() != SerialStatus.IN_STOCK || !x.warehouseId().equals(warehouseId)) {
