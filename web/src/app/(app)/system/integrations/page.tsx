@@ -51,6 +51,7 @@ function Clients({ onSecret }: { onSecret: (s: Secret) => void }) {
   const [me, setMe] = useState<Me | null>(null);
   useEffect(() => setMe(getUser()), []);
   const { data } = useQuery({ queryKey: ["api-clients"], queryFn: () => api<ApiClientView[]>("/api-clients") });
+  const { data: defaults } = useQuery({ queryKey: ["api-clients", "defaults"], queryFn: () => api<{ rateLimitPerMinute: number }>("/api-clients/defaults") });
   const whCode = (id: number) => me?.warehouses.find((w) => w.id === id)?.code ?? `#${id}`;
   const refresh = () => qc.invalidateQueries({ queryKey: ["api-clients"] });
 
@@ -74,7 +75,7 @@ function Clients({ onSecret }: { onSecret: (s: Secret) => void }) {
       <Card className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="bg-slate-50">
-            <tr><Th>{t("code")}</Th><Th>{t("name")}</Th><Th>{t("key")}</Th><Th>{t("scopes")}</Th><Th>{t("warehouses")}</Th><Th>{t("lastUsed")}</Th><Th>{t("status")}</Th><Th /></tr>
+            <tr><Th>{t("code")}</Th><Th>{t("name")}</Th><Th>{t("key")}</Th><Th>{t("scopes")}</Th><Th>{t("warehouses")}</Th><Th>{t("rateLimit")}</Th><Th>{t("lastUsed")}</Th><Th>{t("status")}</Th><Th /></tr>
           </thead>
           <tbody>
             {data?.map((c) => (
@@ -87,6 +88,11 @@ function Clients({ onSecret }: { onSecret: (s: Secret) => void }) {
                 <Td mono className="whitespace-nowrap text-slate-500">{c.keyPrefix}…</Td>
                 <Td><div className="flex flex-wrap gap-1">{c.scopes.map((s) => <code key={s} className="rounded bg-slate-100 px-1.5 text-xs">{s}</code>)}</div></Td>
                 <Td>{c.warehouseIds.map(whCode).join(", ")}</Td>
+                <Td className="whitespace-nowrap">
+                  {c.rateLimitPerMinute
+                    ? t("perMinute", { n: c.rateLimitPerMinute })
+                    : <span className="text-slate-500">{defaults ? t("perMinuteDefault", { n: defaults.rateLimitPerMinute }) : t("defaultLimit")}</span>}
+                </Td>
                 <Td className="whitespace-nowrap">{c.lastUsedAt ? format.dateTime(new Date(c.lastUsedAt), "dateTime") : <span className="text-slate-400">{t("never")}</span>}</Td>
                 <Td><Badge tone={c.active ? "on" : "off"}>{c.active ? t("active") : t("inactive")}</Badge></Td>
                 <Td className="whitespace-nowrap text-right">
@@ -131,6 +137,7 @@ function ClientDialog({ client, warehouses, onClose, onSaved }: {
   const [f, setF] = useState({
     code: client?.code ?? "", name: client?.name ?? "", scopes: client?.scopes ?? [...SCOPES],
     warehouseIds: client?.warehouseIds ?? warehouses.map((w) => w.id), expiresAt: client?.expiresAt?.slice(0, 10) ?? "",
+    rateLimitPerMinute: client?.rateLimitPerMinute ? String(client.rateLimitPerMinute) : "",
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -141,7 +148,12 @@ function ClientDialog({ client, warehouses, onClose, onSaved }: {
     setBusy(true);
     setError(null);
     try {
-      const body = JSON.stringify({ ...f, expiresAt: f.expiresAt ? new Date(`${f.expiresAt}T23:59:59`).toISOString() : null, version: client?.version });
+      const body = JSON.stringify({
+        ...f,
+        expiresAt: f.expiresAt ? new Date(`${f.expiresAt}T23:59:59`).toISOString() : null,
+        rateLimitPerMinute: f.rateLimitPerMinute ? Number(f.rateLimitPerMinute) : null,
+        version: client?.version,
+      });
       if (client) {
         await api(`/api-clients/${client.id}`, { method: "PUT", body });
         onSaved(null);
@@ -164,6 +176,11 @@ function ClientDialog({ client, warehouses, onClose, onSaved }: {
           </Field>
           <Field label={t("name")} className="sm:col-span-2"><input required maxLength={150} className={inputClass} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
           <Field label={t("expiresAt")}><input type="date" className={inputClass} value={f.expiresAt} onChange={(e) => setF({ ...f, expiresAt: e.target.value })} /></Field>
+          <Field label={t("rateLimitField")} className="sm:col-span-2">
+            <input type="number" min={1} max={100000} step={1} inputMode="numeric" className={inputClass} placeholder={t("rateLimitPlaceholder")}
+              value={f.rateLimitPerMinute} onChange={(e) => setF({ ...f, rateLimitPerMinute: e.target.value })} />
+            <p className="mt-1 text-xs text-slate-500">{t("rateLimitHint")}</p>
+          </Field>
         </div>
         <fieldset>
           <legend className="mb-1 text-sm font-medium text-slate-700">{t("scopes")}</legend>

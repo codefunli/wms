@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Phiên bản** | 0.23 |
+| **Phiên bản** | 0.24 |
 | **Cập nhật** | 12/12/2026 |
 | **Công nghệ** | Backend Spring Boot 3 (Java 21) · Frontend Next.js 15 · PostgreSQL 15+ |
 | **Trạng thái** | Đang triển khai. Đã xong: thiết kế, khung dự án, dữ liệu gốc, InventoryService, nhập kho (API và giao diện web + PDA), phân loại ABC, in nhãn GS1-128, chống gửi trùng, xuất kho (phân bổ, đợt soạn, soạn hàng, đóng gói, giao hàng; giao diện web + PDA). Tiếp theo: tồn kho, kiểm kê và điều chỉnh |
@@ -1216,6 +1216,7 @@ Hệ thống bên ngoài (ERP, sàn TMĐT, đơn vị vận chuyển) gọi API 
 | `key_hash` | char(64) | NOT NULL, UNIQUE | SHA-256 của cả key; key gốc chỉ hiện một lần khi tạo hoặc đổi |
 | `scopes` | varchar(200) | NOT NULL | Danh sách quyền, cách nhau bằng dấu phẩy: inbound:write, outbound:write, inventory:read |
 | `is_active` | boolean | NOT NULL; `default true` |  |
+| `rate_limit_per_minute` | integer |  | Số lần gọi tối đa mỗi phút; để trống là theo cấu hình integration.rateLimitPerMinute |
 | `expires_at` | timestamptz |  | Hết hạn key, để trống là không hết hạn |
 | `last_used_at` | timestamptz |  |  |
 | `version` | bigint | NOT NULL; `default 0` | @Version (optimistic lock) |
@@ -1689,7 +1690,7 @@ Tin chỉ gửi sau khi giao dịch commit; giao dịch rollback thì không g�
 
 #### 7.4.9. Tích hợp
 
-Hệ thống bên ngoài gọi `/integrations/**` bằng header `X-API-Key` (mục 8.23). JWT của người dùng không gọi được các đường dẫn này (thiếu quyền `SCOPE_…`), và API key không gọi được API của màn hình. Hệ thống ngoài dùng mã nghiệp vụ, không dùng id: `warehouseCode`, `sku`, `supplierCode` / `customerCode` / `carrierCode`, `uomCode` (bỏ trống là đơn vị gốc). Kho mà client không được phép trả về như kho không tồn tại (`CODE_NOT_FOUND`).
+Hệ thống bên ngoài gọi `/integrations/**` bằng header `X-API-Key` (mục 8.23). JWT của người dùng không gọi được các đường dẫn này (thiếu quyền `SCOPE_…`), và API key không gọi được API của màn hình. Mỗi client bị giới hạn số lần gọi mỗi phút (mục 8.23): mọi câu trả lời có `X-RateLimit-Limit`, `X-RateLimit-Remaining`; vượt giới hạn thì trả 429 `RATE_LIMITED` kèm `Retry-After` (giây). Hệ thống ngoài dùng mã nghiệp vụ, không dùng id: `warehouseCode`, `sku`, `supplierCode` / `customerCode` / `carrierCode`, `uomCode` (bỏ trống là đơn vị gốc). Kho mà client không được phép trả về như kho không tồn tại (`CODE_NOT_FOUND`).
 
 | Method | Path | Mô tả | Scope | Mã CN |
 |---|---|---|---|---|
@@ -1705,8 +1706,9 @@ Quản trị (JWT, quyền `INTEGRATION_MANAGE`):
 
 | Method | Path | Mô tả | Mã CN |
 |---|---|---|---|
-| GET / POST | `/api-clients` | Danh sách; tạo client `{ code, name, scopes, warehouseIds, expiresAt? }` kèm tài khoản dịch vụ, trả key đầy đủ một lần duy nhất | SYS-06 |
-| PUT | `/api-clients/{id}` | Sửa tên, scope, kho, hạn | SYS-06 |
+| GET / POST | `/api-clients` | Danh sách; tạo client `{ code, name, scopes, warehouseIds, expiresAt?, rateLimitPerMinute? }` kèm tài khoản dịch vụ, trả key đầy đủ một lần duy nhất | SYS-06 |
+| PUT | `/api-clients/{id}` | Sửa tên, scope, kho, hạn, giới hạn gọi riêng (`null` là theo cấu hình chung) | SYS-06 |
+| GET | `/api-clients/defaults` | Giới hạn gọi mặc định đang áp dụng `{ rateLimitPerMinute }` | SYS-06 |
 | POST | `/api-clients/{id}/rotate-key`, `/deactivate`, `/activate` | Đổi key (key cũ hết hiệu lực ngay), ngừng / bật lại | SYS-06 |
 | GET / POST | `/webhooks?clientId=` | Danh sách kèm số lần gửi đang chờ, hết lượt thử, lần gửi được gần nhất; tạo webhook `{ clientId, url, events, description?, active }`, trả secret một lần | SYS-06 |
 | PUT / DELETE | `/webhooks/{id}` | Sửa; xóa (xóa luôn các lần gửi) | SYS-06 |
@@ -2466,6 +2468,7 @@ Giá trị chung có `warehouse_id = NULL`; dòng có `warehouse_id` ghi đè ch
 | `auth.passwordMinLength` | number | 8 | Độ dài mật khẩu tối thiểu (chỉ giá trị chung) |
 | `auth.refreshTtlHours` | number | 168 | Giữ đăng nhập trên web bao nhiêu giờ không dùng (chỉ giá trị chung) |
 | `auth.pdaRefreshTtlHours` | number | 12 | Giữ đăng nhập trên PDA (chỉ giá trị chung) |
+| `integration.rateLimitPerMinute` | number | 600 | Số lần gọi API tích hợp mỗi phút cho client không có giới hạn riêng (chỉ giá trị chung, mục 8.23) |
 
 ### 8.14. Đánh số chứng từ
 
@@ -2714,6 +2717,15 @@ Quy tắc:
 - Mỗi client có một tài khoản dịch vụ `api.<mã>` (`users.is_service`). Chứng từ client tạo và nhật ký thao tác ghi tên tài khoản này. Tài khoản dịch vụ không đăng nhập bằng mật khẩu được và không hiện trong quản trị người dùng. Kho được phép là `user_warehouses` của tài khoản đó.
 - Ngừng dùng, hết hạn hoặc đổi key có hiệu lực ngay trên máy chủ đã thao tác; máy chủ khác chậm tối đa 10 giây (bộ nhớ đệm kiểm tra key).
 
+**Giới hạn tần suất gọi.** Mỗi client có một ngân sách số lần gọi mỗi phút: `api_clients.rate_limit_per_minute` nếu có, không thì cấu hình `integration.rateLimitPerMinute` (mặc định 600, tức 10 lần / giây). Giới hạn tính theo client, không theo key hay địa chỉ IP, và chỉ áp cho `/integrations/**`; người dùng trên màn hình không bị ảnh hưởng.
+
+- Cửa sổ trượt một phút, ước lượng từ hai bộ đếm theo phút: số đã dùng = số lần của phút trước × phần phút trước còn nằm trong cửa sổ + số lần của phút này. Cách này không cho dồn gấp đôi ở ranh giới hai phút như bộ đếm theo phút cố định.
+- Bộ đếm nằm trên Redis (khóa `wms:rl:<client>:<phút>`, sống 2 phút), nên mọi máy chủ dùng chung một ngân sách.
+- Lần gọi bị từ chối không bị tính, nên client thử lại đúng sau `Retry-After` sẽ qua.
+- Mọi câu trả lời kèm `X-RateLimit-Limit` và `X-RateLimit-Remaining`; bị từ chối thì 429 `RATE_LIMITED` kèm `Retry-After` (giây).
+- Redis lỗi thì cho qua và ghi log cảnh báo: tích hợp vẫn chạy thay vì mọi lần gọi đều lỗi.
+- Đổi giới hạn có hiệu lực sau tối đa 10 giây (cùng bộ nhớ đệm với key).
+
 **Nhận chứng từ.** Khóa của một chứng từ là (kho, `externalRef`) trong các chứng từ chưa hủy; hai lần đẩy cùng lúc được xếp hàng bằng khóa tư vấn (advisory lock) của PostgreSQL.
 
 | Tình huống | Kết quả |
@@ -2799,7 +2811,7 @@ Sau khi đăng nhập, người dùng có vai trò `PICKER` được đưa thẳ
 | `/master/warehouses` | Kho (trái) và các khu của kho đang chọn (phải), loại khu có giải thích | `WAREHOUSE_MANAGE` | `/warehouses`, `/warehouses/{id}/zones` | MD-05 |
 | `/reports/*` | Báo cáo nhập – xuất – tồn, ABC, hết hạn, chậm luân chuyển, năng suất | `REPORT_VIEW` | `/reports/*` | RPT-02…RPT-05 |
 | `/system/users`, `/system/roles`, `/system/settings`, `/system/audit` | Quản trị hệ thống: người dùng, vai trò và ma trận quyền, cấu hình theo phạm vi, nhật ký | `USER_MANAGE`, `ROLE_MANAGE`, `SETTINGS_MANAGE`, `AUDIT_VIEW` | `/users`, `/roles`, `/permissions`, `/settings`, `/audit-logs` | SYS-01…SYS-04 |
-| `/system/integrations` | Tích hợp, 2 tab. API client: mã, tên, phần đầu key, scope, kho, dùng lần cuối; thêm / sửa, đổi key, ngừng dùng; key mới hiện một lần kèm nút sao chép. Webhook: địa chỉ, sự kiện, tình trạng gửi (lần gửi được gần nhất, số đang chờ, số hết lượt thử); gửi thử, đổi secret, xóa; nhật ký gửi lọc theo trạng thái, bấm dòng để xem nội dung, gửi lại; hướng dẫn kiểm tra chữ ký | `INTEGRATION_MANAGE` | `/api-clients`, `/webhooks`, `/webhook-deliveries` | SYS-06 |
+| `/system/integrations` | Tích hợp, 2 tab. API client: mã, tên, phần đầu key, scope, kho, giới hạn gọi mỗi phút (riêng hoặc mặc định), dùng lần cuối; thêm / sửa, đổi key, ngừng dùng; key mới hiện một lần kèm nút sao chép. Webhook: địa chỉ, sự kiện, tình trạng gửi (lần gửi được gần nhất, số đang chờ, số hết lượt thử); gửi thử, đổi secret, xóa; nhật ký gửi lọc theo trạng thái, bấm dòng để xem nội dung, gửi lại; hướng dẫn kiểm tra chữ ký | `INTEGRATION_MANAGE` | `/api-clients`, `/webhooks`, `/webhook-deliveries` | SYS-06 |
 | `/account/password` | Đổi mật khẩu; bắt buộc sau khi đăng nhập bằng mật khẩu tạm | đã đăng nhập | `/auth/me/password` | SYS-01 |
 
 ### 9.3. Bố cục và ba mẫu trang
@@ -3884,6 +3896,7 @@ create table api_clients (
   key_hash char(64) not null unique,
   scopes varchar(200) not null,
   is_active boolean not null default true,
+  rate_limit_per_minute integer,
   expires_at timestamptz,
   last_used_at timestamptz,
   version bigint not null default 0,
@@ -4064,7 +4077,7 @@ create index ix_audit_logs_created_at_desc on audit_logs (created_at desc);
 | # | Hạng mục | Ghi chú |
 |---|---|---|
 | 1 | Module xuất kho: đơn xuất, phân bổ tồn, sóng soạn hàng, tác vụ soạn, đóng gói, giao hàng (mục 8.5 trở đi) | **Đã xong** ở bản 0.12; kiểm đột xuất khi báo thiếu hàng xong ở 0.14. Còn thiếu: soạn gộp nhiều đơn rồi chia (batch picking) |
-| 2 | ~~API key tích hợp~~ | **Đã xong**: refresh token ở 0.21 (mục 8.19); `api_clients`, `webhooks`, `webhook_deliveries` ở 0.23 (mục 8.23). Còn giới hạn tần suất gọi cho mỗi client (rate limit), chưa làm |
+| 2 | ~~API key tích hợp~~ | **Đã xong**: refresh token ở 0.21 (mục 8.19); `api_clients`, `webhooks`, `webhook_deliveries` ở 0.23; giới hạn tần suất gọi cho mỗi client ở 0.24 (mục 8.23) |
 | 3 | ~~Cấu hình vị trí soạn hàng cố định~~ | Đã làm ở 0.13: bảng `pick_faces`, dùng cho luật cất hàng `FIXED_LOCATION` (mục 8.4, 8.11) |
 | 4 | Quản lý serial từng sản phẩm | Cờ `track_serial` đã có; bảng `serial_numbers` để giai đoạn sau |
 | 5 | Quản lý pallet / LPN | Chưa có bảng riêng |
@@ -4098,6 +4111,7 @@ create index ix_audit_logs_created_at_desc on audit_logs (created_at desc);
 | 0.18 | 12/12/2026 | Dữ liệu gốc: màn hình danh mục và đơn vị tính, đối tác, kho và khu, vị trí (sinh hàng loạt, khóa, in nhãn), lô hàng (tạm giữ, sửa ngày); sản phẩm thêm kích thước, ảnh, tồn tối đa, đơn vị quy đổi trên cùng hộp sửa; barcode không trùng giữa sản phẩm và đơn vị quy đổi. Nhập sản phẩm và vị trí từ Excel có chạy thử và báo lỗi từng dòng (mục 8.20, 7.4.2, 9.2) |
 | 0.19 | 12/12/2026 | Bổ sung hàng (TSK-04): kiểm tra định kỳ, sau phát hành đợt / đơn, sau mỗi lần soạn từ vị trí cố định và bấm tay; tính cả hàng đang mang tới; làm tròn theo thùng; nguồn FEFO ở khu lưu trữ; giữ hàng nguồn khi sinh tác vụ, trả lại khi hủy; báo thiếu khi kho không đủ; màn hình mức tồn và PDA 4 bước. Khóa cấu hình `replenish.intervalMinutes`, `replenish.roundToCase` (mục 8.11, 8.12, 8.13, 7.4.6, 9.2) |
 | 0.20 | 12/12/2026 | Chuyển kho (INV-04): bảng `transfer_orders`, `transfer_order_lines`; xác nhận sinh đơn xuất `TRANSFER`, giao sinh phiếu nhập `TRANSFER` theo lô thực xuất; trạng thái đang vận chuyển, hao hụt khi đóng phiếu nhập thiếu; hủy theo đơn xuất; phiếu nhập chuyển kho không hủy được; nhận hàng tự lấy lô khi phiếu nhập chỉ báo một lô. Tiền tố `CK` (mục 8.14, 8.21, 7.4.4, 9.2) |
+| 0.24 | 13/12/2026 | Giới hạn tần suất gọi API tích hợp cho mỗi client: cửa sổ trượt một phút đếm trên Redis, giới hạn riêng `api_clients.rate_limit_per_minute` hoặc cấu hình `integration.rateLimitPerMinute` (mặc định 600); header `X-RateLimit-*`, 429 `RATE_LIMITED` kèm `Retry-After`. Flyway V14 (mục 7.4.9, 8.12, 8.23) |
 | 0.23 | 13/12/2026 | Tích hợp (SYS-06): API client với API key băm SHA-256 và tài khoản dịch vụ, scope và kho được phép; API đẩy / xem / hủy phiếu nhập và đơn xuất theo `externalRef` (gửi lại an toàn, `EXTERNAL_REF_LOCKED` khi kho đã xử lý), tra tồn đồng bộ tăng dần; webhook kiểu outbox `inbound.received`, `outbound.shipped`, `outbound.cancelled`, `inventory.changed`, ký HMAC-SHA256, thử lại 8 lần, chống SSRF, nhật ký gửi và gửi lại; quyền `INTEGRATION_MANAGE`; màn hình Tích hợp. Lỗi mới `CODE_NOT_FOUND`, `EXTERNAL_REF_LOCKED`, `WEBHOOK_URL_INVALID`. Flyway V13 (mục 7.4.9, 8.12, 8.23, 9.2) |
 | 0.22 | 12/12/2026 | Thông báo realtime (SYS-05): STOMP tại `/ws` xác thực bằng access token, kiểm tra quyền khi nghe kênh; kênh tác vụ và cảnh báo của kho chỉ gửi sau commit; bảng `notifications` (Flyway V12) và API đọc / đánh dấu đã đọc; thông báo giao tác vụ, phiếu điều chỉnh chờ duyệt / được duyệt / bị từ chối, hàng chuyển kho đang tới, cảnh báo tồn 07:00; chuông thông báo trên web, thẻ nổi trên web và PDA, giãn polling khi có kết nối (mục 7.4.8, 8.12, 8.22, 9.8) |
 | 0.21 | 12/12/2026 | Refresh token (SYS-01): bảng `refresh_tokens` chỉ lưu mã băm; cookie `HttpOnly`; xoay vòng mỗi lần làm mới, dùng lại token cũ thì thu hồi cả phiên; thời hạn web / PDA cấu hình được; đăng xuất thu hồi phiên; web giữ access token trong bộ nhớ và tự làm mới; nút đăng xuất trên PDA. Lưu ở PostgreSQL thay vì Redis (mục 8.19, 8.13, 9.8) |

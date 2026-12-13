@@ -724,6 +724,7 @@ create table api_clients (
   key_hash char(64) not null unique,
   scopes varchar(200) not null,
   is_active boolean not null default true,
+  rate_limit_per_minute integer,
   expires_at timestamptz,
   last_used_at timestamptz,
   version bigint not null default 0,

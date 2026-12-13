@@ -44,6 +44,12 @@ public class IntegrationAdminController {
         return clients.list();
     }
 
+    /** Calls per minute for clients without a limit of their own. */
+    @GetMapping("/api-clients/defaults")
+    public java.util.Map<String, Integer> clientDefaults() {
+        return java.util.Map.of("rateLimitPerMinute", clients.defaultRateLimit());
+    }
+
     @GetMapping("/api-clients/{id}")
     public ClientView client(@PathVariable Long id) {
         return clients.get(id);

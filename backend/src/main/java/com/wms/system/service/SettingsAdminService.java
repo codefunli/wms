@@ -74,7 +74,8 @@ public class SettingsAdminService {
             new Definition(AUTH_MAX_FAILED_LOGINS, "auth", Type.NUMBER, 5, BigDecimal.ONE, new BigDecimal("20"), null, false),
             new Definition(AUTH_PASSWORD_MIN_LENGTH, "auth", Type.NUMBER, 8, new BigDecimal("6"), new BigDecimal("64"), null, false),
             new Definition(AUTH_REFRESH_TTL_HOURS, "auth", Type.NUMBER, 168, BigDecimal.ONE, new BigDecimal("2160"), null, false),
-            new Definition(AUTH_PDA_REFRESH_TTL_HOURS, "auth", Type.NUMBER, 12, BigDecimal.ONE, new BigDecimal("168"), null, false));
+            new Definition(AUTH_PDA_REFRESH_TTL_HOURS, "auth", Type.NUMBER, 12, BigDecimal.ONE, new BigDecimal("168"), null, false),
+            new Definition(INTEGRATION_RATE_LIMIT, "integration", Type.NUMBER, 600, BigDecimal.ONE, new BigDecimal("100000"), null, false));
 
     private static final Map<String, Definition> BY_KEY = new HashMap<>();
 

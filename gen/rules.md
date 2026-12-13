@@ -498,6 +498,7 @@ Giá trị chung có `warehouse_id = NULL`; dòng có `warehouse_id` ghi đè ch
 | `auth.passwordMinLength` | number | 8 | Độ dài mật khẩu tối thiểu (chỉ giá trị chung) |
 | `auth.refreshTtlHours` | number | 168 | Giữ đăng nhập trên web bao nhiêu giờ không dùng (chỉ giá trị chung) |
 | `auth.pdaRefreshTtlHours` | number | 12 | Giữ đăng nhập trên PDA (chỉ giá trị chung) |
+| `integration.rateLimitPerMinute` | number | 600 | Số lần gọi API tích hợp mỗi phút cho client không có giới hạn riêng (chỉ giá trị chung, mục 8.23) |
 
 ### 8.14. Đánh số chứng từ
 
@@ -745,6 +746,15 @@ Quy tắc:
 - Key có dạng `wms_XXXXXXXX_<32 ký tự ngẫu nhiên>`. Chỉ lưu SHA-256 của cả key; 12 ký tự đầu lưu riêng để nhận ra trên màn hình. Key đầy đủ chỉ hiện một lần khi tạo hoặc đổi key.
 - Mỗi client có một tài khoản dịch vụ `api.<mã>` (`users.is_service`). Chứng từ client tạo và nhật ký thao tác ghi tên tài khoản này. Tài khoản dịch vụ không đăng nhập bằng mật khẩu được và không hiện trong quản trị người dùng. Kho được phép là `user_warehouses` của tài khoản đó.
 - Ngừng dùng, hết hạn hoặc đổi key có hiệu lực ngay trên máy chủ đã thao tác; máy chủ khác chậm tối đa 10 giây (bộ nhớ đệm kiểm tra key).
+
+**Giới hạn tần suất gọi.** Mỗi client có một ngân sách số lần gọi mỗi phút: `api_clients.rate_limit_per_minute` nếu có, không thì cấu hình `integration.rateLimitPerMinute` (mặc định 600, tức 10 lần / giây). Giới hạn tính theo client, không theo key hay địa chỉ IP, và chỉ áp cho `/integrations/**`; người dùng trên màn hình không bị ảnh hưởng.
+
+- Cửa sổ trượt một phút, ước lượng từ hai bộ đếm theo phút: số đã dùng = số lần của phút trước × phần phút trước còn nằm trong cửa sổ + số lần của phút này. Cách này không cho dồn gấp đôi ở ranh giới hai phút như bộ đếm theo phút cố định.
+- Bộ đếm nằm trên Redis (khóa `wms:rl:<client>:<phút>`, sống 2 phút), nên mọi máy chủ dùng chung một ngân sách.
+- Lần gọi bị từ chối không bị tính, nên client thử lại đúng sau `Retry-After` sẽ qua.
+- Mọi câu trả lời kèm `X-RateLimit-Limit` và `X-RateLimit-Remaining`; bị từ chối thì 429 `RATE_LIMITED` kèm `Retry-After` (giây).
+- Redis lỗi thì cho qua và ghi log cảnh báo: tích hợp vẫn chạy thay vì mọi lần gọi đều lỗi.
+- Đổi giới hạn có hiệu lực sau tối đa 10 giây (cùng bộ nhớ đệm với key).
 
 **Nhận chứng từ.** Khóa của một chứng từ là (kho, `externalRef`) trong các chứng từ chưa hủy; hai lần đẩy cùng lúc được xếp hàng bằng khóa tư vấn (advisory lock) của PostgreSQL.
 

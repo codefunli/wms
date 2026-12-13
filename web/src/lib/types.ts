@@ -301,6 +301,7 @@ export type TransferView = {
 export type ApiClientView = {
   id: number; code: string; name: string; userId: number; keyPrefix: string; scopes: string[]; warehouseIds: number[];
   active: boolean; expiresAt?: string | null; lastUsedAt?: string | null; createdAt: string; version: number; webhooks: number;
+  rateLimitPerMinute?: number | null;
 };
 export type ApiClientWithKey = { client: ApiClientView; apiKey: string };
 export type WebhookView = {

@@ -528,6 +528,7 @@ key_prefix|varchar(16)|NN|Phần đầu của key để nhận ra trên màn hì
 key_hash|char(64)|NN UQ|SHA-256 của cả key; key gốc chỉ hiện một lần khi tạo hoặc đổi
 scopes|varchar(200)|NN|Danh sách quyền, cách nhau bằng dấu phẩy: inbound:write, outbound:write, inventory:read
 is_active|boolean|NN||default true
+rate_limit_per_minute|integer||Số lần gọi tối đa mỗi phút; để trống là theo cấu hình integration.rateLimitPerMinute
 expires_at|timestamptz||Hết hạn key, để trống là không hết hạn
 last_used_at|timestamptz||
 version|bigint|NN|@Version (optimistic lock)|default 0`);

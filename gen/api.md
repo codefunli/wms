@@ -300,7 +300,7 @@ Tin chỉ gửi sau khi giao dịch commit; giao dịch rollback thì không g�
 
 #### 7.4.9. Tích hợp
 
-Hệ thống bên ngoài gọi `/integrations/**` bằng header `X-API-Key` (mục 8.23). JWT của người dùng không gọi được các đường dẫn này (thiếu quyền `SCOPE_…`), và API key không gọi được API của màn hình. Hệ thống ngoài dùng mã nghiệp vụ, không dùng id: `warehouseCode`, `sku`, `supplierCode` / `customerCode` / `carrierCode`, `uomCode` (bỏ trống là đơn vị gốc). Kho mà client không được phép trả về như kho không tồn tại (`CODE_NOT_FOUND`).
+Hệ thống bên ngoài gọi `/integrations/**` bằng header `X-API-Key` (mục 8.23). JWT của người dùng không gọi được các đường dẫn này (thiếu quyền `SCOPE_…`), và API key không gọi được API của màn hình. Mỗi client bị giới hạn số lần gọi mỗi phút (mục 8.23): mọi câu trả lời có `X-RateLimit-Limit`, `X-RateLimit-Remaining`; vượt giới hạn thì trả 429 `RATE_LIMITED` kèm `Retry-After` (giây). Hệ thống ngoài dùng mã nghiệp vụ, không dùng id: `warehouseCode`, `sku`, `supplierCode` / `customerCode` / `carrierCode`, `uomCode` (bỏ trống là đơn vị gốc). Kho mà client không được phép trả về như kho không tồn tại (`CODE_NOT_FOUND`).
 
 | Method | Path | Mô tả | Scope | Mã CN |
 |---|---|---|---|---|
@@ -316,8 +316,9 @@ Quản trị (JWT, quyền `INTEGRATION_MANAGE`):
 
 | Method | Path | Mô tả | Mã CN |
 |---|---|---|---|
-| GET / POST | `/api-clients` | Danh sách; tạo client `{ code, name, scopes, warehouseIds, expiresAt? }` kèm tài khoản dịch vụ, trả key đầy đủ một lần duy nhất | SYS-06 |
-| PUT | `/api-clients/{id}` | Sửa tên, scope, kho, hạn | SYS-06 |
+| GET / POST | `/api-clients` | Danh sách; tạo client `{ code, name, scopes, warehouseIds, expiresAt?, rateLimitPerMinute? }` kèm tài khoản dịch vụ, trả key đầy đủ một lần duy nhất | SYS-06 |
+| PUT | `/api-clients/{id}` | Sửa tên, scope, kho, hạn, giới hạn gọi riêng (`null` là theo cấu hình chung) | SYS-06 |
+| GET | `/api-clients/defaults` | Giới hạn gọi mặc định đang áp dụng `{ rateLimitPerMinute }` | SYS-06 |
 | POST | `/api-clients/{id}/rotate-key`, `/deactivate`, `/activate` | Đổi key (key cũ hết hiệu lực ngay), ngừng / bật lại | SYS-06 |
 | GET / POST | `/webhooks?clientId=` | Danh sách kèm số lần gửi đang chờ, hết lượt thử, lần gửi được gần nhất; tạo webhook `{ clientId, url, events, description?, active }`, trả secret một lần | SYS-06 |
 | PUT / DELETE | `/webhooks/{id}` | Sửa; xóa (xóa luôn các lần gửi) | SYS-06 |

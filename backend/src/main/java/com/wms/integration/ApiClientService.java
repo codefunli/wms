@@ -9,6 +9,7 @@ import com.wms.integration.IntegrationDtos.ClientRequest;
 import com.wms.integration.IntegrationDtos.ClientView;
 import com.wms.integration.IntegrationDtos.ClientWithKey;
 import com.wms.system.service.AuditService;
+import com.wms.system.service.SettingsService;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -40,9 +41,11 @@ public class ApiClientService {
 
     private static final String ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     private static final Duration TOUCH_EVERY = Duration.ofMinutes(1);
+    private static final java.math.BigDecimal DEFAULT_RATE_LIMIT = java.math.BigDecimal.valueOf(600);
 
     /** What the API key filter needs per request; cached briefly so a key check is not a query every call. */
-    record Principal(long clientId, AuthenticatedUser user, boolean active, Instant expiresAt, Instant loadedAt) {
+    public record Principal(long clientId, AuthenticatedUser user, boolean active, Instant expiresAt, int rateLimit,
+                            Instant loadedAt) {
     }
 
     private final JdbcTemplate jdbc;
@@ -51,15 +54,18 @@ public class ApiClientService {
     private final Map<String, Principal> cache = new ConcurrentHashMap<>();
     private final Map<Long, Instant> touched = new ConcurrentHashMap<>();
 
-    public ApiClientService(JdbcTemplate jdbc, AuditService audit) {
+    private final SettingsService settings;
+
+    public ApiClientService(JdbcTemplate jdbc, AuditService audit, SettingsService settings) {
         this.jdbc = jdbc;
         this.audit = audit;
+        this.settings = settings;
     }
 
     // ---- authentication ----
 
     /** The principal of a valid, active, unexpired key; empty otherwise. */
-    public Optional<AuthenticatedUser> authenticate(String rawKey) {
+    public Optional<Principal> authenticate(String rawKey) {
         if (rawKey == null || rawKey.length() < 20 || rawKey.length() > 100) {
             return Optional.empty();
         }
@@ -78,12 +84,12 @@ public class ApiClientService {
             return Optional.empty();
         }
         touch(p.clientId(), now);
-        return Optional.of(p.user());
+        return Optional.of(p);
     }
 
     private Principal load(String hash, Instant now) {
         List<Principal> rows = jdbc.query("""
-                select c.id, c.code, c.scopes, c.is_active and u.status = 'ACTIVE', c.expires_at, u.id
+                select c.id, c.code, c.scopes, c.is_active and u.status = 'ACTIVE', c.expires_at, u.id, c.rate_limit_per_minute
                 from api_clients c join users u on u.id = c.user_id where c.key_hash = ?""", (rs, i) -> {
             long userId = rs.getLong(6);
             Set<String> scopes = Arrays.stream(rs.getString(3).split(",")).map(s -> "SCOPE_" + s.trim())
@@ -91,10 +97,17 @@ public class ApiClientService {
             Set<Long> warehouses = Set.copyOf(jdbc.queryForList(
                     "select warehouse_id from user_warehouses where user_id = ?", Long.class, userId));
             Timestamp exp = rs.getTimestamp(5);
+            int own = rs.getInt(7);
+            int limit = rs.wasNull() ? defaultRateLimit() : own;
             return new Principal(rs.getLong(1), new AuthenticatedUser(userId, "api." + rs.getString(2).toLowerCase(Locale.ROOT),
-                    scopes, warehouses, false), rs.getBoolean(4), exp == null ? null : exp.toInstant(), now);
+                    scopes, warehouses, false), rs.getBoolean(4), exp == null ? null : exp.toInstant(), limit, now);
         }, hash);
         return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    /** Calls per minute for clients without a limit of their own (setting integration.rateLimitPerMinute). */
+    public int defaultRateLimit() {
+        return settings.number(SettingsService.INTEGRATION_RATE_LIMIT, null, DEFAULT_RATE_LIMIT).intValue();
     }
 
     private void touch(long clientId, Instant now) {
@@ -136,9 +149,9 @@ public class ApiClientService {
         setWarehouses(userId, req.warehouseIds());
         String key = newKey();
         Long id = jdbc.queryForObject("""
-                insert into api_clients (code, name, user_id, key_prefix, key_hash, scopes, expires_at, created_by)
-                values (?, ?, ?, ?, ?, ?, ?, ?) returning id""", Long.class, code, req.name().trim(), userId,
-                prefix(key), sha256(key), scopes, ts(req.expiresAt()), CurrentUser.idOrNull());
+                insert into api_clients (code, name, user_id, key_prefix, key_hash, scopes, expires_at, rate_limit_per_minute, created_by)
+                values (?, ?, ?, ?, ?, ?, ?, ?, ?) returning id""", Long.class, code, req.name().trim(), userId,
+                prefix(key), sha256(key), scopes, ts(req.expiresAt()), req.rateLimitPerMinute(), CurrentUser.idOrNull());
         ClientView v = view(id);
         audit.log("CREATE", "API_CLIENT", id, null, v);
         return new ClientWithKey(v, key);
@@ -149,9 +162,9 @@ public class ApiClientService {
         ClientView before = locked(id, req.version());
         checkWarehouses(req.warehouseIds());
         jdbc.update("""
-                update api_clients set name = ?, scopes = ?, expires_at = ?, version = version + 1, updated_at = now(),
-                updated_by = ? where id = ?""", req.name().trim(), scopes(req.scopes()), ts(req.expiresAt()),
-                CurrentUser.idOrNull(), id);
+                update api_clients set name = ?, scopes = ?, expires_at = ?, rate_limit_per_minute = ?, version = version + 1,
+                updated_at = now(), updated_by = ? where id = ?""", req.name().trim(), scopes(req.scopes()),
+                ts(req.expiresAt()), req.rateLimitPerMinute(), CurrentUser.idOrNull(), id);
         jdbc.update("update users set full_name = ?, updated_at = now() where id = ?", req.name().trim(), before.userId());
         setWarehouses(before.userId(), req.warehouseIds());
         cache.clear();
@@ -195,12 +208,12 @@ public class ApiClientService {
     private ClientView view(Long id) {
         List<ClientView> rows = jdbc.query("""
                 select c.id, c.code, c.name, c.user_id, c.key_prefix, c.scopes, c.is_active, c.expires_at, c.last_used_at,
-                       c.created_at, c.version, (select count(*) from webhooks w where w.client_id = c.id)
+                       c.created_at, c.version, (select count(*) from webhooks w where w.client_id = c.id), c.rate_limit_per_minute
                 from api_clients c where c.id = ?""", (rs, i) -> new ClientView(rs.getLong(1), rs.getString(2),
                 rs.getString(3), rs.getLong(4), rs.getString(5), List.of(rs.getString(6).split(",")), jdbc.queryForList(
                         "select warehouse_id from user_warehouses where user_id = ? order by warehouse_id", Long.class,
                         rs.getLong(4)), rs.getBoolean(7), instant(rs.getTimestamp(8)), instant(rs.getTimestamp(9)),
-                instant(rs.getTimestamp(10)), rs.getLong(11), rs.getInt(12)), id);
+                instant(rs.getTimestamp(10)), rs.getLong(11), rs.getInt(12), (Integer) rs.getObject(13)), id);
         if (rows.isEmpty()) {
             throw ApiException.notFound("apiClient", id);
         }

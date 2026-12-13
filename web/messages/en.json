@@ -813,7 +813,9 @@
       "count": "Stock counts",
       "abc": "ABC classification",
       "alert": "Stock alerts",
-      "auth": "Login and passwords"
+      "auth": "Login and passwords",
+      "integration": "Integration",
+      "replenish": "Replenishment"
     },
     "modules": {
       "masterdata": "Master data",
@@ -1106,6 +1108,13 @@
     "verifyText": "Every delivery carries an X-WMS-Signature header. The receiver computes HMAC-SHA256 of the timestamp, a dot and the raw body with the secret and compares it with v1; it rejects timestamps more than 5 minutes off. An event may arrive more than once: drop repeats by X-WMS-Event-Id.",
     "copy": "Copy",
     "copied": "Copied",
-    "done": "Done"
+    "done": "Done",
+    "rateLimit": "Rate limit",
+    "perMinute": "{n}/min",
+    "perMinuteDefault": "{n}/min (default)",
+    "defaultLimit": "Default",
+    "rateLimitField": "Calls per minute",
+    "rateLimitPlaceholder": "Empty: use the global setting",
+    "rateLimitHint": "Above the limit the API answers 429 with a Retry-After header. The global default is under Settings → Integration."
   }
 }

@@ -3,6 +3,8 @@ package com.wms;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -10,6 +12,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import com.wms.common.tx.TxRetry;
+import com.wms.integration.RateLimiter;
 import com.wms.integration.WebhookDispatcher;
 import com.wms.inventory.domain.StockStatus;
 import com.wms.inventory.domain.TxnType;
@@ -66,6 +69,8 @@ class IntegrationApiTest {
     long product;
     long bin;
     HttpServer server;
+    @Autowired
+    RateLimiter rateLimiter;
     final List<Received> received = new CopyOnWriteArrayList<>();
     final AtomicInteger answer = new AtomicInteger(200);
 
@@ -210,6 +215,39 @@ class IntegrationApiTest {
         dispatcher.dispatchDue();
         assertThat(received).hasSize(4);
         assertThat(body(call(admin, get("/api/v1/webhooks/" + hookId), null)).get("pending").asLong()).isZero();
+    }
+
+    @Test
+    void requestsAboveTheClientLimitAreRefusedUntilTheWindowSlides() throws Exception {
+        long version = body(call(admin, get("/api/v1/api-clients/" + clientId), null)).get("version").asLong();
+        call(admin, put("/api/v1/api-clients/" + clientId), Map.of("code", "ERP" + data.tag.replace("_", ""), "name", "ERP thử",
+                "scopes", List.of("inventory:read"), "warehouseIds", List.of(wh), "rateLimitPerMinute", 3, "version", version))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.rateLimitPerMinute").value(3));
+        ((RateLimiter.Memory) rateLimiter).clear();
+        for (int i = 0; i < 3; i++) {
+            key(get("/api/v1/integrations/inventory").param("warehouseCode", whCode)).andExpect(status().isOk())
+                    .andExpect(header().string("X-RateLimit-Limit", "3"))
+                    .andExpect(header().string("X-RateLimit-Remaining", String.valueOf(2 - i)));
+        }
+        key(get("/api/v1/integrations/inventory").param("warehouseCode", whCode))
+                .andExpect(status().isTooManyRequests()).andExpect(jsonPath("$.code").value("RATE_LIMITED"))
+                .andExpect(header().exists("Retry-After"));
+        // Refused calls are not counted, and the user API is never limited by a client's budget
+        call(admin, get("/api/v1/api-clients/" + clientId), null).andExpect(status().isOk());
+
+        // The window slides: a minute later only part of the previous minute still counts
+        RateLimiter.Memory m = new RateLimiter.Memory();
+        java.time.Instant t0 = java.time.Instant.parse("2026-01-01T00:00:00Z");
+        for (int i = 0; i < 4; i++) {
+            m.acquire(1, 4, t0.plusSeconds(50));
+        }
+        assertThat(m.acquire(1, 4, t0.plusSeconds(55)).allowed()).isFalse();
+        // At 0:01:30 the 4 calls of minute 0 weigh 2, so 2 more fit
+        assertThat(m.acquire(1, 4, t0.plusSeconds(90)).allowed()).isTrue();
+        assertThat(m.acquire(1, 4, t0.plusSeconds(90)).allowed()).isTrue();
+        RateLimiter.Decision refused = m.acquire(1, 4, t0.plusSeconds(90));
+        assertThat(refused.allowed()).isFalse();
+        assertThat(refused.retryAfterSeconds()).isBetween(1L, 30L);
     }
 
     @Test

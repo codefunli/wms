@@ -1,6 +1,8 @@
 package com.wms.integration;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
@@ -29,12 +31,13 @@ public final class IntegrationDtos {
                                 @NotEmpty List<String> scopes,
                                 @NotEmpty List<Long> warehouseIds,
                                 Instant expiresAt,
+                                @Min(1) @Max(100000) Integer rateLimitPerMinute,
                                 Long version) {
     }
 
     public record ClientView(Long id, String code, String name, Long userId, String keyPrefix, List<String> scopes,
                              List<Long> warehouseIds, boolean active, Instant expiresAt, Instant lastUsedAt,
-                             Instant createdAt, Long version, int webhooks) {
+                             Instant createdAt, Long version, int webhooks, Integer rateLimitPerMinute) {
     }
 
     /** The only answer that carries the whole key: it is not stored and cannot be shown again. */

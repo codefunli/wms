@@ -104,7 +104,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </tr>
 </thead><tbody><tr>
 <td><strong>Phiên bản</strong></td>
-<td>0.23</td>
+<td>0.24</td>
 </tr>
 <tr>
 <td><strong>Cập nhật</strong></td>
@@ -2374,7 +2374,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </tr>
 </tbody></table></div>
 <h4 id="749-tich-hop">7.4.9. Tích hợp</h4>
-<p>Hệ thống bên ngoài gọi <code>/integrations/**</code> bằng header <code>X-API-Key</code> (mục 8.23). JWT của người dùng không gọi được các đường dẫn này (thiếu quyền <code>SCOPE_…</code>), và API key không gọi được API của màn hình. Hệ thống ngoài dùng mã nghiệp vụ, không dùng id: <code>warehouseCode</code>, <code>sku</code>, <code>supplierCode</code> / <code>customerCode</code> / <code>carrierCode</code>, <code>uomCode</code> (bỏ trống là đơn vị gốc). Kho mà client không được phép trả về như kho không tồn tại (<code>CODE_NOT_FOUND</code>).</p>
+<p>Hệ thống bên ngoài gọi <code>/integrations/**</code> bằng header <code>X-API-Key</code> (mục 8.23). JWT của người dùng không gọi được các đường dẫn này (thiếu quyền <code>SCOPE_…</code>), và API key không gọi được API của màn hình. Mỗi client bị giới hạn số lần gọi mỗi phút (mục 8.23): mọi câu trả lời có <code>X-RateLimit-Limit</code>, <code>X-RateLimit-Remaining</code>; vượt giới hạn thì trả 429 <code>RATE_LIMITED</code> kèm <code>Retry-After</code> (giây). Hệ thống ngoài dùng mã nghiệp vụ, không dùng id: <code>warehouseCode</code>, <code>sku</code>, <code>supplierCode</code> / <code>customerCode</code> / <code>carrierCode</code>, <code>uomCode</code> (bỏ trống là đơn vị gốc). Kho mà client không được phép trả về như kho không tồn tại (<code>CODE_NOT_FOUND</code>).</p>
 <div class="tw"><table class="stack"><thead><tr>
 <th>Method</th>
 <th>Path</th>
@@ -2442,13 +2442,19 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </thead><tbody><tr>
 <td>GET / POST</td>
 <td><code>/api-clients</code></td>
-<td>Danh sách; tạo client <code>{ code, name, scopes, warehouseIds, expiresAt? }</code> kèm tài khoản dịch vụ, trả key đầy đủ một lần duy nhất</td>
+<td>Danh sách; tạo client <code>{ code, name, scopes, warehouseIds, expiresAt?, rateLimitPerMinute? }</code> kèm tài khoản dịch vụ, trả key đầy đủ một lần duy nhất</td>
 <td>SYS-06</td>
 </tr>
 <tr>
 <td>PUT</td>
 <td><code>/api-clients/{id}</code></td>
-<td>Sửa tên, scope, kho, hạn</td>
+<td>Sửa tên, scope, kho, hạn, giới hạn gọi riêng (<code>null</code> là theo cấu hình chung)</td>
+<td>SYS-06</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/api-clients/defaults</code></td>
+<td>Giới hạn gọi mặc định đang áp dụng <code>{ rateLimitPerMinute }</code></td>
 <td>SYS-06</td>
 </tr>
 <tr>
@@ -3844,6 +3850,12 @@ HAVING b.qty_reserved &lt;&gt; COALESCE(SUM(r.qty), 0);</code></pre>
 <td>12</td>
 <td>Giữ đăng nhập trên PDA (chỉ giá trị chung)</td>
 </tr>
+<tr>
+<td><code>integration.rateLimitPerMinute</code></td>
+<td>number</td>
+<td>600</td>
+<td>Số lần gọi API tích hợp mỗi phút cho client không có giới hạn riêng (chỉ giá trị chung, mục 8.23)</td>
+</tr>
 </tbody></table></div>
 <h3 id="814-danh-so-chung-tu">8.14. Đánh số chứng từ</h3>
 <p>Dùng bảng <code>document_sequences</code> thay vì Redis, để không mất số khi Redis khởi động lại và để số chứng từ nằm trong cùng transaction với chứng từ.</p>
@@ -4255,6 +4267,15 @@ RETURNING last_value;</code></pre>
 <li>Mỗi client có một tài khoản dịch vụ <code>api.&lt;mã&gt;</code> (<code>users.is_service</code>). Chứng từ client tạo và nhật ký thao tác ghi tên tài khoản này. Tài khoản dịch vụ không đăng nhập bằng mật khẩu được và không hiện trong quản trị người dùng. Kho được phép là <code>user_warehouses</code> của tài khoản đó.</li>
 <li>Ngừng dùng, hết hạn hoặc đổi key có hiệu lực ngay trên máy chủ đã thao tác; máy chủ khác chậm tối đa 10 giây (bộ nhớ đệm kiểm tra key).</li>
 </ul>
+<p><strong>Giới hạn tần suất gọi.</strong> Mỗi client có một ngân sách số lần gọi mỗi phút: <code>api_clients.rate_limit_per_minute</code> nếu có, không thì cấu hình <code>integration.rateLimitPerMinute</code> (mặc định 600, tức 10 lần / giây). Giới hạn tính theo client, không theo key hay địa chỉ IP, và chỉ áp cho <code>/integrations/**</code>; người dùng trên màn hình không bị ảnh hưởng.</p>
+<ul>
+<li>Cửa sổ trượt một phút, ước lượng từ hai bộ đếm theo phút: số đã dùng = số lần của phút trước × phần phút trước còn nằm trong cửa sổ + số lần của phút này. Cách này không cho dồn gấp đôi ở ranh giới hai phút như bộ đếm theo phút cố định.</li>
+<li>Bộ đếm nằm trên Redis (khóa <code>wms:rl:&lt;client&gt;:&lt;phút&gt;</code>, sống 2 phút), nên mọi máy chủ dùng chung một ngân sách.</li>
+<li>Lần gọi bị từ chối không bị tính, nên client thử lại đúng sau <code>Retry-After</code> sẽ qua.</li>
+<li>Mọi câu trả lời kèm <code>X-RateLimit-Limit</code> và <code>X-RateLimit-Remaining</code>; bị từ chối thì 429 <code>RATE_LIMITED</code> kèm <code>Retry-After</code> (giây).</li>
+<li>Redis lỗi thì cho qua và ghi log cảnh báo: tích hợp vẫn chạy thay vì mọi lần gọi đều lỗi.</li>
+<li>Đổi giới hạn có hiệu lực sau tối đa 10 giây (cùng bộ nhớ đệm với key).</li>
+</ul>
 <p><strong>Nhận chứng từ.</strong> Khóa của một chứng từ là (kho, <code>externalRef</code>) trong các chứng từ chưa hủy; hai lần đẩy cùng lúc được xếp hàng bằng khóa tư vấn (advisory lock) của PostgreSQL.</p>
 <div class="tw"><table class="stack"><thead><tr>
 <th>Tình huống</th>
@@ -4536,7 +4557,7 @@ RETURNING last_value;</code></pre>
 </tr>
 <tr>
 <td><code>/system/integrations</code></td>
-<td>Tích hợp, 2 tab. API client: mã, tên, phần đầu key, scope, kho, dùng lần cuối; thêm / sửa, đổi key, ngừng dùng; key mới hiện một lần kèm nút sao chép. Webhook: địa chỉ, sự kiện, tình trạng gửi (lần gửi được gần nhất, số đang chờ, số hết lượt thử); gửi thử, đổi secret, xóa; nhật ký gửi lọc theo trạng thái, bấm dòng để xem nội dung, gửi lại; hướng dẫn kiểm tra chữ ký</td>
+<td>Tích hợp, 2 tab. API client: mã, tên, phần đầu key, scope, kho, giới hạn gọi mỗi phút (riêng hoặc mặc định), dùng lần cuối; thêm / sửa, đổi key, ngừng dùng; key mới hiện một lần kèm nút sao chép. Webhook: địa chỉ, sự kiện, tình trạng gửi (lần gửi được gần nhất, số đang chờ, số hết lượt thử); gửi thử, đổi secret, xóa; nhật ký gửi lọc theo trạng thái, bấm dòng để xem nội dung, gửi lại; hướng dẫn kiểm tra chữ ký</td>
 <td><code>INTEGRATION_MANAGE</code></td>
 <td><code>/api-clients</code>, <code>/webhooks</code>, <code>/webhook-deliveries</code></td>
 <td>SYS-06</td>
@@ -4942,7 +4963,7 @@ RETURNING last_value;</code></pre>
 <tr>
 <td>2</td>
 <td><del>API key tích hợp</del></td>
-<td><strong>Đã xong</strong>: refresh token ở 0.21 (mục 8.19); <code>api_clients</code>, <code>webhooks</code>, <code>webhook_deliveries</code> ở 0.23 (mục 8.23). Còn giới hạn tần suất gọi cho mỗi client (rate limit), chưa làm</td>
+<td><strong>Đã xong</strong>: refresh token ở 0.21 (mục 8.19); <code>api_clients</code>, <code>webhooks</code>, <code>webhook_deliveries</code> ở 0.23; giới hạn tần suất gọi cho mỗi client ở 0.24 (mục 8.23)</td>
 </tr>
 <tr>
 <td>3</td>
@@ -5090,6 +5111,11 @@ RETURNING last_value;</code></pre>
 <td>0.20</td>
 <td>12/12/2026</td>
 <td>Chuyển kho (INV-04): bảng <code>transfer_orders</code>, <code>transfer_order_lines</code>; xác nhận sinh đơn xuất <code>TRANSFER</code>, giao sinh phiếu nhập <code>TRANSFER</code> theo lô thực xuất; trạng thái đang vận chuyển, hao hụt khi đóng phiếu nhập thiếu; hủy theo đơn xuất; phiếu nhập chuyển kho không hủy được; nhận hàng tự lấy lô khi phiếu nhập chỉ báo một lô. Tiền tố <code>CK</code> (mục 8.14, 8.21, 7.4.4, 9.2)</td>
+</tr>
+<tr>
+<td>0.24</td>
+<td>13/12/2026</td>
+<td>Giới hạn tần suất gọi API tích hợp cho mỗi client: cửa sổ trượt một phút đếm trên Redis, giới hạn riêng <code>api_clients.rate_limit_per_minute</code> hoặc cấu hình <code>integration.rateLimitPerMinute</code> (mặc định 600); header <code>X-RateLimit-*</code>, 429 <code>RATE_LIMITED</code> kèm <code>Retry-After</code>. Flyway V14 (mục 7.4.9, 8.12, 8.23)</td>
 </tr>
 <tr>
 <td>0.23</td>
@@ -5531,6 +5557,7 @@ key_prefix|varchar(16)|NN|Phần đầu của key để nhận ra trên màn hì
 key_hash|char(64)|NN UQ|SHA-256 của cả key; key gốc chỉ hiện một lần khi tạo hoặc đổi
 scopes|varchar(200)|NN|Danh sách quyền, cách nhau bằng dấu phẩy: inbound:write, outbound:write, inventory:read
 is_active|boolean|NN||default true
+rate_limit_per_minute|integer||Số lần gọi tối đa mỗi phút; để trống là theo cấu hình integration.rateLimitPerMinute
 expires_at|timestamptz||Hết hạn key, để trống là không hết hạn
 last_used_at|timestamptz||
 version|bigint|NN|@Version (optimistic lock)|default 0`);
@@ -5618,7 +5645,7 @@ for(const x of T)for(const c of x.c){const d=fkOf(c);if(!d||d===x.n)continue;con
 const nFk=T.reduce((a,x)=>a+x.c.filter(c=>fkOf(c)).length,0);
 const esc=s=>String(s).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const aid=n=>'t-'+n.replace(/_/g,'-');
-document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.23</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>170</b>dòng endpoint</span>`;
+document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.24</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>171</b>dòng endpoint</span>`;
 
 /* ---------- diagram ---------- */
 const CW=240,BW=190,BH=30,GAP=12,X0=20,Y0=58;const pos={};

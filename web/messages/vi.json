@@ -813,7 +813,9 @@
       "count": "Kiểm kê",
       "abc": "Phân loại ABC",
       "alert": "Cảnh báo tồn",
-      "auth": "Đăng nhập và mật khẩu"
+      "auth": "Đăng nhập và mật khẩu",
+      "integration": "Tích hợp",
+      "replenish": "Bổ sung hàng"
     },
     "modules": {
       "masterdata": "Dữ liệu gốc",
@@ -1106,6 +1108,13 @@
     "verifyText": "Mỗi lần gửi kèm header X-WMS-Signature. Bên nhận tính HMAC-SHA256 của chuỗi gồm thời gian, dấu chấm và nội dung gốc bằng secret, so với v1; từ chối nếu thời gian lệch quá 5 phút. Một sự kiện có thể đến nhiều lần: bỏ trùng theo X-WMS-Event-Id.",
     "copy": "Sao chép",
     "copied": "Đã sao chép",
-    "done": "Xong"
+    "done": "Xong",
+    "rateLimit": "Giới hạn gọi",
+    "perMinute": "{n}/phút",
+    "perMinuteDefault": "{n}/phút (mặc định)",
+    "defaultLimit": "Mặc định",
+    "rateLimitField": "Giới hạn số lần gọi mỗi phút",
+    "rateLimitPlaceholder": "Để trống: theo cấu hình chung",
+    "rateLimitHint": "Vượt giới hạn thì API trả 429 kèm header Retry-After. Mức chung đặt ở Cấu hình → Tích hợp."
   }
 }
