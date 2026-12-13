@@ -328,17 +328,16 @@ create table cycle_count_lines (
 create index ix_cycle_count_lines_cycle_count_id on cycle_count_lines (cycle_count_id);
 create index ix_cycle_count_lines_location_id on cycle_count_lines (location_id);
 
--- Stock adjustment headers (require approval)
-create table stock_adjustments (
+-- Expected receipts (ASN / PO)
+create table inbound_orders (
   id bigint generated always as identity primary key,
-  adj_no varchar(30) not null unique,
+  order_no varchar(30) not null unique,
   warehouse_id bigint not null references warehouses(id),
-  reason_code varchar(30) not null,
-  cycle_count_id bigint references cycle_counts(id),
+  supplier_id bigint references partners(id),
+  order_type varchar(20) not null default 'PURCHASE',
+  external_ref varchar(64),
+  expected_date date,
   status varchar(20) not null default 'DRAFT',
-  approved_by bigint references users(id),
-  approved_at timestamptz,
-  reject_reason varchar(255),
   note text,
   version bigint not null default 0,
   created_at timestamptz not null default now(),
@@ -346,24 +345,95 @@ create table stock_adjustments (
   updated_at timestamptz,
   updated_by bigint
 );
+create index ix_inbound_orders_status_expected_date on inbound_orders (status, expected_date);
 
--- Stock adjustment lines
-create table stock_adjustment_lines (
+-- Physical receiving sessions
+create table receipts (
   id bigint generated always as identity primary key,
-  adjustment_id bigint not null references stock_adjustments(id),
-  location_id bigint not null references locations(id),
-  product_id bigint not null references products(id),
-  lot_id bigint references lots(id),
-  status varchar(20) not null default 'AVAILABLE',
-  qty_before numeric(18,3) not null,
-  qty_after numeric(18,3) not null,
-  qty_diff numeric(18,3) not null,
+  receipt_no varchar(30) not null unique,
+  inbound_order_id bigint not null references inbound_orders(id),
+  warehouse_id bigint not null references warehouses(id),
+  dock_location_id bigint references locations(id),
+  status varchar(20) not null default 'IN_PROGRESS',
+  received_by bigint references users(id),
+  received_at timestamptz,
   created_at timestamptz not null default now(),
   created_by bigint,
   updated_at timestamptz,
   updated_by bigint
 );
-create index ix_stock_adjustment_lines_adjustment_id on stock_adjustment_lines (adjustment_id);
+create index ix_receipts_inbound_order_id on receipts (inbound_order_id);
+
+-- Expected receipt lines
+create table inbound_order_lines (
+  id bigint generated always as identity primary key,
+  inbound_order_id bigint not null references inbound_orders(id),
+  line_no integer not null,
+  product_id bigint not null references products(id),
+  uom_id bigint not null references uoms(id),
+  expected_qty numeric(18,3) not null,
+  received_qty numeric(18,3) not null default 0,
+  lot_no varchar(64),
+  expiry_date date,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint,
+  constraint uq_inbound_order_lines_inbound_order_line_no unique (inbound_order_id, line_no)
+);
+
+-- lpns
+create table lpns (
+  id bigint generated always as identity primary key,
+  lpn_no varchar(30) not null unique,
+  warehouse_id bigint not null references warehouses(id),
+  location_id bigint references locations(id),
+  status varchar(20) not null,
+  version bigint not null default 0,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_lpns_warehouse_id_status on lpns (warehouse_id, status);
+create index ix_lpns_location_id on lpns (location_id);
+
+-- Scanned received goods with QC result
+create table receipt_lines (
+  id bigint generated always as identity primary key,
+  receipt_id bigint not null references receipts(id),
+  inbound_order_line_id bigint not null references inbound_order_lines(id),
+  product_id bigint not null references products(id),
+  lot_id bigint references lots(id),
+  location_id bigint not null references locations(id),
+  qty numeric(18,3) not null check (qty > 0),
+  damaged_qty numeric(18,3) not null default 0,
+  qc_status varchar(20) not null default 'PENDING',
+  lpn_id bigint references lpns(id),
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_receipt_lines_receipt_id on receipt_lines (receipt_id);
+create index ix_receipt_lines_lpn_id on receipt_lines (lpn_id);
+
+-- Shipments handed to carriers
+create table shipments (
+  id bigint generated always as identity primary key,
+  shipment_no varchar(30) not null unique,
+  warehouse_id bigint not null references warehouses(id),
+  carrier_id bigint references partners(id),
+  tracking_no varchar(100),
+  status varchar(20) not null default 'PACKING',
+  shipped_by bigint references users(id),
+  shipped_at timestamptz,
+  version bigint not null default 0,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
 
 -- Pick waves
 create table waves (
@@ -406,165 +476,6 @@ create table outbound_orders (
 );
 create index ix_outbound_orders_status_required_date on outbound_orders (status, required_date);
 create index ix_outbound_orders_wave_id on outbound_orders (wave_id);
-
--- Expected receipts (ASN / PO)
-create table inbound_orders (
-  id bigint generated always as identity primary key,
-  order_no varchar(30) not null unique,
-  warehouse_id bigint not null references warehouses(id),
-  supplier_id bigint references partners(id),
-  order_type varchar(20) not null default 'PURCHASE',
-  external_ref varchar(64),
-  expected_date date,
-  status varchar(20) not null default 'DRAFT',
-  note text,
-  version bigint not null default 0,
-  created_at timestamptz not null default now(),
-  created_by bigint,
-  updated_at timestamptz,
-  updated_by bigint
-);
-create index ix_inbound_orders_status_expected_date on inbound_orders (status, expected_date);
-
--- Warehouse transfers between two warehouses
-create table transfer_orders (
-  id bigint generated always as identity primary key,
-  transfer_no varchar(30) not null unique,
-  from_warehouse_id bigint not null references warehouses(id),
-  to_warehouse_id bigint not null references warehouses(id),
-  outbound_order_id bigint references outbound_orders(id),
-  inbound_order_id bigint references inbound_orders(id),
-  status varchar(20) not null default 'DRAFT',
-  required_date date,
-  shipped_at timestamptz,
-  received_at timestamptz,
-  note text,
-  version bigint not null default 0,
-  created_at timestamptz not null default now(),
-  created_by bigint,
-  updated_at timestamptz,
-  updated_by bigint
-);
-create index ix_transfer_orders_from_warehouse_id_status on transfer_orders (from_warehouse_id, status);
-create index ix_transfer_orders_to_warehouse_id_status on transfer_orders (to_warehouse_id, status);
-
--- Warehouse transfer lines
-create table transfer_order_lines (
-  id bigint generated always as identity primary key,
-  transfer_order_id bigint not null references transfer_orders(id),
-  line_no integer not null,
-  product_id bigint not null references products(id),
-  uom_id bigint not null references uoms(id),
-  qty numeric(18,3) not null check (qty > 0),
-  created_at timestamptz not null default now(),
-  created_by bigint,
-  updated_at timestamptz,
-  updated_by bigint,
-  constraint uq_transfer_order_lines_transfer_order_line_no unique (transfer_order_id, line_no)
-);
-
--- lpns
-create table lpns (
-  id bigint generated always as identity primary key,
-  lpn_no varchar(30) not null unique,
-  warehouse_id bigint not null references warehouses(id),
-  location_id bigint references locations(id),
-  status varchar(20) not null,
-  version bigint not null default 0,
-  created_at timestamptz not null default now(),
-  created_by bigint,
-  updated_at timestamptz,
-  updated_by bigint
-);
-create index ix_lpns_warehouse_id_status on lpns (warehouse_id, status);
-create index ix_lpns_location_id on lpns (location_id);
-
--- lpn_contents
-create table lpn_contents (
-  id bigint generated always as identity primary key,
-  lpn_id bigint not null references lpns(id),
-  product_id bigint not null references products(id),
-  lot_id bigint references lots(id),
-  qty numeric(18,3) not null check (qty > 0),
-  created_at timestamptz not null default now(),
-  created_by bigint,
-  updated_at timestamptz,
-  updated_by bigint,
-  constraint uq_lpn_contents_lpn_product_lot unique (lpn_id, product_id, lot_id)
-);
-create index ix_lpn_contents_product_id on lpn_contents (product_id);
-
--- Physical receiving sessions
-create table receipts (
-  id bigint generated always as identity primary key,
-  receipt_no varchar(30) not null unique,
-  inbound_order_id bigint not null references inbound_orders(id),
-  warehouse_id bigint not null references warehouses(id),
-  dock_location_id bigint references locations(id),
-  status varchar(20) not null default 'IN_PROGRESS',
-  received_by bigint references users(id),
-  received_at timestamptz,
-  created_at timestamptz not null default now(),
-  created_by bigint,
-  updated_at timestamptz,
-  updated_by bigint
-);
-create index ix_receipts_inbound_order_id on receipts (inbound_order_id);
-
--- Expected receipt lines
-create table inbound_order_lines (
-  id bigint generated always as identity primary key,
-  inbound_order_id bigint not null references inbound_orders(id),
-  line_no integer not null,
-  product_id bigint not null references products(id),
-  uom_id bigint not null references uoms(id),
-  expected_qty numeric(18,3) not null,
-  received_qty numeric(18,3) not null default 0,
-  lot_no varchar(64),
-  expiry_date date,
-  created_at timestamptz not null default now(),
-  created_by bigint,
-  updated_at timestamptz,
-  updated_by bigint,
-  constraint uq_inbound_order_lines_inbound_order_line_no unique (inbound_order_id, line_no)
-);
-
--- Scanned received goods with QC result
-create table receipt_lines (
-  id bigint generated always as identity primary key,
-  receipt_id bigint not null references receipts(id),
-  inbound_order_line_id bigint not null references inbound_order_lines(id),
-  product_id bigint not null references products(id),
-  lot_id bigint references lots(id),
-  location_id bigint not null references locations(id),
-  qty numeric(18,3) not null check (qty > 0),
-  damaged_qty numeric(18,3) not null default 0,
-  qc_status varchar(20) not null default 'PENDING',
-  lpn_id bigint references lpns(id),
-  created_at timestamptz not null default now(),
-  created_by bigint,
-  updated_at timestamptz,
-  updated_by bigint
-);
-create index ix_receipt_lines_receipt_id on receipt_lines (receipt_id);
-create index ix_receipt_lines_lpn_id on receipt_lines (lpn_id);
-
--- Shipments handed to carriers
-create table shipments (
-  id bigint generated always as identity primary key,
-  shipment_no varchar(30) not null unique,
-  warehouse_id bigint not null references warehouses(id),
-  carrier_id bigint references partners(id),
-  tracking_no varchar(100),
-  status varchar(20) not null default 'PACKING',
-  shipped_by bigint references users(id),
-  shipped_at timestamptz,
-  version bigint not null default 0,
-  created_at timestamptz not null default now(),
-  created_by bigint,
-  updated_at timestamptz,
-  updated_by bigint
-);
 
 -- Packed cartons
 create table packages (
@@ -743,6 +654,135 @@ create index ix_serial_numbers_outbound_order_line_id on serial_numbers (outboun
 create index ix_serial_numbers_package_id on serial_numbers (package_id);
 create index ix_serial_numbers_receipt_line_id on serial_numbers (receipt_line_id);
 create index ix_serial_numbers_return_order_line_id on serial_numbers (return_order_line_id);
+
+-- cycle_count_serials
+create table cycle_count_serials (
+  id bigint generated always as identity primary key,
+  cycle_count_id bigint not null references cycle_counts(id),
+  line_id bigint not null references cycle_count_lines(id),
+  product_id bigint not null references products(id),
+  serial_no varchar(64) not null,
+  serial_id bigint references serial_numbers(id),
+  found_status varchar(20),
+  found_warehouse_id bigint references warehouses(id),
+  lpn_id bigint references lpns(id),
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint,
+  constraint uq_cycle_count_serials_cycle_count_product_serial_no unique (cycle_count_id, product_id, serial_no)
+);
+create index ix_cycle_count_serials_line_id on cycle_count_serials (line_id);
+
+-- cycle_count_lpns
+create table cycle_count_lpns (
+  id bigint generated always as identity primary key,
+  cycle_count_id bigint not null references cycle_counts(id),
+  location_id bigint not null references locations(id),
+  lpn_id bigint not null references lpns(id),
+  book_location_id bigint references locations(id),
+  book_status varchar(20) not null,
+  intact boolean not null,
+  matches boolean not null,
+  book_contents jsonb not null,
+  counted jsonb not null,
+  counted_by bigint references users(id),
+  counted_at timestamptz not null,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint,
+  constraint uq_cycle_count_lpns_cycle_count_lpn unique (cycle_count_id, lpn_id)
+);
+
+-- Stock adjustment headers (require approval)
+create table stock_adjustments (
+  id bigint generated always as identity primary key,
+  adj_no varchar(30) not null unique,
+  warehouse_id bigint not null references warehouses(id),
+  reason_code varchar(30) not null,
+  cycle_count_id bigint references cycle_counts(id),
+  status varchar(20) not null default 'DRAFT',
+  approved_by bigint references users(id),
+  approved_at timestamptz,
+  reject_reason varchar(255),
+  note text,
+  version bigint not null default 0,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+
+-- Stock adjustment lines
+create table stock_adjustment_lines (
+  id bigint generated always as identity primary key,
+  adjustment_id bigint not null references stock_adjustments(id),
+  location_id bigint not null references locations(id),
+  product_id bigint not null references products(id),
+  lot_id bigint references lots(id),
+  status varchar(20) not null default 'AVAILABLE',
+  qty_before numeric(18,3) not null,
+  qty_after numeric(18,3) not null,
+  qty_diff numeric(18,3) not null,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_stock_adjustment_lines_adjustment_id on stock_adjustment_lines (adjustment_id);
+
+-- Warehouse transfers between two warehouses
+create table transfer_orders (
+  id bigint generated always as identity primary key,
+  transfer_no varchar(30) not null unique,
+  from_warehouse_id bigint not null references warehouses(id),
+  to_warehouse_id bigint not null references warehouses(id),
+  outbound_order_id bigint references outbound_orders(id),
+  inbound_order_id bigint references inbound_orders(id),
+  status varchar(20) not null default 'DRAFT',
+  required_date date,
+  shipped_at timestamptz,
+  received_at timestamptz,
+  note text,
+  version bigint not null default 0,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+create index ix_transfer_orders_from_warehouse_id_status on transfer_orders (from_warehouse_id, status);
+create index ix_transfer_orders_to_warehouse_id_status on transfer_orders (to_warehouse_id, status);
+
+-- Warehouse transfer lines
+create table transfer_order_lines (
+  id bigint generated always as identity primary key,
+  transfer_order_id bigint not null references transfer_orders(id),
+  line_no integer not null,
+  product_id bigint not null references products(id),
+  uom_id bigint not null references uoms(id),
+  qty numeric(18,3) not null check (qty > 0),
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint,
+  constraint uq_transfer_order_lines_transfer_order_line_no unique (transfer_order_id, line_no)
+);
+
+-- lpn_contents
+create table lpn_contents (
+  id bigint generated always as identity primary key,
+  lpn_id bigint not null references lpns(id),
+  product_id bigint not null references products(id),
+  lot_id bigint references lots(id),
+  qty numeric(18,3) not null check (qty > 0),
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint,
+  constraint uq_lpn_contents_lpn_product_lot unique (lpn_id, product_id, lot_id)
+);
+create index ix_lpn_contents_product_id on lpn_contents (product_id);
 
 -- serial_events
 create table serial_events (
