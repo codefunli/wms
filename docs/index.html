@@ -104,7 +104,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </tr>
 </thead><tbody><tr>
 <td><strong>Phiên bản</strong></td>
-<td>0.38</td>
+<td>0.39</td>
 </tr>
 <tr>
 <td><strong>Cập nhật</strong></td>
@@ -694,7 +694,8 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 │  └─ src/app, src/components, src/i18n, src/lib
 ├─ gen/                      # generators: design doc, entities, messages
 ├─ docs/                     # generated design doc, DDL, wireframes
-└─ docker-compose.yml        # PostgreSQL 16 + Redis 7</code></pre>
+├─ deploy/                   # docker-compose.yml (whole system) + nginx.conf (load balancer)
+└─ docker-compose.yml        # PostgreSQL 16 + Redis 7 for development</code></pre>
 <p><strong>Sinh mã từ ERD.</strong> Entity, enum và repository không viết tay mà sinh từ lược đồ bảng trong <code>gen/page.html</code> (cùng nguồn với ERD và script DDL):</p>
 <pre class="mermaid">flowchart LR
   S["Table schema&lt;br/&gt;gen/page.html"] --&gt; D["node gen/build.js"]
@@ -790,15 +791,10 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <td>Test backend</td>
 <td><code>mvn test</code>: chạy trên PostgreSQL 16 nhúng (không cần Docker), gồm Flyway + kiểm tra entity</td>
 </tr>
-<tr>
-<td>Kiểm tra bản dịch</td>
-<td><code>npm run i18n:check</code>: <code>vi.json</code> và <code>en.json</code> phải có cùng bộ khóa</td>
-</tr>
-<tr>
-<td>Dữ liệu mẫu</td>
-<td><code>node scripts/seed-demo.mjs</code>: tạo kho <code>HN01</code>, các khu, vị trí, sản phẩm có mã thùng, một phiếu nhập đã xác nhận (chạy lại được)</td>
-</tr>
 </tbody></table></div>
+<p><strong>Chạy cả hệ thống trên Docker</strong> (mục 8.31): <code>docker compose -f deploy/docker-compose.yml --env-file .env up -d --build</code> dựng PostgreSQL, Redis, 2 backend, web và nginx; mở <code>http://localhost:8000</code>.
+| Kiểm tra bản dịch | <code>npm run i18n:check</code>: <code>vi.json</code> và <code>en.json</code> phải có cùng bộ khóa |
+| Dữ liệu mẫu | <code>node scripts/seed-demo.mjs</code>: tạo kho <code>HN01</code>, các khu, vị trí, sản phẩm có mã thùng, một phiếu nhập đã xác nhận (chạy lại được) |</p>
 <h2 id="6-thiet-ke-co-so-du-lieu">6. Thiết kế cơ sở dữ liệu</h2>
 <p>Tổng cộng <strong>38 bảng</strong> chia thành 5 module.</p>
 <h3 id="61-quy-uoc-thiet-ke">6.1. Quy ước thiết kế</h3>
@@ -5043,6 +5039,66 @@ RETURNING last_value;</code></pre>
 </tbody></table></div>
 <p><strong>Đã thử:</strong> hai backend (cổng 8088 và 8089) cùng chạy; một WebSocket nối vào backend này nhận đủ tin <code>TASKS_CHANGED</code> khi phát lệnh và hủy đơn qua backend kia (theo cả hai chiều, không trùng); đặt cảnh báo tồn kho chạy mỗi phút trên cả hai máy thì chỉ một máy chạy và mỗi người nhận một thông báo.</p>
 <p><strong>Khi triển khai:</strong> load balancer chuyển tiếp WebSocket (<code>/ws</code>, header <code>Upgrade</code>); không cần sticky session. Mọi backend phải cùng <code>WMS_JWT_SECRET</code>.</p>
+<h3 id="831-dong-goi-va-trien-khai">8.31. Đóng gói và triển khai</h3>
+<p>Từ bản 0.39, cả hệ thống chạy trên Docker bằng một lệnh, đúng cấu hình nhiều backend ở mục 8.30:</p>
+<pre class="mermaid">flowchart LR
+  B["Browser / PDA"] --&gt;|"HTTP :8000"| N["nginx&lt;br/&gt;load balancer"]
+  N --&gt;|"/api, /ws"| B1["backend1"]
+  N --&gt;|"/api, /ws"| B2["backend2"]
+  N --&gt;|"other paths"| W["web&lt;br/&gt;Next.js standalone"]
+  B1 --&gt; P[("PostgreSQL 16")]
+  B2 --&gt; P
+  B1 &lt;--&gt;|"wms:realtime"| R[("Redis 7")]
+  B2 &lt;--&gt; R</pre>
+<div class="tw"><table class="stack"><thead><tr>
+<th>Thành phần</th>
+<th>Cách đóng gói</th>
+</tr>
+</thead><tbody><tr>
+<td><code>backend/Dockerfile</code></td>
+<td>Build jar bằng Maven (tải dependency một lần, đổi code không tải lại), chạy trên JRE 21 với người dùng không phải root, múi giờ <code>Asia/Ho_Chi_Minh</code>, healthcheck <code>/actuator/health</code>. Font PDF có dấu đã nằm trong jar</td>
+</tr>
+<tr>
+<td><code>web/Dockerfile</code></td>
+<td><code>next build</code> dạng <code>standalone</code>, chạy <code>node server.js</code> (Node 24, cùng bản với máy dev để <code>npm ci</code> đọc đúng lock file)</td>
+</tr>
+<tr>
+<td><code>deploy/nginx.conf</code></td>
+<td>Một địa chỉ cho trình duyệt: <code>/api</code> và <code>/ws</code> (WebSocket, giữ kết nối tới 1 giờ) chia đều cho hai backend, không cần sticky session; còn lại tới web. Ghi đè <code>X-Forwarded-For</code> bằng địa chỉ thật của máy khách (nhật ký kiểm toán, đăng nhập), không chuyển tiếp giá trị máy khách tự gửi. Yêu cầu lỗi kết nối tới một backend được thử lại ở backend kia, chờ kết nối tối đa 2 giây; tên backend được phân giải lại qua DNS của Docker mỗi 10 giây (backend khởi động lại có thể đổi địa chỉ). Log ghi backend nào xử lý từng yêu cầu (<code>upstream=</code>). Không mở <code>/actuator</code> ra ngoài</td>
+</tr>
+<tr>
+<td><code>deploy/docker-compose.yml</code></td>
+<td>PostgreSQL, Redis, <code>backend1</code>, <code>backend2</code>, <code>web</code>, <code>nginx</code>; chỉ nginx mở cổng (<code>HTTP_PORT</code>, mặc định 8000). <code>backend1</code> chạy migration Flyway và tạo tài khoản admin trên cơ sở dữ liệu trống; <code>backend2</code> khởi động sau khi <code>backend1</code> sẵn sàng. Tên dự án <code>wms-deploy</code> khác với file compose dev ở thư mục gốc, nên hai bên không dùng chung container hay volume dữ liệu. Thiếu <code>DB_PASSWORD</code>, <code>WMS_JWT_SECRET</code> hay <code>WMS_ADMIN_PASSWORD</code> thì compose dừng và báo biến còn thiếu</td>
+</tr>
+</tbody></table></div>
+<p><strong>Lệnh</strong> (ở thư mục gốc, <code>.env</code> theo mẫu <code>.env.example</code>):</p>
+<div class="tw"><table class="stack"><thead><tr>
+<th>Việc</th>
+<th>Lệnh</th>
+</tr>
+</thead><tbody><tr>
+<td>Dựng và chạy</td>
+<td><code>docker compose -f deploy/docker-compose.yml --env-file .env up -d --build</code></td>
+</tr>
+<tr>
+<td>Xem trạng thái, log</td>
+<td><code>docker compose -f deploy/docker-compose.yml --env-file .env ps</code> (mọi lệnh đều cần <code>--env-file</code>, nếu không compose báo thiếu biến) và <code>... logs nginx</code></td>
+</tr>
+<tr>
+<td>Dừng (giữ dữ liệu)</td>
+<td><code>docker compose -f deploy/docker-compose.yml --env-file .env down</code></td>
+</tr>
+<tr>
+<td>Cập nhật phiên bản mới</td>
+<td>Lấy mã mới rồi chạy lại lệnh dựng; backend chạy migration khi khởi động</td>
+</tr>
+<tr>
+<td>Thêm backend</td>
+<td>Thêm dịch vụ <code>backend3</code> như <code>backend2</code> và một dòng <code>server</code> trong <code>nginx.conf</code></td>
+</tr>
+</tbody></table></div>
+<p><strong>Khi đưa ra môi trường thật:</strong> đặt HTTPS trước nginx (hoặc thêm chứng chỉ vào nginx). Cookie refresh token có cờ <code>Secure</code> và Web Push cần HTTPS; trình duyệt chỉ miễn cho <code>localhost</code>. Đặt <code>WMS_PUBLIC_URL</code> là địa chỉ người dùng mở. Sao lưu volume <code>pgdata</code> (hoặc <code>pg_dump</code>); Redis chỉ giữ dữ liệu tạm (khóa chống gửi trùng, tin realtime) nên không cần sao lưu.</p>
+<p><strong>Đã thử:</strong> dựng cả cụm từ đầu trên cơ sở dữ liệu trống (22 migration, tạo tài khoản admin); nạp dữ liệu mẫu và chạy đủ 15 bước nghiệp vụ (nhập, cất, xuất, soạn, đóng gói, giao, trả hàng, kiểm kê, điều chỉnh, pallet, đợt soạn gộp, báo cáo) qua <code>http://localhost:8000</code>; yêu cầu chia đều cho hai backend (77/74); WebSocket nối vào backend này nhận tin khi thao tác đi qua backend kia, bảng tác vụ trên trình duyệt tự cập nhật; dừng một backend thì mọi yêu cầu vẫn thành công (vài yêu cầu đầu chậm tối đa 2 giây), bật lại thì backend đó nhận việc trở lại; nhật ký ghi đúng địa chỉ máy khách.</p>
 
 <h2 id="9-thiet-ke-giao-dien">9. Thiết kế giao diện</h2>
 <h3 id="91-nguyen-tac">9.1. Nguyên tắc</h3>
@@ -5879,6 +5935,11 @@ RETURNING last_value;</code></pre>
 <td>Chuyển kho (INV-04): bảng <code>transfer_orders</code>, <code>transfer_order_lines</code>; xác nhận sinh đơn xuất <code>TRANSFER</code>, giao sinh phiếu nhập <code>TRANSFER</code> theo lô thực xuất; trạng thái đang vận chuyển, hao hụt khi đóng phiếu nhập thiếu; hủy theo đơn xuất; phiếu nhập chuyển kho không hủy được; nhận hàng tự lấy lô khi phiếu nhập chỉ báo một lô. Tiền tố <code>CK</code> (mục 8.14, 8.21, 7.4.4, 9.2)</td>
 </tr>
 <tr>
+<td>0.39</td>
+<td>13/12/2026</td>
+<td>Đóng gói và triển khai: Dockerfile cho backend và web, <code>deploy/docker-compose.yml</code> dựng PostgreSQL, Redis, 2 backend, web và nginx làm load balancer (WebSocket, <code>X-Forwarded-For</code>), một lệnh chạy cả hệ thống (mục 8.31)</td>
+</tr>
+<tr>
 <td>0.38</td>
 <td>13/12/2026</td>
 <td>Kiểm thử lại toàn bộ (test tự động, luồng nghiệp vụ trên hệ thống thật, mọi màn hình). Sửa lỗi: hoàn tất phiếu kiểm kê từng nhả cả hàng <code>HOLD</code> do người dùng đặt tay; nay chỉ nhả phần do báo thiếu giữ (mục 8.7). Màn hình PDA soạn, cất, bổ sung hàng: tác vụ bị hủy (đơn hủy khi đang làm) hiện thông báo &quot;Tác vụ đã bị hủy&quot; thay vì vẫn cho quét, cập nhật ngay qua realtime</td>
@@ -6567,7 +6628,7 @@ for(const x of T)for(const c of x.c){const d=fkOf(c);if(!d||d===x.n)continue;con
 const nFk=T.reduce((a,x)=>a+x.c.filter(c=>fkOf(c)).length,0);
 const esc=s=>String(s).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const aid=n=>'t-'+n.replace(/_/g,'-');
-document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.38</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>196</b>dòng endpoint</span>`;
+document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.39</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>196</b>dòng endpoint</span>`;
 
 /* ---------- diagram ---------- */
 const CW=240,BW=190,BH=30,GAP=12,X0=20,Y0=58;const pos={};

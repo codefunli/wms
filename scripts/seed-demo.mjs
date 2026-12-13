@@ -1,11 +1,12 @@
 // Seeds demo master data, one confirmed inbound order and one confirmed outbound order through the REST API, so
 // the receiving and shipping flows can be tried end to end (the outbound order uses stock received earlier). Idempotent: existing codes are reused. Usage: node scripts/seed-demo.mjs
-// Reads API_URL, WMS_ADMIN_USERNAME and WMS_ADMIN_PASSWORD from .env (never printed).
+// Reads API_URL, WMS_ADMIN_USERNAME and WMS_ADMIN_PASSWORD from .env (never printed); API_URL in the environment wins
+// (API_URL=http://localhost:8000 node scripts/seed-demo.mjs seeds the Docker deployment).
 import fs from "node:fs";
 
 const env = Object.fromEntries(fs.readFileSync(new URL("../.env", import.meta.url), "utf8").split(/\r?\n/)
   .filter((l) => l && !l.startsWith("#") && l.includes("=")).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
-const API = `${env.API_URL ?? "http://localhost:8080"}/api/v1`;
+const API = `${process.env.API_URL ?? env.API_URL ?? "http://localhost:8080"}/api/v1`;
 let token;
 
 async function call(method, path, body) {

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Phiên bản** | 0.38 |
+| **Phiên bản** | 0.39 |
 | **Cập nhật** | 12/12/2026 |
 | **Công nghệ** | Backend Spring Boot 3 (Java 21) · Frontend Next.js 15 · PostgreSQL 15+ |
 | **Trạng thái** | Đang triển khai. Đã xong: thiết kế, khung dự án, dữ liệu gốc, InventoryService, nhập kho (API và giao diện web + PDA), phân loại ABC, in nhãn GS1-128, chống gửi trùng, xuất kho (phân bổ, đợt soạn, soạn hàng, đóng gói, giao hàng; giao diện web + PDA). Tiếp theo: tồn kho, kiểm kê và điều chỉnh |
@@ -326,7 +326,8 @@ wms/
 │  └─ src/app, src/components, src/i18n, src/lib
 ├─ gen/                      # generators: design doc, entities, messages
 ├─ docs/                     # generated design doc, DDL, wireframes
-└─ docker-compose.yml        # PostgreSQL 16 + Redis 7
+├─ deploy/                   # docker-compose.yml (whole system) + nginx.conf (load balancer)
+└─ docker-compose.yml        # PostgreSQL 16 + Redis 7 for development
 ```
 
 **Sinh mã từ ERD.** Entity, enum và repository không viết tay mà sinh từ lược đồ bảng trong `gen/page.html` (cùng nguồn với ERD và script DDL):
@@ -370,6 +371,8 @@ Khi khởi động, Hibernate kiểm tra từng entity khớp với bảng do Fl
 | Backend | `cd backend && mvn spring-boot:run`; lần đầu tạo tài khoản `admin` từ `WMS_ADMIN_PASSWORD` |
 | Frontend | `cd web && npm run dev`; `/api` được chuyển tiếp sang backend theo `API_URL` |
 | Test backend | `mvn test`: chạy trên PostgreSQL 16 nhúng (không cần Docker), gồm Flyway + kiểm tra entity |
+
+**Chạy cả hệ thống trên Docker** (mục 8.31): `docker compose -f deploy/docker-compose.yml --env-file .env up -d --build` dựng PostgreSQL, Redis, 2 backend, web và nginx; mở `http://localhost:8000`.
 | Kiểm tra bản dịch | `npm run i18n:check`: `vi.json` và `en.json` phải có cùng bộ khóa |
 | Dữ liệu mẫu | `node scripts/seed-demo.mjs`: tạo kho `HN01`, các khu, vị trí, sản phẩm có mã thùng, một phiếu nhập đã xác nhận (chạy lại được) |
 

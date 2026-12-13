@@ -1031,3 +1031,40 @@ Từ bản 0.37, có thể chạy nhiều backend cùng lúc sau một load bala
 **Đã thử:** hai backend (cổng 8088 và 8089) cùng chạy; một WebSocket nối vào backend này nhận đủ tin `TASKS_CHANGED` khi phát lệnh và hủy đơn qua backend kia (theo cả hai chiều, không trùng); đặt cảnh báo tồn kho chạy mỗi phút trên cả hai máy thì chỉ một máy chạy và mỗi người nhận một thông báo.
 
 **Khi triển khai:** load balancer chuyển tiếp WebSocket (`/ws`, header `Upgrade`); không cần sticky session. Mọi backend phải cùng `WMS_JWT_SECRET`.
+
+### 8.31. Đóng gói và triển khai
+
+Từ bản 0.39, cả hệ thống chạy trên Docker bằng một lệnh, đúng cấu hình nhiều backend ở mục 8.30:
+
+```mermaid
+flowchart LR
+  B["Browser / PDA"] -->|"HTTP :8000"| N["nginx<br/>load balancer"]
+  N -->|"/api, /ws"| B1["backend1"]
+  N -->|"/api, /ws"| B2["backend2"]
+  N -->|"other paths"| W["web<br/>Next.js standalone"]
+  B1 --> P[("PostgreSQL 16")]
+  B2 --> P
+  B1 <-->|"wms:realtime"| R[("Redis 7")]
+  B2 <--> R
+```
+
+| Thành phần | Cách đóng gói |
+|---|---|
+| `backend/Dockerfile` | Build jar bằng Maven (tải dependency một lần, đổi code không tải lại), chạy trên JRE 21 với người dùng không phải root, múi giờ `Asia/Ho_Chi_Minh`, healthcheck `/actuator/health`. Font PDF có dấu đã nằm trong jar |
+| `web/Dockerfile` | `next build` dạng `standalone`, chạy `node server.js` (Node 24, cùng bản với máy dev để `npm ci` đọc đúng lock file) |
+| `deploy/nginx.conf` | Một địa chỉ cho trình duyệt: `/api` và `/ws` (WebSocket, giữ kết nối tới 1 giờ) chia đều cho hai backend, không cần sticky session; còn lại tới web. Ghi đè `X-Forwarded-For` bằng địa chỉ thật của máy khách (nhật ký kiểm toán, đăng nhập), không chuyển tiếp giá trị máy khách tự gửi. Yêu cầu lỗi kết nối tới một backend được thử lại ở backend kia, chờ kết nối tối đa 2 giây; tên backend được phân giải lại qua DNS của Docker mỗi 10 giây (backend khởi động lại có thể đổi địa chỉ). Log ghi backend nào xử lý từng yêu cầu (`upstream=`). Không mở `/actuator` ra ngoài |
+| `deploy/docker-compose.yml` | PostgreSQL, Redis, `backend1`, `backend2`, `web`, `nginx`; chỉ nginx mở cổng (`HTTP_PORT`, mặc định 8000). `backend1` chạy migration Flyway và tạo tài khoản admin trên cơ sở dữ liệu trống; `backend2` khởi động sau khi `backend1` sẵn sàng. Tên dự án `wms-deploy` khác với file compose dev ở thư mục gốc, nên hai bên không dùng chung container hay volume dữ liệu. Thiếu `DB_PASSWORD`, `WMS_JWT_SECRET` hay `WMS_ADMIN_PASSWORD` thì compose dừng và báo biến còn thiếu |
+
+**Lệnh** (ở thư mục gốc, `.env` theo mẫu `.env.example`):
+
+| Việc | Lệnh |
+|---|---|
+| Dựng và chạy | `docker compose -f deploy/docker-compose.yml --env-file .env up -d --build` |
+| Xem trạng thái, log | `docker compose -f deploy/docker-compose.yml --env-file .env ps` (mọi lệnh đều cần `--env-file`, nếu không compose báo thiếu biến) và `... logs nginx` |
+| Dừng (giữ dữ liệu) | `docker compose -f deploy/docker-compose.yml --env-file .env down` |
+| Cập nhật phiên bản mới | Lấy mã mới rồi chạy lại lệnh dựng; backend chạy migration khi khởi động |
+| Thêm backend | Thêm dịch vụ `backend3` như `backend2` và một dòng `server` trong `nginx.conf` |
+
+**Khi đưa ra môi trường thật:** đặt HTTPS trước nginx (hoặc thêm chứng chỉ vào nginx). Cookie refresh token có cờ `Secure` và Web Push cần HTTPS; trình duyệt chỉ miễn cho `localhost`. Đặt `WMS_PUBLIC_URL` là địa chỉ người dùng mở. Sao lưu volume `pgdata` (hoặc `pg_dump`); Redis chỉ giữ dữ liệu tạm (khóa chống gửi trùng, tin realtime) nên không cần sao lưu.
+
+**Đã thử:** dựng cả cụm từ đầu trên cơ sở dữ liệu trống (22 migration, tạo tài khoản admin); nạp dữ liệu mẫu và chạy đủ 15 bước nghiệp vụ (nhập, cất, xuất, soạn, đóng gói, giao, trả hàng, kiểm kê, điều chỉnh, pallet, đợt soạn gộp, báo cáo) qua `http://localhost:8000`; yêu cầu chia đều cho hai backend (77/74); WebSocket nối vào backend này nhận tin khi thao tác đi qua backend kia, bảng tác vụ trên trình duyệt tự cập nhật; dừng một backend thì mọi yêu cầu vẫn thành công (vài yêu cầu đầu chậm tối đa 2 giây), bật lại thì backend đó nhận việc trở lại; nhật ký ghi đúng địa chỉ máy khách.

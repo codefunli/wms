@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Phiên bản** | 0.38 |
+| **Phiên bản** | 0.39 |
 | **Cập nhật** | 12/12/2026 |
 | **Công nghệ** | Backend Spring Boot 3 (Java 21) · Frontend Next.js 15 · PostgreSQL 15+ |
 | **Trạng thái** | Đang triển khai. Đã xong: thiết kế, khung dự án, dữ liệu gốc, InventoryService, nhập kho (API và giao diện web + PDA), phân loại ABC, in nhãn GS1-128, chống gửi trùng, xuất kho (phân bổ, đợt soạn, soạn hàng, đóng gói, giao hàng; giao diện web + PDA). Tiếp theo: tồn kho, kiểm kê và điều chỉnh |
@@ -326,7 +326,8 @@ wms/
 │  └─ src/app, src/components, src/i18n, src/lib
 ├─ gen/                      # generators: design doc, entities, messages
 ├─ docs/                     # generated design doc, DDL, wireframes
-└─ docker-compose.yml        # PostgreSQL 16 + Redis 7
+├─ deploy/                   # docker-compose.yml (whole system) + nginx.conf (load balancer)
+└─ docker-compose.yml        # PostgreSQL 16 + Redis 7 for development
 ```
 
 **Sinh mã từ ERD.** Entity, enum và repository không viết tay mà sinh từ lược đồ bảng trong `gen/page.html` (cùng nguồn với ERD và script DDL):
@@ -370,6 +371,8 @@ Khi khởi động, Hibernate kiểm tra từng entity khớp với bảng do Fl
 | Backend | `cd backend && mvn spring-boot:run`; lần đầu tạo tài khoản `admin` từ `WMS_ADMIN_PASSWORD` |
 | Frontend | `cd web && npm run dev`; `/api` được chuyển tiếp sang backend theo `API_URL` |
 | Test backend | `mvn test`: chạy trên PostgreSQL 16 nhúng (không cần Docker), gồm Flyway + kiểm tra entity |
+
+**Chạy cả hệ thống trên Docker** (mục 8.31): `docker compose -f deploy/docker-compose.yml --env-file .env up -d --build` dựng PostgreSQL, Redis, 2 backend, web và nginx; mở `http://localhost:8000`.
 | Kiểm tra bản dịch | `npm run i18n:check`: `vi.json` và `en.json` phải có cùng bộ khóa |
 | Dữ liệu mẫu | `node scripts/seed-demo.mjs`: tạo kho `HN01`, các khu, vị trí, sản phẩm có mã thùng, một phiếu nhập đã xác nhận (chạy lại được) |
 
@@ -3194,6 +3197,43 @@ Từ bản 0.37, có thể chạy nhiều backend cùng lúc sau một load bala
 **Đã thử:** hai backend (cổng 8088 và 8089) cùng chạy; một WebSocket nối vào backend này nhận đủ tin `TASKS_CHANGED` khi phát lệnh và hủy đơn qua backend kia (theo cả hai chiều, không trùng); đặt cảnh báo tồn kho chạy mỗi phút trên cả hai máy thì chỉ một máy chạy và mỗi người nhận một thông báo.
 
 **Khi triển khai:** load balancer chuyển tiếp WebSocket (`/ws`, header `Upgrade`); không cần sticky session. Mọi backend phải cùng `WMS_JWT_SECRET`.
+
+### 8.31. Đóng gói và triển khai
+
+Từ bản 0.39, cả hệ thống chạy trên Docker bằng một lệnh, đúng cấu hình nhiều backend ở mục 8.30:
+
+```mermaid
+flowchart LR
+  B["Browser / PDA"] -->|"HTTP :8000"| N["nginx<br/>load balancer"]
+  N -->|"/api, /ws"| B1["backend1"]
+  N -->|"/api, /ws"| B2["backend2"]
+  N -->|"other paths"| W["web<br/>Next.js standalone"]
+  B1 --> P[("PostgreSQL 16")]
+  B2 --> P
+  B1 <-->|"wms:realtime"| R[("Redis 7")]
+  B2 <--> R
+```
+
+| Thành phần | Cách đóng gói |
+|---|---|
+| `backend/Dockerfile` | Build jar bằng Maven (tải dependency một lần, đổi code không tải lại), chạy trên JRE 21 với người dùng không phải root, múi giờ `Asia/Ho_Chi_Minh`, healthcheck `/actuator/health`. Font PDF có dấu đã nằm trong jar |
+| `web/Dockerfile` | `next build` dạng `standalone`, chạy `node server.js` (Node 24, cùng bản với máy dev để `npm ci` đọc đúng lock file) |
+| `deploy/nginx.conf` | Một địa chỉ cho trình duyệt: `/api` và `/ws` (WebSocket, giữ kết nối tới 1 giờ) chia đều cho hai backend, không cần sticky session; còn lại tới web. Ghi đè `X-Forwarded-For` bằng địa chỉ thật của máy khách (nhật ký kiểm toán, đăng nhập), không chuyển tiếp giá trị máy khách tự gửi. Yêu cầu lỗi kết nối tới một backend được thử lại ở backend kia, chờ kết nối tối đa 2 giây; tên backend được phân giải lại qua DNS của Docker mỗi 10 giây (backend khởi động lại có thể đổi địa chỉ). Log ghi backend nào xử lý từng yêu cầu (`upstream=`). Không mở `/actuator` ra ngoài |
+| `deploy/docker-compose.yml` | PostgreSQL, Redis, `backend1`, `backend2`, `web`, `nginx`; chỉ nginx mở cổng (`HTTP_PORT`, mặc định 8000). `backend1` chạy migration Flyway và tạo tài khoản admin trên cơ sở dữ liệu trống; `backend2` khởi động sau khi `backend1` sẵn sàng. Tên dự án `wms-deploy` khác với file compose dev ở thư mục gốc, nên hai bên không dùng chung container hay volume dữ liệu. Thiếu `DB_PASSWORD`, `WMS_JWT_SECRET` hay `WMS_ADMIN_PASSWORD` thì compose dừng và báo biến còn thiếu |
+
+**Lệnh** (ở thư mục gốc, `.env` theo mẫu `.env.example`):
+
+| Việc | Lệnh |
+|---|---|
+| Dựng và chạy | `docker compose -f deploy/docker-compose.yml --env-file .env up -d --build` |
+| Xem trạng thái, log | `docker compose -f deploy/docker-compose.yml --env-file .env ps` (mọi lệnh đều cần `--env-file`, nếu không compose báo thiếu biến) và `... logs nginx` |
+| Dừng (giữ dữ liệu) | `docker compose -f deploy/docker-compose.yml --env-file .env down` |
+| Cập nhật phiên bản mới | Lấy mã mới rồi chạy lại lệnh dựng; backend chạy migration khi khởi động |
+| Thêm backend | Thêm dịch vụ `backend3` như `backend2` và một dòng `server` trong `nginx.conf` |
+
+**Khi đưa ra môi trường thật:** đặt HTTPS trước nginx (hoặc thêm chứng chỉ vào nginx). Cookie refresh token có cờ `Secure` và Web Push cần HTTPS; trình duyệt chỉ miễn cho `localhost`. Đặt `WMS_PUBLIC_URL` là địa chỉ người dùng mở. Sao lưu volume `pgdata` (hoặc `pg_dump`); Redis chỉ giữ dữ liệu tạm (khóa chống gửi trùng, tin realtime) nên không cần sao lưu.
+
+**Đã thử:** dựng cả cụm từ đầu trên cơ sở dữ liệu trống (22 migration, tạo tài khoản admin); nạp dữ liệu mẫu và chạy đủ 15 bước nghiệp vụ (nhập, cất, xuất, soạn, đóng gói, giao, trả hàng, kiểm kê, điều chỉnh, pallet, đợt soạn gộp, báo cáo) qua `http://localhost:8000`; yêu cầu chia đều cho hai backend (77/74); WebSocket nối vào backend này nhận tin khi thao tác đi qua backend kia, bảng tác vụ trên trình duyệt tự cập nhật; dừng một backend thì mọi yêu cầu vẫn thành công (vài yêu cầu đầu chậm tối đa 2 giây), bật lại thì backend đó nhận việc trở lại; nhật ký ghi đúng địa chỉ máy khách.
 ---
 
 ## 9. Thiết kế giao diện
@@ -4770,6 +4810,7 @@ create index ix_audit_logs_created_at_desc on audit_logs (created_at desc);
 | 0.18 | 12/12/2026 | Dữ liệu gốc: màn hình danh mục và đơn vị tính, đối tác, kho và khu, vị trí (sinh hàng loạt, khóa, in nhãn), lô hàng (tạm giữ, sửa ngày); sản phẩm thêm kích thước, ảnh, tồn tối đa, đơn vị quy đổi trên cùng hộp sửa; barcode không trùng giữa sản phẩm và đơn vị quy đổi. Nhập sản phẩm và vị trí từ Excel có chạy thử và báo lỗi từng dòng (mục 8.20, 7.4.2, 9.2) |
 | 0.19 | 12/12/2026 | Bổ sung hàng (TSK-04): kiểm tra định kỳ, sau phát hành đợt / đơn, sau mỗi lần soạn từ vị trí cố định và bấm tay; tính cả hàng đang mang tới; làm tròn theo thùng; nguồn FEFO ở khu lưu trữ; giữ hàng nguồn khi sinh tác vụ, trả lại khi hủy; báo thiếu khi kho không đủ; màn hình mức tồn và PDA 4 bước. Khóa cấu hình `replenish.intervalMinutes`, `replenish.roundToCase` (mục 8.11, 8.12, 8.13, 7.4.6, 9.2) |
 | 0.20 | 12/12/2026 | Chuyển kho (INV-04): bảng `transfer_orders`, `transfer_order_lines`; xác nhận sinh đơn xuất `TRANSFER`, giao sinh phiếu nhập `TRANSFER` theo lô thực xuất; trạng thái đang vận chuyển, hao hụt khi đóng phiếu nhập thiếu; hủy theo đơn xuất; phiếu nhập chuyển kho không hủy được; nhận hàng tự lấy lô khi phiếu nhập chỉ báo một lô. Tiền tố `CK` (mục 8.14, 8.21, 7.4.4, 9.2) |
+| 0.39 | 13/12/2026 | Đóng gói và triển khai: Dockerfile cho backend và web, `deploy/docker-compose.yml` dựng PostgreSQL, Redis, 2 backend, web và nginx làm load balancer (WebSocket, `X-Forwarded-For`), một lệnh chạy cả hệ thống (mục 8.31) |
 | 0.38 | 13/12/2026 | Kiểm thử lại toàn bộ (test tự động, luồng nghiệp vụ trên hệ thống thật, mọi màn hình). Sửa lỗi: hoàn tất phiếu kiểm kê từng nhả cả hàng `HOLD` do người dùng đặt tay; nay chỉ nhả phần do báo thiếu giữ (mục 8.7). Màn hình PDA soạn, cất, bổ sung hàng: tác vụ bị hủy (đơn hủy khi đang làm) hiện thông báo "Tác vụ đã bị hủy" thay vì vẫn cho quét, cập nhật ngay qua realtime |
 | 0.37 | 13/12/2026 | Chạy nhiều backend cùng lúc: tin realtime đi qua kênh Redis `wms:realtime` tới mọi backend (`wms.realtime.bus`), job theo giờ (ABC, cảnh báo tồn kho, dọn token, dọn webhook) chỉ chạy trên một máy nhờ bảng `scheduled_locks` (V22). Đã thử với 2 backend (mục 8.30) |
 | 0.36 | 13/12/2026 | Soạn theo cụm (cluster picking): cách soạn `CLUSTER`, xe nhiều ngăn `{wave.clusterMaxOrders}`, một xe một người (nhận một tác vụ là nhận cả đợt), PDA hiện `cartPuts` và bắt quét nhãn ngăn khi bỏ hàng, nhãn ngăn xe A6 (`GET /waves/{id}/cart-labels`), danh sách soạn hàng ghi ngăn (mục 8.29) |
