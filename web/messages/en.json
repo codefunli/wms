@@ -23,7 +23,10 @@
     "remove": "Remove",
     "close": "Close",
     "owner": "Client",
-    "chooseOwner": "Choose the client"
+    "chooseOwner": "Choose the client",
+    "ownerCode": "Client code",
+    "searchOwner": "Find client",
+    "ownerSearchHint": "Client code or name"
   },
   "language": {
     "label": "Language",

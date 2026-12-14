@@ -10,6 +10,7 @@ import { RealtimeProvider } from "@/components/realtime";
 import { ensureSession, isLocked, logout, type Me } from "@/lib/session";
 import { setWarehouseId, useWarehouseId } from "@/lib/warehouse";
 import { setOwnerId, useOwnerMode } from "@/lib/owner";
+import { OwnerLookup } from "@/components/owner-select";
 
 type Item = { key: string; href: string; perm?: string; ready?: boolean };
 type Group = { key: string; items: Item[] };
@@ -159,19 +160,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 /** Top-bar client filter of a 3PL warehouse; hidden while the warehouse serves a single owner. */
 function OwnerPicker() {
   const t = useTranslations();
-  const { multi, owners, ownerId } = useOwnerMode();
+  const { multi, ownerId } = useOwnerMode();
   if (!multi) return null;
   return (
-    <select
-      aria-label={t("nav.owner")}
-      value={ownerId ?? ""}
-      onChange={(e) => setOwnerId(Number(e.target.value) || null)}
-      className="rounded bg-slate-800 px-2 py-1 text-sm text-white"
-    >
-      <option value="">{t("nav.allOwners")}</option>
-      {owners.filter((o) => o.isActive || o.id === ownerId).map((o) => (
-        <option key={o.id} value={o.id}>{o.code} · {o.name}</option>
-      ))}
-    </select>
+    <label className="flex items-center gap-2 text-sm text-slate-300">
+      <span>{t("nav.owner")}</span>
+      <span className="w-72"><OwnerLookup dark value={ownerId} onChange={setOwnerId} emptyLabel={t("nav.allOwners")} /></span>
+    </label>
   );
 }

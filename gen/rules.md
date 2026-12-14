@@ -1100,7 +1100,7 @@ flowchart LR
 
 **API:** `GET/POST /owners`, `GET/PUT/DELETE /owners/{id}` (xem: `MASTER_VIEW`, sửa: `MASTER_EDIT`). Các danh sách sản phẩm, đối tác, phiếu nhập, đơn xuất, phiếu trả, điều chỉnh, chuyển kho, kiểm kê nhận thêm `ownerId`; các phản hồi chứng từ có `ownerId`, `ownerCode`. `GET/PUT /settings` nhận `ownerId` (không đi cùng `warehouseId`).
 
-**Giao diện:** màn hình Dữ liệu gốc → Chủ hàng. Khi có từ hai chủ hàng, thanh tiêu đề có ô chọn chủ hàng ("Tất cả chủ hàng" hoặc một chủ hàng): mọi danh sách lọc theo chủ hàng đã chọn và thêm cột Chủ hàng; form tạo chứng từ, sản phẩm, đối tác chọn sẵn chủ hàng đó, ô chọn sản phẩm chỉ gợi ý sản phẩm của chủ hàng; báo cáo theo hàng hóa lọc theo chủ hàng; trang thiết lập có phạm vi "Chủ hàng …"; khách API có ô chủ hàng.
+**Giao diện:** màn hình Dữ liệu gốc → Chủ hàng. Ô chủ hàng ở mọi nơi gồm ba phần: ô mã chủ hàng (gõ hoặc quét mã, Enter để nhận), nút kính lúp mở hộp tìm theo mã hoặc tên, và ô tên chủ hàng chỉ đọc; gõ mã không khớp thì mở hộp tìm với đoạn đã gõ. Khi có từ hai chủ hàng, thanh tiêu đề có ô chủ hàng (để trống là tất cả chủ hàng): mọi danh sách lọc theo chủ hàng đã chọn và thêm cột Chủ hàng; form tạo chứng từ, sản phẩm, đối tác chọn sẵn chủ hàng đó, ô chọn sản phẩm chỉ gợi ý sản phẩm của chủ hàng; báo cáo theo hàng hóa lọc theo chủ hàng; trang thiết lập có phạm vi "Chủ hàng …"; khách API có ô chủ hàng.
 
 **Chuyển dữ liệu cũ (V23):** tạo chủ hàng `DEFAULT` và gán cho mọi sản phẩm, nhà cung cấp, khách hàng và chứng từ đã có; ràng buộc duy nhất của SKU, mã vạch, mã đối tác, thiết lập đổi sang theo chủ hàng.
 

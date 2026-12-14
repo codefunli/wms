@@ -23,7 +23,10 @@
     "remove": "Xóa dòng",
     "close": "Đóng",
     "owner": "Chủ hàng",
-    "chooseOwner": "Chọn chủ hàng"
+    "chooseOwner": "Chọn chủ hàng",
+    "ownerCode": "Mã chủ hàng",
+    "searchOwner": "Tìm chủ hàng",
+    "ownerSearchHint": "Mã hoặc tên chủ hàng"
   },
   "language": {
     "label": "Ngôn ngữ",

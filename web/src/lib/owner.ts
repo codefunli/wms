@@ -51,6 +51,8 @@ export function useOwnerMode(): { multi: boolean; owners: Owner[]; ownerId: numb
   const ownerId = useOwnerId();
   const owners = data ?? [];
   const multi = owners.length > 1;
+  // Until the list arrives the stored choice stands, so forms opened right away still start from it
+  if (data === undefined) return { multi, owners, ownerId };
   return { multi, owners, ownerId: multi && owners.some((o) => o.id === ownerId) ? ownerId : null };
 }
 
