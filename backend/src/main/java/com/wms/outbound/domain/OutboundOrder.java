@@ -21,6 +21,9 @@ public class OutboundOrder extends BaseEntity {
     @Column(name = "warehouse_id", nullable = false)
     private Long warehouseId;
 
+    @Column(name = "owner_id", nullable = false)
+    private Long ownerId;
+
     @Column(name = "customer_id")
     private Long customerId;
 
@@ -80,6 +83,14 @@ public class OutboundOrder extends BaseEntity {
 
     public void setWarehouseId(Long warehouseId) {
         this.warehouseId = warehouseId;
+    }
+
+    public Long getOwnerId() {
+        return ownerId;
+    }
+
+    public void setOwnerId(Long ownerId) {
+        this.ownerId = ownerId;
     }
 
     public Long getCustomerId() {

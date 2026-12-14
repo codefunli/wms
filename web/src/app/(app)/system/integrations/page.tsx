@@ -6,6 +6,7 @@ import { Fragment, useEffect, useState } from "react";
 import { Button, Card, ErrorText, Field, Modal, Pager, Tabs, Td, Th, inputClass } from "@/components/ui";
 import { api, errorText, type PageResponse } from "@/lib/api";
 import { getUser, type Me } from "@/lib/session";
+import { OwnerField, OwnerTd, OwnerTh } from "@/components/owner-select";
 import type { ApiClientView, ApiClientWithKey, DeliveryView, WebhookView, WebhookWithSecret } from "@/lib/types";
 
 const SCOPES = ["inbound:write", "outbound:write", "inventory:read"];
@@ -75,7 +76,7 @@ function Clients({ onSecret }: { onSecret: (s: Secret) => void }) {
       <Card className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="bg-slate-50">
-            <tr><Th>{t("code")}</Th><Th>{t("name")}</Th><Th>{t("key")}</Th><Th>{t("scopes")}</Th><Th>{t("warehouses")}</Th><Th>{t("rateLimit")}</Th><Th>{t("lastUsed")}</Th><Th>{t("status")}</Th><Th /></tr>
+            <tr><Th>{t("code")}</Th><Th>{t("name")}</Th><OwnerTh /><Th>{t("key")}</Th><Th>{t("scopes")}</Th><Th>{t("warehouses")}</Th><Th>{t("rateLimit")}</Th><Th>{t("lastUsed")}</Th><Th>{t("status")}</Th><Th /></tr>
           </thead>
           <tbody>
             {data?.map((c) => (
@@ -85,6 +86,7 @@ function Clients({ onSecret }: { onSecret: (s: Secret) => void }) {
                   <div>{c.name}</div>
                   {c.expiresAt && <div className="text-xs text-slate-500">{t("expires", { date: format.dateTime(new Date(c.expiresAt), "dateTime") })}</div>}
                 </Td>
+                <OwnerTd id={c.ownerId} />
                 <Td mono className="whitespace-nowrap text-slate-500">{c.keyPrefix}…</Td>
                 <Td><div className="flex flex-wrap gap-1">{c.scopes.map((s) => <code key={s} className="rounded bg-slate-100 px-1.5 text-xs">{s}</code>)}</div></Td>
                 <Td>{c.warehouseIds.map(whCode).join(", ")}</Td>
@@ -138,6 +140,7 @@ function ClientDialog({ client, warehouses, onClose, onSaved }: {
     code: client?.code ?? "", name: client?.name ?? "", scopes: client?.scopes ?? [...SCOPES],
     warehouseIds: client?.warehouseIds ?? warehouses.map((w) => w.id), expiresAt: client?.expiresAt?.slice(0, 10) ?? "",
     rateLimitPerMinute: client?.rateLimitPerMinute ? String(client.rateLimitPerMinute) : "",
+    ownerId: client?.ownerId ?? null as number | null,
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -175,6 +178,7 @@ function ClientDialog({ client, warehouses, onClose, onSaved }: {
             <input required disabled={!!client} pattern="[A-Za-z0-9_\-]+" maxLength={30} className={inputClass} value={f.code} onChange={(e) => setF({ ...f, code: e.target.value.toUpperCase() })} />
           </Field>
           <Field label={t("name")} className="sm:col-span-2"><input required maxLength={150} className={inputClass} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
+          <OwnerField value={f.ownerId} onChange={(id) => setF({ ...f, ownerId: id })} emptyLabel={t("allOwners")} className="sm:col-span-2" />
           <Field label={t("expiresAt")}><input type="date" className={inputClass} value={f.expiresAt} onChange={(e) => setF({ ...f, expiresAt: e.target.value })} /></Field>
           <Field label={t("rateLimitField")} className="sm:col-span-2">
             <input type="number" min={1} max={100000} step={1} inputMode="numeric" className={inputClass} placeholder={t("rateLimitPlaceholder")}

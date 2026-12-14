@@ -32,12 +32,14 @@ public final class IntegrationDtos {
                                 @NotEmpty List<Long> warehouseIds,
                                 Instant expiresAt,
                                 @Min(1) @Max(100000) Integer rateLimitPerMinute,
-                                Long version) {
+                                Long version,
+                                Long ownerId) {
     }
 
     public record ClientView(Long id, String code, String name, Long userId, String keyPrefix, List<String> scopes,
                              List<Long> warehouseIds, boolean active, Instant expiresAt, Instant lastUsedAt,
-                             Instant createdAt, Long version, int webhooks, Integer rateLimitPerMinute) {
+                             Instant createdAt, Long version, int webhooks, Integer rateLimitPerMinute,
+                             Long ownerId, String ownerCode) {
     }
 
     /** The only answer that carries the whole key: it is not stored and cannot be shown again. */
@@ -68,7 +70,9 @@ public final class IntegrationDtos {
                               @NotNull @Positive BigDecimal qty, @Size(max = 64) String lotNo, LocalDate expiryDate) {
     }
 
+    /** ownerCode: only for an API client not bound to an owner, when the warehouse has several owners. */
     public record InboundOrderPush(@NotBlank @Size(max = 20) String warehouseCode,
+                                   @Size(max = 30) String ownerCode,
                                    @NotBlank @Size(max = 64) String externalRef,
                                    @Size(max = 30) String supplierCode,
                                    String orderType,
@@ -84,7 +88,9 @@ public final class IntegrationDtos {
     public record ShipTo(@Size(max = 150) String name, @Size(max = 20) String phone, @Size(max = 500) String address) {
     }
 
+    /** ownerCode: only for an API client not bound to an owner, when the warehouse has several owners. */
     public record OutboundOrderPush(@NotBlank @Size(max = 20) String warehouseCode,
+                                    @Size(max = 30) String ownerCode,
                                     @NotBlank @Size(max = 64) String externalRef,
                                     @Size(max = 30) String customerCode,
                                     @Size(max = 30) String carrierCode,

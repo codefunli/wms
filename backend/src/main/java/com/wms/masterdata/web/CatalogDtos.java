@@ -21,7 +21,9 @@ public final class CatalogDtos {
     private CatalogDtos() {
     }
 
-    public record PartnerRequest(@NotBlank @Size(max = 50) @Pattern(regexp = WarehouseDtos.CODE) String code,
+    /** ownerId: the supplier's or customer's owner (may be left out with a single owner); carriers have none. */
+    public record PartnerRequest(Long ownerId,
+                                 @NotBlank @Size(max = 50) @Pattern(regexp = WarehouseDtos.CODE) String code,
                                  @NotBlank @Size(max = 255) String name,
                                  @NotNull PartnerType type,
                                  @Size(max = 20) String taxCode,
@@ -31,10 +33,10 @@ public final class CatalogDtos {
                                  Boolean isActive) {
     }
 
-    public record PartnerResponse(Long id, String code, String name, PartnerType type, String taxCode, String phone,
+    public record PartnerResponse(Long id, Long ownerId, String code, String name, PartnerType type, String taxCode, String phone,
                                   String email, String address, boolean isActive) {
         public static PartnerResponse of(Partner p) {
-            return new PartnerResponse(p.getId(), p.getCode(), p.getName(), p.getType(), p.getTaxCode(), p.getPhone(),
+            return new PartnerResponse(p.getId(), p.getOwnerId(), p.getCode(), p.getName(), p.getType(), p.getTaxCode(), p.getPhone(),
                     p.getEmail(), p.getAddress(), p.getIsActive());
         }
     }

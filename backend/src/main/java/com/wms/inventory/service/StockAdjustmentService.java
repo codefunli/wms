@@ -1,5 +1,6 @@
 package com.wms.inventory.service;
 
+import com.wms.masterdata.service.OwnerService;
 import com.wms.realtime.NotificationService;
 import com.wms.auth.service.AuthenticatedUser;
 import com.wms.auth.service.CurrentUser;
@@ -29,6 +30,7 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.springframework.data.domain.Page;
@@ -48,6 +50,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 public class StockAdjustmentService {
 
+    private final OwnerService owners;
+
     private final NotificationService notifications;
 
     public static final String REF_TYPE = "STOCK_ADJUSTMENT";
@@ -66,10 +70,11 @@ public class StockAdjustmentService {
     private final JdbcTemplate jdbc;
     private final EntityManager em;
 
-    public StockAdjustmentService(StockAdjustmentRepository adjustments, StockAdjustmentLineRepository lines,
+    public StockAdjustmentService(OwnerService owners, StockAdjustmentRepository adjustments, StockAdjustmentLineRepository lines,
                                   InventoryService inventory, LocationRepository locations, ProductRepository products,
                                   DocumentNumberService numbers, Messages messages, JdbcTemplate jdbc, EntityManager em,
             NotificationService notifications) {
+        this.owners = owners;
         this.notifications = notifications;
         this.adjustments = adjustments;
         this.lines = lines;
@@ -85,9 +90,9 @@ public class StockAdjustmentService {
     // ---------- queries
 
     @Transactional(readOnly = true)
-    public Page<AdjustmentSummary> search(Long warehouseId, StockAdjustmentStatus status, AdjustmentReason reason, String q,
+    public Page<AdjustmentSummary> search(Long warehouseId, Long ownerId, StockAdjustmentStatus status, AdjustmentReason reason, String q,
                                           Pageable pageable) {
-        Specification<StockAdjustment> spec = Specs.<StockAdjustment>eq("status", status).and(Specs.eq("reasonCode", reason))
+        Specification<StockAdjustment> spec = Specs.<StockAdjustment>eq("status", status).and(Specs.eq("ownerId", ownerId)).and(Specs.eq("reasonCode", reason))
                 .and(Specs.search(q, "adjNo", "note"));
         if (warehouseId != null) {
             CurrentUser.requireWarehouse(warehouseId);
@@ -106,7 +111,7 @@ public class StockAdjustmentService {
                     from stock_adjustment_lines where adjustment_id = ?""", a.getId());
             return new AdjustmentSummary(a.getId(), a.getAdjNo(), a.getWarehouseId(), a.getReasonCode(), a.getStatus(),
                     a.getCycleCountId(), countNo(a.getCycleCountId()), ((Number) m.get("n")).longValue(), (BigDecimal) m.get("qin"),
-                    (BigDecimal) m.get("qout"), userName(a.getCreatedBy()), a.getCreatedAt());
+                    (BigDecimal) m.get("qout"), userName(a.getCreatedBy()), a.getCreatedAt(), a.getOwnerId(), owners.code(a.getOwnerId()));
         });
     }
 
@@ -128,7 +133,7 @@ public class StockAdjustmentService {
                 && !me.id().equals(a.getCreatedBy());
         return new AdjustmentView(a.getId(), a.getAdjNo(), a.getWarehouseId(), a.getReasonCode(), a.getStatus(), a.getCycleCountId(),
                 countNo(a.getCycleCountId()), a.getNote(), a.getRejectReason(), a.getCreatedBy(), userName(a.getCreatedBy()),
-                a.getCreatedAt(), a.getApprovedBy(), userName(a.getApprovedBy()), a.getApprovedAt(), canApprove, ls, a.getVersion());
+                a.getCreatedAt(), a.getApprovedBy(), userName(a.getApprovedBy()), a.getApprovedAt(), canApprove, ls, a.getVersion(), a.getOwnerId(), owners.code(a.getOwnerId()));
     }
 
     // ---------- manual adjustments
@@ -152,6 +157,7 @@ public class StockAdjustmentService {
             lines.deleteAll(lines.findAll(Specs.<StockAdjustmentLine>eq("adjustmentId", id)));
             lines.flush();
         }
+        a.setOwnerId(owners.ownerOf(req.lines().stream().map(AdjustmentLineRequest::productId).toList(), req.ownerId()));
         a.setWarehouseId(req.warehouseId());
         a.setReasonCode(req.reasonCode());
         a.setNote(req.note());
@@ -180,8 +186,17 @@ public class StockAdjustmentService {
     }
 
     /** Count differences: one COUNT_DIFF document per count and approval path; small ones are posted at once. */
-    public StockAdjustment createFromCount(Long warehouseId, Long countId, String countNo, List<Draft> drafts, boolean autoApprove) {
+    public void createFromCount(Long warehouseId, Long countId, String countNo, List<Draft> drafts, boolean autoApprove) {
+        // A count may cover bins holding several owners' goods: each owner gets its own adjustment document
+        Map<Long, Long> ownerOf = owners.ownersOf(drafts.stream().map(Draft::productId).distinct().toList());
+        Map<Long, List<Draft>> byOwner = new java.util.TreeMap<>();
+        drafts.forEach(d -> byOwner.computeIfAbsent(ownerOf.get(d.productId()), k -> new ArrayList<>()).add(d));
+        byOwner.forEach((owner, ds) -> createFromCount(warehouseId, owner, countId, countNo, ds, autoApprove));
+    }
+
+    private void createFromCount(Long warehouseId, Long ownerId, Long countId, String countNo, List<Draft> drafts, boolean autoApprove) {
         StockAdjustment a = new StockAdjustment();
+        a.setOwnerId(ownerId);
         a.setAdjNo(numbers.next("DC"));
         a.setWarehouseId(warehouseId);
         a.setReasonCode(AdjustmentReason.COUNT_DIFF);
@@ -195,7 +210,6 @@ public class StockAdjustmentService {
         } else {
             askApproval(a);
         }
-        return a;
     }
 
     private void addLine(StockAdjustment a, Draft d) {

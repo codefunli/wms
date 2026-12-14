@@ -11,6 +11,11 @@ import com.wms.masterdata.repository.ProductRepository;
 import com.wms.masterdata.repository.ProductUomRepository;
 import com.wms.masterdata.repository.UomRepository;
 import java.math.BigDecimal;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.function.Predicate;
+import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -31,9 +36,11 @@ public class UomConversionService {
     private final ProductUomRepository productUoms;
     private final UomRepository uoms;
     private final Messages messages;
+    private final OwnerService owners;
 
     public UomConversionService(ProductRepository products, ProductUomRepository productUoms, UomRepository uoms,
-                                Messages messages) {
+                                Messages messages, OwnerService owners) {
+        this.owners = owners;
         this.products = products;
         this.productUoms = productUoms;
         this.uoms = uoms;
@@ -69,9 +76,18 @@ public class UomConversionService {
      * and lot, expiry and count are returned so the PDA does not have to ask for them.
      */
     public ScanMatch resolveScan(String barcode) {
+        return resolveScan(barcode, p -> false);
+    }
+
+    /**
+     * As {@link #resolveScan(String)}, for a scan made while working on something: when the code is a product of
+     * several owners (barcodes and SKUs are unique per owner only), the one {@code prefer} accepts is taken, such as
+     * the task's product or a product of the document's owner.
+     */
+    public ScanMatch resolveScan(String barcode, Predicate<Product> prefer) {
         Gs1.Parsed gs1 = Gs1.parse(barcode);
         if (gs1 == null) {
-            return new ScanMatch(resolve(barcode), null);
+            return new ScanMatch(resolve(barcode, prefer), null);
         }
         if (gs1.gtin() != null) {
             String g = gs1.gtin();
@@ -84,33 +100,52 @@ public class UomConversionService {
             }
             for (String c : candidates) {
                 try {
-                    return new ScanMatch(resolve(c), gs1);
+                    return new ScanMatch(resolve(c, prefer), gs1);
                 } catch (ApiException e) {
+                    if (e.code() == ErrorCode.BARCODE_AMBIGUOUS) {
+                        throw e;
+                    }
                     // try the next form
                 }
             }
             throw new ApiException(ErrorCode.BARCODE_NOT_FOUND, g);
         }
         if (gs1.productId() != null) {
-            return new ScanMatch(resolve(gs1.productId()), gs1);
+            return new ScanMatch(resolve(gs1.productId(), prefer), gs1);
         }
         throw new ApiException(ErrorCode.BARCODE_NOT_FOUND, barcode.trim());
     }
 
     /** Product barcode (base unit) first, then unit barcodes, then the SKU itself. */
     public Scanned resolve(String barcode) {
+        return resolve(barcode, p -> false);
+    }
+
+    private Scanned resolve(String barcode, Predicate<Product> prefer) {
         String code = barcode == null ? "" : barcode.trim();
-        var byProduct = products.findOne(Specs.<Product>eq("barcode", code));
-        if (byProduct.isPresent()) {
-            return new Scanned(byProduct.get(), byProduct.get().getBaseUomId(), BigDecimal.ONE);
+        List<Scanned> found = products.findAll(Specs.<Product>eq("barcode", code)).stream()
+                .map(p -> new Scanned(p, p.getBaseUomId(), BigDecimal.ONE)).toList();
+        if (found.isEmpty()) {
+            List<ProductUom> units = productUoms.findAll(Specs.<ProductUom>eq("barcode", code));
+            Map<Long, Product> ps = products.findAllById(units.stream().map(ProductUom::getProductId).toList()).stream()
+                    .collect(Collectors.toMap(Product::getId, Function.identity()));
+            found = units.stream().map(u -> new Scanned(ps.get(u.getProductId()), u.getUomId(), u.getConversionFactor())).toList();
         }
-        var byUnit = productUoms.findOne(Specs.<ProductUom>eq("barcode", code));
-        if (byUnit.isPresent()) {
-            ProductUom pu = byUnit.get();
-            return new Scanned(products.findById(pu.getProductId()).orElseThrow(), pu.getUomId(), pu.getConversionFactor());
+        if (found.isEmpty()) {
+            found = products.findAll(Specs.<Product>eq("sku", code)).stream()
+                    .map(p -> new Scanned(p, p.getBaseUomId(), BigDecimal.ONE)).toList();
         }
-        return products.findOne(Specs.<Product>eq("sku", code))
-                .map(p -> new Scanned(p, p.getBaseUomId(), BigDecimal.ONE))
-                .orElseThrow(() -> new ApiException(ErrorCode.BARCODE_NOT_FOUND, code));
+        if (found.isEmpty()) {
+            throw new ApiException(ErrorCode.BARCODE_NOT_FOUND, code);
+        }
+        if (found.size() == 1) {
+            return found.get(0);
+        }
+        List<Scanned> preferred = found.stream().filter(s -> prefer.test(s.product())).toList();
+        if (preferred.size() == 1) {
+            return preferred.get(0);
+        }
+        throw new ApiException(ErrorCode.BARCODE_AMBIGUOUS, code, found.stream()
+                .map(s -> owners.code(s.product().getOwnerId())).distinct().sorted().collect(Collectors.joining(", ")));
     }
 }

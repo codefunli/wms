@@ -21,14 +21,33 @@ create table uoms (
   updated_by bigint
 );
 
+-- Clients (stock owners) of a 3PL warehouse
+create table owners (
+  id bigint generated always as identity primary key,
+  code varchar(30) not null unique,
+  name varchar(255) not null,
+  tax_code varchar(20),
+  phone varchar(20),
+  email varchar(150),
+  address text,
+  note text,
+  is_active boolean not null default true,
+  version bigint not null default 0,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+
 -- Products (SKU) and tracking flags
 create table products (
   id bigint generated always as identity primary key,
-  sku varchar(64) not null unique,
+  owner_id bigint not null references owners(id),
+  sku varchar(64) not null,
   name varchar(255) not null,
   category_id bigint references categories(id),
   base_uom_id bigint not null references uoms(id),
-  barcode varchar(64) unique,
+  barcode varchar(64),
   track_lot boolean not null default false,
   track_expiry boolean not null default false,
   track_serial boolean not null default false,
@@ -45,9 +64,12 @@ create table products (
   created_at timestamptz not null default now(),
   created_by bigint,
   updated_at timestamptz,
-  updated_by bigint
+  updated_by bigint,
+  constraint uq_products_owner_sku unique (owner_id, sku),
+  constraint uq_products_owner_barcode unique (owner_id, barcode)
 );
 create index ix_products_category_id on products (category_id);
+create index ix_products_barcode on products (barcode);
 
 -- Unit conversions per product
 create table product_uoms (
@@ -66,7 +88,8 @@ create table product_uoms (
 -- Suppliers, customers and carriers
 create table partners (
   id bigint generated always as identity primary key,
-  code varchar(50) not null unique,
+  owner_id bigint references owners(id),
+  code varchar(50) not null,
   name varchar(255) not null,
   type varchar(20) not null,
   tax_code varchar(20),
@@ -77,7 +100,8 @@ create table partners (
   created_at timestamptz not null default now(),
   created_by bigint,
   updated_at timestamptz,
-  updated_by bigint
+  updated_by bigint,
+  constraint uq_partners_owner_code unique nulls not distinct (owner_id, code)
 );
 create index ix_partners_type on partners (type);
 
@@ -287,6 +311,7 @@ create table cycle_counts (
   id bigint generated always as identity primary key,
   count_no varchar(30) not null unique,
   warehouse_id bigint not null references warehouses(id),
+  owner_id bigint references owners(id),
   count_type varchar(20) not null,
   blind boolean not null default true,
   status varchar(20) not null default 'DRAFT',
@@ -333,6 +358,7 @@ create table inbound_orders (
   id bigint generated always as identity primary key,
   order_no varchar(30) not null unique,
   warehouse_id bigint not null references warehouses(id),
+  owner_id bigint not null references owners(id),
   supplier_id bigint references partners(id),
   order_type varchar(20) not null default 'PURCHASE',
   external_ref varchar(64),
@@ -402,6 +428,7 @@ create table outbound_orders (
   id bigint generated always as identity primary key,
   order_no varchar(30) not null unique,
   warehouse_id bigint not null references warehouses(id),
+  owner_id bigint not null references owners(id),
   customer_id bigint references partners(id),
   carrier_id bigint references partners(id),
   wave_id bigint references waves(id),
@@ -522,6 +549,7 @@ create table return_orders (
   id bigint generated always as identity primary key,
   return_no varchar(30) not null unique,
   warehouse_id bigint not null references warehouses(id),
+  owner_id bigint not null references owners(id),
   outbound_order_id bigint references outbound_orders(id),
   customer_id bigint references partners(id),
   external_ref varchar(50),
@@ -703,6 +731,7 @@ create table stock_adjustments (
   id bigint generated always as identity primary key,
   adj_no varchar(30) not null unique,
   warehouse_id bigint not null references warehouses(id),
+  owner_id bigint not null references owners(id),
   reason_code varchar(30) not null,
   cycle_count_id bigint references cycle_counts(id),
   status varchar(20) not null default 'DRAFT',
@@ -741,6 +770,7 @@ create table transfer_orders (
   transfer_no varchar(30) not null unique,
   from_warehouse_id bigint not null references warehouses(id),
   to_warehouse_id bigint not null references warehouses(id),
+  owner_id bigint not null references owners(id),
   outbound_order_id bigint references outbound_orders(id),
   inbound_order_id bigint references inbound_orders(id),
   status varchar(20) not null default 'DRAFT',
@@ -851,6 +881,7 @@ create table api_clients (
   code varchar(30) not null unique,
   name varchar(150) not null,
   user_id bigint not null unique references users(id),
+  owner_id bigint references owners(id),
   key_prefix varchar(16) not null,
   key_hash char(64) not null unique,
   scopes varchar(200) not null,
@@ -1036,13 +1067,14 @@ create table settings (
   id bigint generated always as identity primary key,
   setting_key varchar(100) not null,
   warehouse_id bigint references warehouses(id),
+  owner_id bigint references owners(id),
   value jsonb not null,
   description varchar(255),
   created_at timestamptz not null default now(),
   created_by bigint,
   updated_at timestamptz,
   updated_by bigint,
-  constraint uq_settings_setting_key_warehouse unique nulls not distinct (setting_key, warehouse_id)
+  constraint uq_settings_setting_key_warehouse_owner unique nulls not distinct (setting_key, warehouse_id, owner_id)
 );
 
 -- Document number counters per prefix and day

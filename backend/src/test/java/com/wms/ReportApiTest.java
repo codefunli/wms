@@ -70,8 +70,8 @@ class ReportApiTest {
         jdbc.queryForObject("insert into locations (warehouse_id, zone_id, code) values (?, ?, ?) returning id", Long.class, wh, storage, "E-" + n);
         pack = jdbc.queryForObject("insert into locations (warehouse_id, zone_id, code) values (?, ?, ?) returning id", Long.class, wh, staging, "K-" + n);
         long cat = jdbc.queryForObject("insert into categories (code, name) values (?, ?) returning id", Long.class, "C" + n, "Sữa " + n);
-        a = jdbc.queryForObject("insert into products (sku, name, base_uom_id, category_id) values (?, 'Hàng A', ?, ?) returning id", Long.class, "A-" + n, ea, cat);
-        b = jdbc.queryForObject("insert into products (sku, name, base_uom_id) values (?, 'Hàng B', ?) returning id", Long.class, "B-" + n, ea);
+        a = jdbc.queryForObject("insert into products (owner_id, sku, name, base_uom_id, category_id) values ((select id from owners where code = 'DEFAULT'), ?, 'Hàng A', ?, ?) returning id", Long.class, "A-" + n, ea, cat);
+        b = jdbc.queryForObject("insert into products (owner_id, sku, name, base_uom_id) values ((select id from owners where code = 'DEFAULT'), ?, 'Hàng B', ?) returning id", Long.class, "B-" + n, ea);
     }
 
     @Test
@@ -145,7 +145,7 @@ class ReportApiTest {
         assertThat(nums(acc.get("rows").get(0), 3, 9)).containsExactly(2.0, 1.0, 50.0, 20.0, 2.0, 90.0);
 
         // Shipping: one on time, one late, one without a required date
-        long customer = jdbc.queryForObject("insert into partners (code, name, type) values (?, ?, 'CUSTOMER') returning id", Long.class, "K" + n, "Khách " + n);
+        long customer = jdbc.queryForObject("insert into partners (owner_id, code, name, type) values ((select id from owners where code = 'DEFAULT'), ?, ?, 'CUSTOMER') returning id", Long.class, "K" + n, "Khách " + n);
         order("O1", customer, today.minusDays(2), -2, 10, 10);
         order("O2", customer, today.minusDays(5), -3, 10, 8);
         order("O3", customer, null, -1, 5, 5);
@@ -199,7 +199,7 @@ class ReportApiTest {
     }
 
     void order(String no, long customer, LocalDate required, int shippedDayOffset, int ordered, int shipped) {
-        long o = jdbc.queryForObject("insert into outbound_orders (order_no, warehouse_id, customer_id, required_date, status) values (?, ?, ?, ?, 'SHIPPED') returning id",
+        long o = jdbc.queryForObject("insert into outbound_orders (owner_id, order_no, warehouse_id, customer_id, required_date, status) values ((select id from owners where code = 'DEFAULT'), ?, ?, ?, ?, 'SHIPPED') returning id",
                 Long.class, no + "-" + n, wh, customer, required);
         jdbc.update("insert into outbound_order_lines (outbound_order_id, line_no, product_id, uom_id, ordered_qty, shipped_qty) values (?, 1, ?, ?, ?, ?)",
                 o, a, ea, ordered, shipped);

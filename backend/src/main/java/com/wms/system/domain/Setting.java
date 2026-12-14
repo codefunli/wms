@@ -19,6 +19,9 @@ public class Setting extends BaseEntity {
     @Column(name = "warehouse_id")
     private Long warehouseId;
 
+    @Column(name = "owner_id")
+    private Long ownerId;
+
     @Column(name = "value", nullable = false)
     @JdbcTypeCode(SqlTypes.JSON)
     private String value;
@@ -40,6 +43,14 @@ public class Setting extends BaseEntity {
 
     public void setWarehouseId(Long warehouseId) {
         this.warehouseId = warehouseId;
+    }
+
+    public Long getOwnerId() {
+        return ownerId;
+    }
+
+    public void setOwnerId(Long ownerId) {
+        this.ownerId = ownerId;
     }
 
     public String getValue() {

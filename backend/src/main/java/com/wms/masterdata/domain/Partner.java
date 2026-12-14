@@ -13,6 +13,9 @@ import jakarta.persistence.Table;
 @Table(name = "partners")
 public class Partner extends BaseEntity {
 
+    @Column(name = "owner_id")
+    private Long ownerId;
+
     @Column(name = "code", nullable = false, length = 50)
     private String code;
 
@@ -37,6 +40,14 @@ public class Partner extends BaseEntity {
 
     @Column(name = "is_active", nullable = false)
     private Boolean isActive;
+
+    public Long getOwnerId() {
+        return ownerId;
+    }
+
+    public void setOwnerId(Long ownerId) {
+        this.ownerId = ownerId;
+    }
 
     public String getCode() {
         return code;

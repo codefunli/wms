@@ -1,5 +1,6 @@
 package com.wms.outbound.service;
 
+import com.wms.masterdata.service.OwnerService;
 import com.wms.auth.service.AuthenticatedUser;
 import com.wms.auth.service.CurrentUser;
 import com.wms.common.data.Specs;
@@ -54,6 +55,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 public class OutboundOrderService {
 
+    private final OwnerService owners;
+
     private final OutboundOrderRepository orders;
     private final OutboundOrderLineRepository lines;
     private final WaveRepository waves;
@@ -67,10 +70,11 @@ public class OutboundOrderService {
     private final EntityManager em;
     private final Messages messages;
 
-    public OutboundOrderService(OutboundOrderRepository orders, OutboundOrderLineRepository lines, WaveRepository waves,
+    public OutboundOrderService(OwnerService owners, OutboundOrderRepository orders, OutboundOrderLineRepository lines, WaveRepository waves,
                                 WarehouseRepository warehouses, PartnerRepository partners, ProductRepository products,
                                 UomRepository uoms, UomConversionService conversion, DocumentNumberService numbers,
                                 JdbcTemplate jdbc, EntityManager em, Messages messages) {
+        this.owners = owners;
         this.orders = orders;
         this.lines = lines;
         this.waves = waves;
@@ -86,8 +90,8 @@ public class OutboundOrderService {
     }
 
     @Transactional(readOnly = true)
-    public Page<OutboundOrder> search(Long warehouseId, OutboundOrderStatus status, Long waveId, String q, Pageable pageable) {
-        Specification<OutboundOrder> spec = Specs.<OutboundOrder>eq("status", status).and(Specs.eq("waveId", waveId))
+    public Page<OutboundOrder> search(Long warehouseId, Long ownerId, OutboundOrderStatus status, Long waveId, String q, Pageable pageable) {
+        Specification<OutboundOrder> spec = Specs.<OutboundOrder>eq("status", status).and(Specs.eq("waveId", waveId)).and(Specs.eq("ownerId", ownerId))
                 .and(Specs.search(q, "orderNo", "externalRef", "shipToName", "shipToPhone"));
         if (warehouseId != null) {
             CurrentUser.requireWarehouse(warehouseId);
@@ -216,7 +220,7 @@ public class OutboundOrderService {
                 warehouseCode(o.getWarehouseId()), o.getCustomerId(), partnerName(o.getCustomerId()), o.getCarrierId(),
                 partnerName(o.getCarrierId()), o.getWaveId(), waveNo(o.getWaveId()), o.getOrderType(), o.getExternalRef(),
                 o.getPriority(), o.getRequiredDate(), o.getShipToName(), o.getShipToPhone(), o.getShipToAddress(), o.getNote(),
-                o.getCreatedAt(), views, allowedActions(o.getStatus()));
+                o.getCreatedAt(), views, allowedActions(o.getStatus()), o.getOwnerId(), owners.code(o.getOwnerId()));
     }
 
     @Transactional(readOnly = true)
@@ -232,7 +236,7 @@ public class OutboundOrderService {
         return new OrderSummary(o.getId(), o.getOrderNo(), o.getStatus(), o.getOrderType(), o.getWarehouseId(),
                 warehouseCode(o.getWarehouseId()), partnerName(o.getCustomerId()), partnerName(o.getCarrierId()),
                 o.getExternalRef(), o.getPriority(), o.getRequiredDate(), waveNo(o.getWaveId()), o.getCreatedAt(), ls.size(),
-                percent(allocated, ordered), percent(picked, ordered));
+                percent(allocated, ordered), percent(picked, ordered), o.getOwnerId(), owners.code(o.getOwnerId()));
     }
 
     /** Actions the UI may offer for a status; the server still checks each one. */
@@ -265,11 +269,11 @@ public class OutboundOrderService {
     }
 
     private void apply(OutboundOrder o, OrderRequest req) {
+        Long ownerId = owners.ownerOf(req.lines().stream().map(OrderLineRequest::productId).toList(), req.ownerId());
         for (Long pid : new Long[] {req.customerId(), req.carrierId()}) {
-            if (pid != null) {
-                partners.findById(pid).orElseThrow(() -> ApiException.notFound("partner", pid));
-            }
+            owners.checkPartner(pid, ownerId);
         }
+        o.setOwnerId(ownerId);
         o.setWarehouseId(req.warehouseId());
         o.setCustomerId(req.customerId());
         o.setCarrierId(req.carrierId());

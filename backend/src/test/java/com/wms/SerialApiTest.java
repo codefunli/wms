@@ -67,7 +67,7 @@ class SerialApiTest {
         jdbc.update("insert into settings (setting_key, warehouse_id, value) values ('outbound.serialAtPick', ?, 'false'::jsonb)", wh);
         ean = OutboundFlowApiTest.ean13("8930099" + String.format("%05d", Math.abs(n.hashCode()) % 100000));
         phone = jdbc.queryForObject("""
-                insert into products (sku, name, base_uom_id, track_serial, barcode) values (?, 'Điện thoại', ?, true, ?) returning id""",
+                insert into products (owner_id, sku, name, base_uom_id, track_serial, barcode) values ((select id from owners where code = 'DEFAULT'), ?, 'Điện thoại', ?, true, ?) returning id""",
                 Long.class, "PHONE-" + n, ea, ean);
     }
 

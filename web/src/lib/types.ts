@@ -5,11 +5,13 @@ export type OrderLine = {
   lotNo?: string; expiryDate?: string;
 };
 export type InboundOrder = {
+  ownerId?: number; ownerCode?: string;
   id: number; orderNo: string; status: string; version: number; warehouseId: number; warehouseCode?: string;
   supplierId?: number; supplierName?: string; orderType: string; externalRef?: string; expectedDate?: string; note?: string;
   createdAt: string; lines: OrderLine[]; allowedActions: string[];
 };
 export type OrderSummary = {
+  ownerId?: number; ownerCode?: string;
   id: number; orderNo: string; status: string; orderType: string; warehouseId: number; warehouseCode?: string;
   supplierId?: number; supplierName?: string; externalRef?: string; expectedDate?: string; createdAt: string;
   lineCount: number; progressPercent: number;
@@ -46,6 +48,7 @@ export type Task = {
   serialsRequired?: boolean;
 };
 export type Resolved = {
+  ownerId?: number; ownerCode?: string;
   productId: number; sku: string; name: string; uomId: number; uomCode: string; baseUomCode: string; factor: number;
   trackLot: boolean; trackExpiry: boolean; requiresQc: boolean; gs1: boolean; lotNo?: string; expiryDate?: string;
   productionDate?: string; count?: number; trackSerial: boolean; serial?: string;
@@ -84,6 +87,7 @@ export type OutboundLine = {
 };
 
 export type OutboundOrder = {
+  ownerId?: number; ownerCode?: string;
   id: number; orderNo: string; status: string; version: number; warehouseId: number; warehouseCode: string;
   customerId?: number; customerName?: string; carrierId?: number; carrierName?: string; waveId?: number; waveNo?: string;
   orderType: string; externalRef?: string; priority: number; requiredDate?: string; shipToName?: string;
@@ -91,6 +95,7 @@ export type OutboundOrder = {
 };
 
 export type OutboundSummary = {
+  ownerId?: number; ownerCode?: string;
   id: number; orderNo: string; status: string; orderType: string; warehouseId: number; warehouseCode: string;
   customerName?: string; carrierName?: string; externalRef?: string; priority: number; requiredDate?: string;
   waveNo?: string; createdAt: string; lineCount: number; allocatedPercent: number; pickedPercent: number;
@@ -175,6 +180,7 @@ export type StockAlert = {
   daysLeft?: number | null; qty: number; threshold?: number | null; lastPickAt?: string | null;
 };
 export type CountSummary = {
+  ownerId?: number; ownerCode?: string;
   id: number; countNo: string; countType: string; blind: boolean; status: string; scope: string; scheduledDate?: string | null;
   startedAt?: string | null; completedAt?: string | null; lineCount: number; countedLines: number; diffLines: number; createdAt: string;
 };
@@ -184,6 +190,7 @@ export type CountLine = {
   diffQty?: number | null; status: string; recountNo: number; needsRecount: boolean; countedByName?: string | null; countedAt?: string | null;
 };
 export type CountView = {
+  ownerId?: number; ownerCode?: string;
   id: number; countNo: string; warehouseId: number; countType: string; blind: boolean; status: string; zoneCode?: string | null;
   locationCode?: string | null; sku?: string | null; abcClass?: string | null; maxLocations?: number | null; scheduledDate?: string | null;
   startedAt?: string | null; completedAt?: string | null; note?: string | null; showSystemQty: boolean;
@@ -199,10 +206,12 @@ export type CountSerial = {
   bookStatus?: string | null; bookWarehouseCode?: string | null;
 };
 export type AdjustmentSummary = {
+  ownerId?: number; ownerCode?: string;
   id: number; adjNo: string; reasonCode: string; status: string; cycleCountId?: number | null; countNo?: string | null; lineCount: number;
   qtyIn: number; qtyOut: number; createdByName?: string | null; createdAt: string;
 };
 export type AdjustmentView = {
+  ownerId?: number; ownerCode?: string;
   id: number; adjNo: string; warehouseId: number; reasonCode: string; status: string; cycleCountId?: number | null; countNo?: string | null;
   note?: string | null; rejectReason?: string | null; createdBy?: number | null; createdByName?: string | null; createdAt: string;
   approvedByName?: string | null; approvedAt?: string | null; canApprove: boolean; version: number;
@@ -211,6 +220,7 @@ export type AdjustmentView = {
 
 // Customer returns (design doc 8.17)
 export type ReturnSummary = {
+  ownerId?: number; ownerCode?: string;
   id: number; returnNo: string; warehouseId: number; status: string; outboundOrderId?: number | null; orderNo?: string | null;
   customerId?: number | null; customerName?: string | null; externalRef?: string | null; reason?: string | null;
   lineCount: number; requestedQty: number; receivedQty: number; createdAt: string;
@@ -270,6 +280,7 @@ export type RoleView = { id: number; code: string; name: string; description?: s
 export type PermissionView = { code: string; module: string; label: string };
 export type SettingValue = number | boolean | string;
 export type SettingView = {
+  perOwner?: boolean; ownerValue?: SettingValue;
   key: string; group: string; label: string; help: string; type: "NUMBER" | "BOOLEAN" | "CHOICE" | "TEXT";
   defaultValue: SettingValue; min?: number; max?: number; options?: string[]; perWarehouse: boolean;
   globalValue?: SettingValue; warehouseValue?: SettingValue; effectiveValue: SettingValue;
@@ -283,7 +294,7 @@ export type Option = { value: string; label: string };
 // ---------- Master data (design doc 7.4.2)
 
 export type Product = {
-  id: number; sku: string; name: string; categoryId?: number; baseUomId: number; barcode?: string;
+  id: number; ownerId?: number; sku: string; name: string; categoryId?: number; baseUomId: number; barcode?: string;
   trackLot: boolean; trackExpiry: boolean; trackSerial: boolean; requiresQc: boolean; shelfLifeDays?: number;
   lengthCm?: number; widthCm?: number; heightCm?: number; weightKg?: number; minStock?: number; maxStock?: number;
   imageUrl?: string; isActive: boolean;
@@ -293,7 +304,7 @@ export type Category = { id: number; code: string; name: string; parentId?: numb
 export type CategoryNode = { id: number; code: string; name: string; children: CategoryNode[] };
 export type ProductUom = { id: number; uomId: number; conversionFactor: number; barcode?: string };
 export type Partner = {
-  id: number; code: string; name: string; type: "SUPPLIER" | "CUSTOMER" | "CARRIER"; taxCode?: string; phone?: string;
+  id: number; ownerId?: number | null; code: string; name: string; type: "SUPPLIER" | "CUSTOMER" | "CARRIER"; taxCode?: string; phone?: string;
   email?: string; address?: string; isActive: boolean;
 };
 export type Warehouse = { id: number; code: string; name: string; address?: string; isActive: boolean };
@@ -313,6 +324,7 @@ export type ImportResult = {
 
 // ---- Warehouse transfers (INV-04)
 export type TransferSummary = {
+  ownerId?: number; ownerCode?: string;
   id: number; transferNo: string; fromWarehouseId: number; fromWarehouseCode: string; toWarehouseId: number; toWarehouseCode: string;
   status: string; requiredDate?: string | null; lineCount: number; outboundOrderNo?: string | null; inboundOrderNo?: string | null;
   shippedAt?: string | null; receivedAt?: string | null; createdAt: string;
@@ -322,6 +334,7 @@ export type TransferLine = {
   qty: number; baseQty: number; shippedQty: number; receivedQty: number; inTransitQty: number; lostQty: number;
 };
 export type TransferView = {
+  ownerId?: number; ownerCode?: string;
   id: number; transferNo: string; fromWarehouseId: number; fromWarehouseCode: string; fromWarehouseName: string;
   toWarehouseId: number; toWarehouseCode: string; toWarehouseName: string; status: string; requiredDate?: string | null; note?: string | null;
   outboundOrderId?: number | null; outboundOrderNo?: string | null; outboundStatus?: string | null;
@@ -332,6 +345,7 @@ export type TransferView = {
 
 // Integration (SYS-06)
 export type ApiClientView = {
+  ownerId?: number; ownerCode?: string;
   id: number; code: string; name: string; userId: number; keyPrefix: string; scopes: string[]; warehouseIds: number[];
   active: boolean; expiresAt?: string | null; lastUsedAt?: string | null; createdAt: string; version: number; webhooks: number;
   rateLimitPerMinute?: number | null;

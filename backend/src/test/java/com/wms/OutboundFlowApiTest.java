@@ -519,8 +519,8 @@ class OutboundFlowApiTest {
 
     long product(String sku, boolean trackLot, boolean trackExpiry, String barcode) {
         return jdbc.queryForObject("""
-                insert into products (sku, name, base_uom_id, track_lot, track_expiry, barcode)
-                values (?, ?, ?, ?, ?, ?) returning id""", Long.class, sku + "-" + n, "Hàng " + sku, ea, trackLot, trackExpiry, barcode);
+                insert into products (owner_id, sku, name, base_uom_id, track_lot, track_expiry, barcode)
+                values ((select id from owners where code = 'DEFAULT'), ?, ?, ?, ?, ?, ?) returning id""", Long.class, sku + "-" + n, "Hàng " + sku, ea, trackLot, trackExpiry, barcode);
     }
 
     String barcode(long productId) {

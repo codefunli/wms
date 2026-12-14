@@ -71,7 +71,7 @@ public class SortService {
      */
     public SortResult sort(Long waveId, PackScanRequest req) {
         Wave w = batchWave(waveId);
-        UomConversionService.ScanMatch m = conversion.resolveScan(req.barcode().trim());
+        UomConversionService.ScanMatch m = conversion.resolveScan(req.barcode().trim(), waveOwners(w));
         Product product = m.scanned().product();
         BigDecimal units = req.qty() != null ? req.qty()
                 : m.gs1() != null && m.gs1().count() != null ? BigDecimal.valueOf(m.gs1().count()) : BigDecimal.ONE;
@@ -126,7 +126,7 @@ public class SortService {
      */
     public SortResult unsort(Long waveId, Long orderId, PackScanRequest req) {
         Wave w = batchWave(waveId);
-        UomConversionService.ScanMatch m = conversion.resolveScan(req.barcode().trim());
+        UomConversionService.ScanMatch m = conversion.resolveScan(req.barcode().trim(), waveOwners(w));
         Product product = m.scanned().product();
         BigDecimal units = req.qty() != null ? req.qty()
                 : m.gs1() != null && m.gs1().count() != null ? BigDecimal.valueOf(m.gs1().count()) : BigDecimal.ONE;
@@ -232,4 +232,12 @@ public class SortService {
         }
         return w;
     }
+
+    /** A wave may mix owners: a code shared between owners is read as the product of an owner in the wave. */
+    private java.util.function.Predicate<com.wms.masterdata.domain.Product> waveOwners(Wave w) {
+        java.util.Set<Long> ids = orderRepo.findAll(com.wms.common.data.Specs.<OutboundOrder>eq("waveId", w.getId())).stream()
+                .map(OutboundOrder::getOwnerId).collect(java.util.stream.Collectors.toSet());
+        return p -> ids.contains(p.getOwnerId());
+    }
+
 }

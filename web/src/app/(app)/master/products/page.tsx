@@ -7,6 +7,8 @@ import { ImportDialog } from "@/components/master/import-dialog";
 import { Button, Card, ErrorText, Field, Modal, Pager, Tabs, Td, Th, inputClass } from "@/components/ui";
 import { api, errorText, type PageResponse } from "@/lib/api";
 import { getUser } from "@/lib/session";
+import { OwnerField, useOwnerCode } from "@/components/owner-select";
+import { useOwnerMode, withOwner } from "@/lib/owner";
 import type { Category, Product, ProductUom, Uom } from "@/lib/types";
 
 const inlineInput = inputClass.replace("w-full ", "");
@@ -24,10 +26,12 @@ export default function ProductsPage() {
   const [page, setPage] = useState(0);
   const [editing, setEditing] = useState<Product | "new" | null>(null);
   const [importing, setImporting] = useState(false);
+  const { multi, ownerId } = useOwnerMode();
+  const ownerCode = useOwnerCode();
 
   const { data, isLoading, error } = useQuery({
-    queryKey: ["products", filter, page],
-    queryFn: () => api<PageResponse<Product>>(`/products?${new URLSearchParams({ ...filter, page: String(page), size: "20" })}`),
+    queryKey: ["products", filter, page, ownerId],
+    queryFn: () => api<PageResponse<Product>>(`/products?${new URLSearchParams(withOwner({ ...filter, page: String(page), size: "20" }, ownerId))}`),
   });
   const { data: categories } = useQuery({ queryKey: ["categories"], queryFn: () => api<Category[]>("/categories") });
   const { data: uoms } = useQuery({ queryKey: ["uoms"], queryFn: () => api<Uom[]>("/uoms") });
@@ -67,15 +71,16 @@ export default function ProductsPage() {
         <table className="w-full text-sm">
           <thead className="bg-slate-50">
             <tr>
-              <Th>{t("sku")}</Th><Th>{t("name")}</Th><Th>{tm("category")}</Th><Th>{tm("baseUom")}</Th><Th>{t("barcode")}</Th>
+              {multi && <Th>{tc("owner")}</Th>}<Th>{t("sku")}</Th><Th>{t("name")}</Th><Th>{tm("category")}</Th><Th>{tm("baseUom")}</Th><Th>{t("barcode")}</Th>
               <Th>{t("tracking")}</Th><Th right>{t("minStock")}</Th><Th>{t("status")}</Th><Th />
             </tr>
           </thead>
           <tbody>
-            {isLoading && <tr><td colSpan={9} className="px-3 py-6 text-center text-slate-400">{tc("loading")}</td></tr>}
-            {data?.content.length === 0 && <tr><td colSpan={9} className="px-3 py-6 text-center text-slate-400">{tc("empty")}</td></tr>}
+            {isLoading && <tr><td colSpan={multi ? 10 : 9} className="px-3 py-6 text-center text-slate-400">{tc("loading")}</td></tr>}
+            {data?.content.length === 0 && <tr><td colSpan={multi ? 10 : 9} className="px-3 py-6 text-center text-slate-400">{tc("empty")}</td></tr>}
             {data?.content.map((p) => (
               <tr key={p.id} className={`border-t border-slate-100 ${p.isActive ? "" : "text-slate-400"}`}>
+                {multi && <Td mono>{ownerCode(p.ownerId)}</Td>}
                 <Td mono className="whitespace-nowrap">{p.sku}</Td>
                 <Td>{p.name}</Td>
                 <Td>{catName(p.categoryId)}</Td>
@@ -103,7 +108,7 @@ export default function ProductsPage() {
       )}
       {importing && (
         <ImportDialog title={tm("importProducts")} endpoint="/products/import" template="/products/import/template"
-                      templateName="products-template.xlsx" onClose={() => setImporting(false)} onDone={refresh} />
+                      templateName="products-template.xlsx" params={withOwner({}, ownerId)} onClose={() => setImporting(false)} onDone={refresh} />
       )}
     </div>
   );
@@ -123,6 +128,8 @@ function ProductDialog({ product, categories, uoms, onClose, onSaved }: {
   const tm = useTranslations("master");
   const tc = useTranslations("common");
   const [tab, setTab] = useState<"general" | "units">("general");
+  const { ownerId: selectedOwner } = useOwnerMode();
+  const [ownerId, setOwnerId] = useState<number | null>(product?.ownerId ?? selectedOwner);
   const [form, setForm] = useState<Form>({
     sku: product?.sku ?? "", name: product?.name ?? "", barcode: str(product?.barcode), shelfLifeDays: str(product?.shelfLifeDays),
     lengthCm: str(product?.lengthCm), widthCm: str(product?.widthCm), heightCm: str(product?.heightCm), weightKg: str(product?.weightKg),
@@ -158,7 +165,7 @@ function ProductDialog({ product, categories, uoms, onClose, onSaved }: {
     setError(null);
     try {
       const body = {
-        sku: form.sku.trim(), name: form.name.trim(), barcode: form.barcode.trim() || null, imageUrl: form.imageUrl.trim() || null,
+        ownerId, sku: form.sku.trim(), name: form.name.trim(), barcode: form.barcode.trim() || null, imageUrl: form.imageUrl.trim() || null,
         categoryId: form.categoryId ? Number(form.categoryId) : null, baseUomId: form.baseUomId ? Number(form.baseUomId) : null,
         shelfLifeDays: num(form.shelfLifeDays), lengthCm: num(form.lengthCm), widthCm: num(form.widthCm), heightCm: num(form.heightCm),
         weightKg: num(form.weightKg), minStock: num(form.minStock), maxStock: num(form.maxStock),
@@ -184,6 +191,7 @@ function ProductDialog({ product, categories, uoms, onClose, onSaved }: {
       <div className="mt-4">
         {tab === "general" ? (
           <div className="grid grid-cols-2 gap-3">
+            <OwnerField value={ownerId} onChange={setOwnerId} disabled={!!product} className="col-span-2" />
             {text("sku", t("sku"), { required: true })}
             {text("barcode", t("barcode"))}
             <div className="col-span-2">{text("name", t("name"), { required: true })}</div>

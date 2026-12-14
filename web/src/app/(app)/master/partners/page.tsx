@@ -8,6 +8,8 @@ import { api, errorText, type PageResponse } from "@/lib/api";
 import { useEnumLabel } from "@/lib/enums";
 import { getUser } from "@/lib/session";
 import type { Partner } from "@/lib/types";
+import { OwnerField, useOwnerCode } from "@/components/owner-select";
+import { useOwnerMode, withOwner } from "@/lib/owner";
 
 const inlineInput = inputClass.replace("w-full ", "");
 const TYPES = ["SUPPLIER", "CUSTOMER", "CARRIER"] as const;
@@ -23,10 +25,12 @@ export default function PartnersPage() {
   const [filter, setFilter] = useState({ q: "", type: "" });
   const [page, setPage] = useState(0);
   const [editing, setEditing] = useState<Partner | "new" | null>(null);
+  const { multi, ownerId } = useOwnerMode();
+  const ownerCode = useOwnerCode();
 
   const { data, error } = useQuery({
-    queryKey: ["partners", filter, page],
-    queryFn: () => api<PageResponse<Partner>>(`/partners?${new URLSearchParams({ ...filter, page: String(page), size: "50", sort: "code" })}`),
+    queryKey: ["partners", filter, page, ownerId],
+    queryFn: () => api<PageResponse<Partner>>(`/partners?${new URLSearchParams(withOwner({ ...filter, page: String(page), size: "50", sort: "code" }, ownerId))}`),
   });
 
   return (
@@ -47,12 +51,13 @@ export default function PartnersPage() {
       <Card className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="bg-slate-50">
-            <tr><Th>{tm("code")}</Th><Th>{tm("name")}</Th><Th>{tm("type")}</Th><Th>{tm("taxCode")}</Th><Th>{tm("contact")}</Th><Th>{tm("address")}</Th><Th /></tr>
+            <tr>{multi && <Th>{tc("owner")}</Th>}<Th>{tm("code")}</Th><Th>{tm("name")}</Th><Th>{tm("type")}</Th><Th>{tm("taxCode")}</Th><Th>{tm("contact")}</Th><Th>{tm("address")}</Th><Th /></tr>
           </thead>
           <tbody>
-            {data?.content.length === 0 && <tr><td colSpan={7} className="px-3 py-6 text-center text-slate-500">{tc("empty")}</td></tr>}
+            {data?.content.length === 0 && <tr><td colSpan={multi ? 8 : 7} className="px-3 py-6 text-center text-slate-500">{tc("empty")}</td></tr>}
             {data?.content.map((p) => (
               <tr key={p.id} className={`border-t border-slate-100 align-top ${p.isActive ? "" : "text-slate-400"}`}>
+                {multi && <Td mono>{p.ownerId ? ownerCode(p.ownerId) : <span className="text-slate-400">{tm("sharedPartner")}</span>}</Td>}
                 <Td mono>{p.code}</Td>
                 <Td>{p.name}{!p.isActive && <span className="ml-2 text-xs">({tm("inactive")})</span>}</Td>
                 <Td>{label(p.type)}</Td>
@@ -80,10 +85,13 @@ function PartnerDialog({ partner, onClose, onSaved }: { partner: Partner | null;
     code: partner?.code ?? "", name: partner?.name ?? "", type: partner?.type ?? "SUPPLIER", taxCode: partner?.taxCode ?? "",
     phone: partner?.phone ?? "", email: partner?.email ?? "", address: partner?.address ?? "", isActive: partner?.isActive ?? true,
   });
+  const { ownerId: selectedOwner } = useOwnerMode();
+  const [ownerId, setOwnerId] = useState<number | null>(partner ? partner.ownerId ?? null : selectedOwner);
   const [error, setError] = useState<string | null>(null);
   const save = async () => {
     setError(null);
-    const body = { ...f, taxCode: f.taxCode || null, phone: f.phone || null, email: f.email || null, address: f.address || null };
+    // Carriers serve every client; suppliers and customers belong to one
+    const body = { ...f, ownerId: f.type === "CARRIER" ? null : ownerId, taxCode: f.taxCode || null, phone: f.phone || null, email: f.email || null, address: f.address || null };
     try {
       await api(partner ? `/partners/${partner.id}` : "/partners", { method: partner ? "PUT" : "POST", body: JSON.stringify(body) });
       onSaved();
@@ -94,6 +102,7 @@ function PartnerDialog({ partner, onClose, onSaved }: { partner: Partner | null;
   return (
     <Modal title={partner ? partner.name : tm("newPartner")} onClose={onClose} wide>
       <div className="grid grid-cols-2 gap-3">
+        {f.type !== "CARRIER" && <OwnerField value={ownerId} onChange={setOwnerId} className="col-span-2" />}
         <Field label={tm("code")}><input className={inputClass} value={f.code} onChange={(e) => setF({ ...f, code: e.target.value.toUpperCase() })} /></Field>
         <Field label={tm("type")}>
           <select className={inputClass} value={f.type} onChange={(e) => setF({ ...f, type: e.target.value as Partner["type"] })}>

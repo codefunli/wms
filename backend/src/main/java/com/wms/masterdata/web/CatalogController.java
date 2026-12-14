@@ -46,11 +46,12 @@ public class CatalogController {
 
     @GetMapping("/partners")
     @PreAuthorize(VIEW)
-    public PageResponse<PartnerResponse> partners(@RequestParam(required = false) PartnerType type,
+    public PageResponse<PartnerResponse> partners(@RequestParam(required = false) Long ownerId,
+                                                  @RequestParam(required = false) PartnerType type,
                                                   @RequestParam(required = false) String q,
                                                   @RequestParam(required = false) Boolean isActive,
                                                   @PageableDefault(size = 20, sort = "code", direction = Sort.Direction.ASC) Pageable pageable) {
-        return PageResponse.of(service.partners(type, q, isActive, pageable), PartnerResponse::of);
+        return PageResponse.of(service.partners(ownerId, type, q, isActive, pageable), PartnerResponse::of);
     }
 
     @GetMapping("/partners/{id}")

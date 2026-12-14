@@ -30,15 +30,27 @@ public class SettingsAdminService {
 
     /** One known setting; perWarehouse = false for keys that only have a global value. */
     public record Definition(String key, String group, Type type, Object defaultValue, BigDecimal min, BigDecimal max,
-                             List<String> options, boolean perWarehouse) {
+                             List<String> options, boolean perWarehouse, boolean perOwner) {
+
+        Definition(String key, String group, Type type, Object defaultValue, BigDecimal min, BigDecimal max,
+                   List<String> options, boolean perWarehouse) {
+            this(key, group, type, defaultValue, min, max, options, perWarehouse, false);
+        }
+
+        /** The same definition, also settable per owner (client). */
+        Definition owned() {
+            return new Definition(key, group, type, defaultValue, min, max, options, perWarehouse, true);
+        }
     }
 
     public record SettingView(String key, String group, String label, String help, Type type, Object defaultValue,
                               BigDecimal min, BigDecimal max, List<String> options, boolean perWarehouse,
-                              JsonNode globalValue, JsonNode warehouseValue, JsonNode effectiveValue) {
+                              JsonNode globalValue, JsonNode warehouseValue, JsonNode effectiveValue,
+                              boolean perOwner, JsonNode ownerValue) {
     }
 
-    public record SettingsUpdate(Long warehouseId, Map<String, JsonNode> values) {
+    /** ownerId: the values are that owner's own (warehouseId must then be left out). */
+    public record SettingsUpdate(Long warehouseId, Map<String, JsonNode> values, Long ownerId) {
     }
 
     private static final BigDecimal ZERO = BigDecimal.ZERO;
@@ -46,14 +58,14 @@ public class SettingsAdminService {
 
     // Order here is the order on screen; defaults match the callers' defaults (design doc 8.13)
     public static final List<Definition> DEFINITIONS = List.of(
-            num(OVER_RECEIPT_PERCENT, "inbound", 0, ZERO, HUNDRED),
-            num(MIN_SHELF_LIFE_PERCENT, "inbound", 70, ZERO, HUNDRED),
+            num(OVER_RECEIPT_PERCENT, "inbound", 0, ZERO, HUNDRED).owned(),
+            num(MIN_SHELF_LIFE_PERCENT, "inbound", 70, ZERO, HUNDRED).owned(),
             flag(ALLOW_MIXED_LOTS, "putaway", true),
             flag(ALLOW_MIXED_PRODUCTS, "putaway", false),
-            choice(OUT_DEFAULT_STRATEGY, "outbound", "FIFO", List.of("FIFO", "FEFO", "LIFO")),
-            num(OUT_MIN_REMAINING_SHELF_DAYS, "outbound", 30, ZERO, new BigDecimal("3650")),
-            flag(OUT_ALLOW_LOT_SUBSTITUTION, "outbound", true),
-            flag(OUT_ALLOW_PARTIAL_SHIPMENT, "outbound", false),
+            choice(OUT_DEFAULT_STRATEGY, "outbound", "FIFO", List.of("FIFO", "FEFO", "LIFO")).owned(),
+            num(OUT_MIN_REMAINING_SHELF_DAYS, "outbound", 30, ZERO, new BigDecimal("3650")).owned(),
+            flag(OUT_ALLOW_LOT_SUBSTITUTION, "outbound", true).owned(),
+            flag(OUT_ALLOW_PARTIAL_SHIPMENT, "outbound", false).owned(),
             flag(OUT_REQUIRE_PACKAGE_WEIGHT, "outbound", false),
             flag(OUT_SERIAL_AT_PICK, "outbound", true),
             flag(OUT_FULL_PALLET_FIRST, "outbound", true),
@@ -104,18 +116,26 @@ public class SettingsAdminService {
     /** Every known key with its global value and, when warehouseId is given, that warehouse's override. */
     @Transactional(readOnly = true)
     public List<SettingView> list(Long warehouseId) {
+        return list(warehouseId, null);
+    }
+
+    /** As {@link #list(Long)}, plus the owner's own values when ownerId is given (effective = owner > warehouse > global). */
+    @Transactional(readOnly = true)
+    public List<SettingView> list(Long warehouseId, Long ownerId) {
         if (warehouseId != null) {
             CurrentUser.requireWarehouse(warehouseId);
         }
-        Map<String, JsonNode> global = values(null);
-        Map<String, JsonNode> local = warehouseId == null ? Map.of() : values(warehouseId);
+        Map<String, JsonNode> global = values(null, null);
+        Map<String, JsonNode> local = warehouseId == null ? Map.of() : values(warehouseId, null);
+        Map<String, JsonNode> owned = ownerId == null ? Map.of() : values(null, ownerId);
         List<SettingView> out = new ArrayList<>();
         for (Definition d : DEFINITIONS) {
             JsonNode g = global.get(d.key());
             JsonNode w = d.perWarehouse() ? local.get(d.key()) : null;
-            JsonNode eff = w != null ? w : g != null ? g : json.valueToTree(d.defaultValue());
+            JsonNode o = d.perOwner() ? owned.get(d.key()) : null;
+            JsonNode eff = o != null ? o : w != null ? w : g != null ? g : json.valueToTree(d.defaultValue());
             out.add(new SettingView(d.key(), d.group(), messages.get("setting." + d.key()), messages.get("setting." + d.key() + ".help"),
-                    d.type(), d.defaultValue(), d.min(), d.max(), d.options(), d.perWarehouse(), g, w, eff));
+                    d.type(), d.defaultValue(), d.min(), d.max(), d.options(), d.perWarehouse(), g, w, eff, d.perOwner(), o));
         }
         return out;
     }
@@ -127,14 +147,24 @@ public class SettingsAdminService {
     @Transactional
     public List<SettingView> update(SettingsUpdate body) {
         Long wh = body.warehouseId();
+        Long owner = body.ownerId();
         if (wh != null) {
             CurrentUser.requireWarehouse(wh);
         }
-        Map<String, JsonNode> before = values(wh);
+        if (owner != null && wh != null) {
+            throw new ApiException(ErrorCode.VALIDATION_ERROR, "warehouseId");
+        }
+        if (owner != null && jdbc.queryForObject("select count(*) from owners where id = ?", Integer.class, owner) == 0) {
+            throw ApiException.notFound("owner", owner);
+        }
+        Map<String, JsonNode> before = values(wh, owner);
         for (var e : body.values().entrySet()) {
             Definition d = BY_KEY.get(e.getKey());
             if (d == null) {
                 throw new ApiException(ErrorCode.VALIDATION_ERROR, e.getKey());
+            }
+            if (owner != null && !d.perOwner()) {
+                throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.settingNotPerOwner", messages.get("setting." + d.key())));
             }
             if (wh != null && !d.perWarehouse()) {
                 throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.settingGlobalOnly", messages.get("setting." + d.key())));
@@ -145,24 +175,26 @@ public class SettingsAdminService {
                 continue;
             }
             if (v == null) {
-                jdbc.update("delete from settings where setting_key = ? and warehouse_id is not distinct from ?", d.key(), wh);
+                jdbc.update("delete from settings where setting_key = ? and warehouse_id is not distinct from ? and owner_id is not distinct from ?",
+                        d.key(), wh, owner);
             } else {
-                int n = jdbc.update("update settings set value = ?::jsonb, updated_at = now(), updated_by = ? where setting_key = ? and warehouse_id is not distinct from ?",
-                        v.toString(), CurrentUser.idOrNull(), d.key(), wh);
+                int n = jdbc.update("update settings set value = ?::jsonb, updated_at = now(), updated_by = ? where setting_key = ? and warehouse_id is not distinct from ? and owner_id is not distinct from ?",
+                        v.toString(), CurrentUser.idOrNull(), d.key(), wh, owner);
                 if (n == 0) {
-                    jdbc.update("insert into settings (setting_key, warehouse_id, value, created_by) values (?, ?, ?::jsonb, ?)",
-                            d.key(), wh, v.toString(), CurrentUser.idOrNull());
+                    jdbc.update("insert into settings (setting_key, warehouse_id, owner_id, value, created_by) values (?, ?, ?, ?::jsonb, ?)",
+                            d.key(), wh, owner, v.toString(), CurrentUser.idOrNull());
                 }
             }
             Map<String, Object> oldLog = new LinkedHashMap<>();
             oldLog.put("key", d.key());
             oldLog.put("warehouseId", wh);
+            oldLog.put("ownerId", owner);
             oldLog.put("value", old);
             Map<String, Object> newLog = new LinkedHashMap<>(oldLog);
             newLog.put("value", v);
             audit.log("UPDATE", "SETTING", wh, oldLog, newLog);
         }
-        return list(wh);
+        return list(wh, owner);
     }
 
     private JsonNode check(Definition d, JsonNode v) {
@@ -202,15 +234,15 @@ public class SettingsAdminService {
         return v;
     }
 
-    private Map<String, JsonNode> values(Long warehouseId) {
+    private Map<String, JsonNode> values(Long warehouseId, Long ownerId) {
         Map<String, JsonNode> out = new HashMap<>();
-        jdbc.query("select setting_key, value::text from settings where warehouse_id is not distinct from ?", rs -> {
+        jdbc.query("select setting_key, value::text from settings where warehouse_id is not distinct from ? and owner_id is not distinct from ?", rs -> {
             try {
                 out.put(rs.getString(1), json.readTree(rs.getString(2)));
             } catch (Exception e) {
                 // A value that is not JSON is ignored like a missing one
             }
-        }, warehouseId);
+        }, warehouseId, ownerId);
         return out;
     }
 

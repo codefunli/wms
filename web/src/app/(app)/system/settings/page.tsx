@@ -7,6 +7,7 @@ import { Button, Card, ErrorText, inputClass } from "@/components/ui";
 import { api, errorText } from "@/lib/api";
 import { useEnumLabel } from "@/lib/enums";
 import { getUser, type Me } from "@/lib/session";
+import { useOwnerMode } from "@/lib/owner";
 import type { SettingValue, SettingView } from "@/lib/types";
 
 /** Draft value per key; null means "remove the value at this scope". */
@@ -30,13 +31,18 @@ export default function SettingsPage() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const warehouseId = scope ? Number(scope) : null;
+  // Scope: "" global, "w:<id>" one warehouse, "o:<id>" one client (owner > warehouse > global)
+  const warehouseId = scope.startsWith("w:") ? Number(scope.slice(2)) : null;
+  const ownerId = scope.startsWith("o:") ? Number(scope.slice(2)) : null;
+  const { multi, owners } = useOwnerMode();
 
   const { data } = useQuery({
-    queryKey: ["settings", warehouseId],
-    queryFn: () => api<SettingView[]>(`/settings${warehouseId ? `?warehouseId=${warehouseId}` : ""}`),
+    queryKey: ["settings", warehouseId, ownerId],
+    queryFn: () => api<SettingView[]>(`/settings?${new URLSearchParams({
+      ...(warehouseId ? { warehouseId: String(warehouseId) } : {}), ...(ownerId ? { ownerId: String(ownerId) } : {}),
+    })}`),
   });
-  useEffect(() => setDraft({}), [warehouseId]);
+  useEffect(() => setDraft({}), [scope]);
 
   const groups = useMemo(() => {
     const m = new Map<string, SettingView[]>();
@@ -50,8 +56,8 @@ export default function SettingsPage() {
     setError(null);
     setMessage(null);
     try {
-      const res = await api<SettingView[]>("/settings", { method: "PUT", body: JSON.stringify({ warehouseId, values: draft }) });
-      qc.setQueryData(["settings", warehouseId], res);
+      const res = await api<SettingView[]>("/settings", { method: "PUT", body: JSON.stringify({ warehouseId, ownerId, values: draft }) });
+      qc.setQueryData(["settings", warehouseId, ownerId], res);
       setDraft({});
       setMessage(t("saved"));
     } catch (e) {
@@ -69,7 +75,8 @@ export default function SettingsPage() {
           <span className="text-slate-600">{t("scope")}</span>
           <select className={`${inlineInput} w-64`} value={scope} onChange={(e) => setScope(e.target.value)} disabled={changes > 0}>
             <option value="">{t("global")}</option>
-            {me?.warehouses.map((w) => <option key={w.id} value={w.id}>{t("forWarehouse", { name: `${w.code} · ${w.name}` })}</option>)}
+            {me?.warehouses.map((w) => <option key={w.id} value={`w:${w.id}`}>{t("forWarehouse", { name: `${w.code} · ${w.name}` })}</option>)}
+            {multi && owners.map((o) => <option key={o.id} value={`o:${o.id}`}>{t("forOwner", { name: `${o.code} · ${o.name}` })}</option>)}
           </select>
         </label>
       </div>
@@ -79,7 +86,7 @@ export default function SettingsPage() {
           <Card key={group} className="p-4">
             <h2 className="mb-2 text-sm font-semibold text-slate-700">{t(`groups.${group}`)}</h2>
             <div className="divide-y divide-slate-100">
-              {list.map((s) => <Row key={s.key} s={s} warehouse={warehouseId != null} draft={draft} setDraft={setDraft} />)}
+              {list.map((s) => <Row key={s.key} s={s} level={ownerId != null ? "owner" : warehouseId != null ? "warehouse" : "global"} draft={draft} setDraft={setDraft} />)}
             </div>
           </Card>
         ))}
@@ -96,16 +103,20 @@ export default function SettingsPage() {
   );
 }
 
-function Row({ s, warehouse, draft, setDraft }: { s: SettingView; warehouse: boolean; draft: Draft; setDraft: (d: Draft) => void }) {
+function Row({ s, level, draft, setDraft }: {
+  s: SettingView; level: "global" | "warehouse" | "owner"; draft: Draft; setDraft: (d: Draft) => void;
+}) {
   const t = useTranslations("system");
   const enumLabel = useEnumLabel();
   const show = (v?: SettingValue) => (v == null ? "—" : typeof v === "boolean" ? (v ? t("on") : t("off")) : s.type === "CHOICE" ? enumLabel(String(v)) : String(v));
-  const own = warehouse ? s.warehouseValue : s.globalValue; // value stored at this scope
+  const warehouse = level !== "global";
+  // value stored at this scope; an owner's value falls back to the global one (warehouses differ, so none is shown)
+  const own = level === "owner" ? s.ownerValue : level === "warehouse" ? s.warehouseValue : s.globalValue;
   const inherited = warehouse ? (s.globalValue ?? s.defaultValue) : s.defaultValue;
   const pending = s.key in draft;
   const stored = pending ? draft[s.key] : own;
   const value = stored ?? inherited;
-  const readOnly = warehouse && !s.perWarehouse;
+  const readOnly = level === "owner" ? !s.perOwner : warehouse && !s.perWarehouse;
 
   const set = (v: SettingValue | null) => {
     const next = { ...draft };
@@ -123,7 +134,7 @@ function Row({ s, warehouse, draft, setDraft }: { s: SettingView; warehouse: boo
         <div className="mt-1 text-xs text-slate-400">
           {t("defaultValue", { value: show(s.defaultValue) })}
           {warehouse && s.perWarehouse && <> · {t("globalValue", { value: show(s.globalValue ?? s.defaultValue) })}</>}
-          {readOnly && <> · {t("globalOnly")}</>}
+          {readOnly && <> · {level === "owner" ? t("notPerOwner") : t("globalOnly")}</>}
         </div>
       </div>
       <div className="flex flex-col items-start gap-1 sm:items-end">

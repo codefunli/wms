@@ -12,6 +12,8 @@ import { useEnumLabel } from "@/lib/enums";
 import { getUser } from "@/lib/session";
 import type { ReturnSummary } from "@/lib/types";
 import { useWarehouseId } from "@/lib/warehouse";
+import { OwnerTd, OwnerTh } from "@/components/owner-select";
+import { useOwnerMode, withOwner } from "@/lib/owner";
 
 const STATUSES = ["", "REQUESTED", "RECEIVING", "RECEIVED", "INSPECTED", "CLOSED", "CANCELLED"];
 
@@ -22,6 +24,7 @@ export default function ReturnsPage() {
   const format = useFormatter();
   const label = useEnumLabel();
   const warehouseId = useWarehouseId();
+  const { ownerId } = useOwnerMode();
   const canEdit = getUser()?.permissions.includes("RETURN_EDIT");
   const [status, setStatus] = useState("");
   const [q, setQ] = useState("");
@@ -29,9 +32,9 @@ export default function ReturnsPage() {
   const [page, setPage] = useState(0);
   const [creating, setCreating] = useState(false);
   const { data } = useQuery({
-    queryKey: ["returns", warehouseId, status, search, page],
+    queryKey: ["returns", ownerId, warehouseId, status, search, page],
     enabled: warehouseId != null,
-    queryFn: () => api<PageResponse<ReturnSummary>>(`/return-orders?${new URLSearchParams({ warehouseId: String(warehouseId), status, q: search, page: String(page), size: "30" })}`),
+    queryFn: () => api<PageResponse<ReturnSummary>>(`/return-orders?${new URLSearchParams(withOwner({ warehouseId: String(warehouseId), status, q: search, page: String(page), size: "30" }, ownerId))}`),
   });
 
   return (
@@ -56,7 +59,7 @@ export default function ReturnsPage() {
       <Card className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="bg-slate-50 text-slate-500">
-            <tr><Th>{t("returnNo")}</Th><Th>{t("order")}</Th><Th>{t("customer")}</Th><Th>{t("reason")}</Th><Th>{t("status")}</Th><Th right>{t("lines")}</Th><Th right>{t("requested")}</Th><Th right>{t("received")}</Th><Th>{t("createdAt")}</Th></tr>
+            <tr><Th>{t("returnNo")}</Th><OwnerTh /><Th>{t("order")}</Th><Th>{t("customer")}</Th><Th>{t("reason")}</Th><Th>{t("status")}</Th><Th right>{t("lines")}</Th><Th right>{t("requested")}</Th><Th right>{t("received")}</Th><Th>{t("createdAt")}</Th></tr>
           </thead>
           <tbody>
             {data?.content.length === 0 && <tr><td colSpan={9} className="px-4 py-6 text-center text-slate-400">{t("empty")}</td></tr>}
@@ -65,7 +68,7 @@ export default function ReturnsPage() {
                 <Td>
                   <Link href={`/inbound/returns/${r.id}`} className="font-mono text-sky-700 hover:underline">{r.returnNo}</Link>
                   {r.externalRef && <div className="text-xs text-slate-500">{r.externalRef}</div>}
-                </Td>
+                </Td><OwnerTd id={r.ownerId} />
                 <Td mono>{r.orderNo ?? "—"}</Td>
                 <Td>{r.customerName ?? "—"}</Td>
                 <Td className="max-w-56 truncate">{r.reason ?? "—"}</Td>

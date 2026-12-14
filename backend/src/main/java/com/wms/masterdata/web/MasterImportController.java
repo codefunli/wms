@@ -36,8 +36,9 @@ public class MasterImportController {
     @PostMapping(value = "/api/v1/products/import", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @PreAuthorize("hasAuthority('MASTER_EDIT')")
     public ImportResult importProducts(@RequestPart("file") MultipartFile file,
-                                       @RequestParam(defaultValue = "false") boolean dryRun) throws IOException {
-        return imports.importProducts(file.getInputStream(), dryRun);
+                                       @RequestParam(defaultValue = "false") boolean dryRun,
+                                       @RequestParam(required = false) Long ownerId) throws IOException {
+        return imports.importProducts(ownerId, file.getInputStream(), dryRun);
     }
 
     @GetMapping("/api/v1/locations/import/template")

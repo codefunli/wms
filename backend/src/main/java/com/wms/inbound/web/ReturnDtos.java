@@ -21,7 +21,8 @@ public final class ReturnDtos {
     }
 
     /** A return request; with outboundOrderId every line must point at a shipped line of that order. */
-    public record ReturnRequest(@NotNull Long warehouseId, Long outboundOrderId, Long customerId,
+    /** ownerId may be left out: it is then the outbound order's owner, or the owner of the lines' products. */
+    public record ReturnRequest(@NotNull Long warehouseId, Long ownerId, Long outboundOrderId, Long customerId,
                                 @Size(max = 50) String externalRef, @Size(max = 255) String reason, String note,
                                 @NotEmpty List<@Valid ReturnLineRequest> lines, Long version) {
     }
@@ -48,7 +49,7 @@ public final class ReturnDtos {
 
     public record ReturnSummary(Long id, String returnNo, Long warehouseId, ReturnOrderStatus status, Long outboundOrderId,
                                 String orderNo, Long customerId, String customerName, String externalRef, String reason,
-                                long lineCount, BigDecimal requestedQty, BigDecimal receivedQty, Instant createdAt) {
+                                long lineCount, BigDecimal requestedQty, BigDecimal receivedQty, Instant createdAt, Long ownerId, String ownerCode) {
     }
 
     public record ResultView(Long id, BigDecimal qty, ReturnCondition condition, ReturnDisposition disposition, Long taskId,
@@ -66,7 +67,7 @@ public final class ReturnDtos {
                              String orderNo, Long customerId, String customerName, String externalRef, String reason,
                              String note, Long receiveLocationId, String receiveLocationCode, String receivedByName,
                              Instant receivedAt, Instant closedAt, String createdByName, Instant createdAt,
-                             List<ReturnLineView> lines, Long version) {
+                             List<ReturnLineView> lines, Long version, Long ownerId, String ownerCode) {
     }
 
     /** What can still be returned against a shipped order line, per lot shipped. */

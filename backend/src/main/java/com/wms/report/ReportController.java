@@ -60,8 +60,9 @@ public class ReportController {
                                  @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate toDate,
                                  @RequestParam(required = false) String groupBy,
                                  @RequestParam(required = false) Integer days,
+                                 @RequestParam(required = false) Long ownerId,
                                  @RequestParam(defaultValue = "json") String format) {
-        ReportResult r = reports.run(code, new ReportService.Params(warehouseId, fromDate, toDate, groupBy, days));
+        ReportResult r = reports.run(code, new ReportService.Params(warehouseId, fromDate, toDate, groupBy, days, ownerId));
         if (!"xlsx".equals(format) && !"pdf".equals(format)) {
             return ResponseEntity.ok(r);
         }

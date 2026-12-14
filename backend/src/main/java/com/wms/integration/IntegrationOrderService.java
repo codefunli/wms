@@ -1,5 +1,6 @@
 package com.wms.integration;
 
+import com.wms.masterdata.service.OwnerService;
 import com.wms.auth.service.CurrentUser;
 import com.wms.common.error.ApiException;
 import com.wms.common.error.ErrorCode;
@@ -50,10 +51,12 @@ public class IntegrationOrderService {
     private final OutboundOrderService outbound;
     private final OutboundCancelService outboundCancel;
     private final EntityManager em;
+    private final OwnerService owners;
 
     public IntegrationOrderService(JdbcTemplate jdbc, InboundOrderService inbound, OutboundOrderService outbound,
-                                   OutboundCancelService outboundCancel, EntityManager em) {
+                                   OutboundCancelService outboundCancel, EntityManager em, OwnerService owners) {
         this.em = em;
+        this.owners = owners;
         this.jdbc = jdbc;
         this.inbound = inbound;
         this.outbound = outbound;
@@ -64,6 +67,7 @@ public class IntegrationOrderService {
 
     public PushResult pushInbound(InboundOrderPush req) {
         long wh = warehouse(req.warehouseCode());
+        long owner = owner(req.ownerCode());
         String ref = req.externalRef().trim();
         lock("in", wh, ref);
         InboundOrderType type = req.orderType() == null || req.orderType().isBlank() ? InboundOrderType.PURCHASE
@@ -71,21 +75,21 @@ public class IntegrationOrderService {
         if (type == InboundOrderType.TRANSFER) {
             throw new ApiException(ErrorCode.VALIDATION_ERROR, 1);
         }
-        Long supplier = req.supplierCode() == null || req.supplierCode().isBlank() ? null : partner(req.supplierCode(), "SUPPLIER");
+        Long supplier = req.supplierCode() == null || req.supplierCode().isBlank() ? null : partner(req.supplierCode(), "SUPPLIER", owner);
         List<InboundDtos.OrderLineRequest> lines = req.lines().stream().map(l -> {
-            long product = product(l.sku());
+            long product = product(l.sku(), owner);
             return new InboundDtos.OrderLineRequest(product, uom(l.uomCode(), product), l.qty(), blank(l.lotNo()), l.expiryDate());
         }).toList();
         Long existing = find("inbound_orders", wh, ref);
         if (existing == null) {
-            InboundOrder o = inbound.create(new InboundDtos.OrderRequest(wh, supplier, type, ref, req.expectedDate(),
+            InboundOrder o = inbound.create(new InboundDtos.OrderRequest(wh, owner, supplier, type, ref, req.expectedDate(),
                     blank(req.note()), null, lines));
             o = inbound.confirm(o.getId(), o.getVersion());
             return new PushResult(o.getId(), o.getOrderNo(), ref, o.getStatus().name(), true, false);
         }
         InboundOrder o = inbound.get(existing);
         if (o.getStatus().name().equals("DRAFT")) {
-            o = inbound.update(o.getId(), new InboundDtos.OrderRequest(wh, supplier, type, ref, req.expectedDate(),
+            o = inbound.update(o.getId(), new InboundDtos.OrderRequest(wh, owner, supplier, type, ref, req.expectedDate(),
                     blank(req.note()), o.getVersion(), lines));
             o = inbound.confirm(o.getId(), o.getVersion());
             return new PushResult(o.getId(), o.getOrderNo(), ref, o.getStatus().name(), false, true);
@@ -144,20 +148,21 @@ public class IntegrationOrderService {
 
     public PushResult pushOutbound(OutboundOrderPush req) {
         long wh = warehouse(req.warehouseCode());
+        long owner = owner(req.ownerCode());
         String ref = req.externalRef().trim();
         lock("out", wh, ref);
         if (req.priority() != null && (req.priority() < 1 || req.priority() > 9)) {
             throw new ApiException(ErrorCode.VALIDATION_ERROR, 1);
         }
-        Long customer = req.customerCode() == null || req.customerCode().isBlank() ? null : partner(req.customerCode(), "CUSTOMER");
-        Long carrier = req.carrierCode() == null || req.carrierCode().isBlank() ? null : partner(req.carrierCode(), "CARRIER");
+        Long customer = req.customerCode() == null || req.customerCode().isBlank() ? null : partner(req.customerCode(), "CUSTOMER", owner);
+        Long carrier = req.carrierCode() == null || req.carrierCode().isBlank() ? null : partner(req.carrierCode(), "CARRIER", owner);
         List<OutboundDtos.OrderLineRequest> lines = req.lines().stream().map(l -> {
-            long product = product(l.sku());
+            long product = product(l.sku(), owner);
             return new OutboundDtos.OrderLineRequest(product, uom(l.uomCode(), product), l.qty());
         }).toList();
         var shipTo = req.shipTo();
         Long existing = find("outbound_orders", wh, ref);
-        OutboundDtos.OrderRequest body = new OutboundDtos.OrderRequest(wh, customer, carrier, OutboundOrderType.SALES, ref,
+        OutboundDtos.OrderRequest body = new OutboundDtos.OrderRequest(wh, owner, customer, carrier, OutboundOrderType.SALES, ref,
                 req.priority(), req.requiredDate(), shipTo == null ? null : blank(shipTo.name()),
                 shipTo == null ? null : blank(shipTo.phone()), shipTo == null ? null : blank(shipTo.address()),
                 blank(req.note()), null, lines);
@@ -168,7 +173,7 @@ public class IntegrationOrderService {
         }
         OutboundOrder o = outbound.get(existing);
         if (o.getStatus().name().equals("DRAFT")) {
-            o = outbound.update(o.getId(), new OutboundDtos.OrderRequest(wh, customer, carrier, OutboundOrderType.SALES, ref,
+            o = outbound.update(o.getId(), new OutboundDtos.OrderRequest(wh, owner, customer, carrier, OutboundOrderType.SALES, ref,
                     body.priority(), body.requiredDate(), body.shipToName(), body.shipToPhone(), body.shipToAddress(),
                     body.note(), o.getVersion(), lines));
             o = outbound.confirm(o.getId(), o.getVersion());
@@ -246,6 +251,11 @@ public class IntegrationOrderService {
             filter += " and p.sku = ?";
             args.add(sku.trim());
         }
+        Long bound = CurrentUser.require().ownerId();
+        if (bound != null) {
+            filter += " and p.owner_id = ?";
+            args.add(bound);
+        }
         String having = "";
         if (updatedSince != null) {
             having = " having max(coalesce(b.updated_at, b.created_at)) >= ?";
@@ -300,8 +310,27 @@ public class IntegrationOrderService {
         return ids.get(0);
     }
 
-    private long product(String sku) {
-        List<Long> ids = jdbc.queryForList("select id from products where sku = ? and is_active", Long.class, sku.trim());
+    /**
+     * The owner of a pushed document: a client bound to an owner always works for that owner; any other client names
+     * one with ownerCode, which may be left out while the warehouse has a single owner.
+     */
+    private long owner(String ownerCode) {
+        Long bound = CurrentUser.require().ownerId();
+        String code = blank(ownerCode);
+        if (code == null) {
+            return bound != null ? bound : owners.resolve(null);
+        }
+        List<Long> ids = jdbc.queryForList("select id from owners where upper(code) = upper(?)", Long.class, code);
+        // Another owner's code answers as unknown to a bound client: it learns nothing about other owners
+        if (ids.isEmpty() || bound != null && !bound.equals(ids.get(0))) {
+            throw ApiException.codeNotFound("owner", code);
+        }
+        return owners.resolve(ids.get(0));
+    }
+
+    private long product(String sku, long owner) {
+        List<Long> ids = jdbc.queryForList("select id from products where sku = ? and owner_id = ? and is_active", Long.class,
+                sku.trim(), owner);
         if (ids.isEmpty()) {
             throw ApiException.codeNotFound("product", sku);
         }
@@ -319,9 +348,12 @@ public class IntegrationOrderService {
         return ids.get(0);
     }
 
-    private long partner(String code, String type) {
-        List<Long> ids = jdbc.queryForList("select id from partners where upper(code) = upper(?) and type = ? and is_active",
-                Long.class, code.trim(), type);
+    /** The owner's own supplier or customer; carriers are shared. */
+    private long partner(String code, String type, long owner) {
+        List<Long> ids = jdbc.queryForList("""
+                select id from partners where upper(code) = upper(?) and type = ? and is_active
+                  and (owner_id = ? or owner_id is null) order by owner_id nulls last limit 1""",
+                Long.class, code.trim(), type, owner);
         if (ids.isEmpty()) {
             throw ApiException.codeNotFound("partner", code);
         }
@@ -329,8 +361,10 @@ public class IntegrationOrderService {
     }
 
     private Long find(String table, long wh, String ref) {
+        Long bound = CurrentUser.require().ownerId();
         List<Long> ids = jdbc.queryForList("select id from " + table
-                + " where warehouse_id = ? and external_ref = ? and status <> 'CANCELLED' order by id desc limit 1", Long.class, wh, ref);
+                + " where warehouse_id = ? and external_ref = ? and status <> 'CANCELLED' and (?::bigint is null or owner_id = ?)"
+                + " order by id desc limit 1", Long.class, wh, ref, bound, bound);
         return ids.isEmpty() ? null : ids.get(0);
     }
 
@@ -338,8 +372,10 @@ public class IntegrationOrderService {
         Long id = find(table, wh, ref);
         if (id == null) {
             // A cancelled document is still reported, so the caller sees its final state
+            Long bound = CurrentUser.require().ownerId();
             List<Long> any = jdbc.queryForList("select id from " + table
-                    + " where warehouse_id = ? and external_ref = ? order by id desc limit 1", Long.class, wh, ref);
+                    + " where warehouse_id = ? and external_ref = ? and (?::bigint is null or owner_id = ?) order by id desc limit 1",
+                    Long.class, wh, ref, bound, bound);
             if (any.isEmpty()) {
                 throw ApiException.codeNotFound(table.startsWith("in") ? "inboundOrder" : "outboundOrder", ref);
             }

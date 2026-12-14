@@ -312,7 +312,7 @@ public class ReplenishmentService implements TaskConfirmHandler {
         }
         String lotNo = Specs.trimToNull(req.lotNo());
         if (Specs.trimToNull(req.scannedBarcode()) != null) {
-            UomConversionService.ScanMatch m = conversion.resolveScan(req.scannedBarcode().trim());
+            UomConversionService.ScanMatch m = conversion.resolveScan(req.scannedBarcode().trim(), p -> p.getId().equals(t.getProductId()));
             if (!m.scanned().product().getId().equals(t.getProductId())) {
                 throw new ApiException(ErrorCode.WRONG_PRODUCT, m.scanned().product().getSku(), t.getTaskNo());
             }

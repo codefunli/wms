@@ -10,6 +10,8 @@ import { api, ApiError, errorText, type PageResponse } from "@/lib/api";
 import { useEnumLabel } from "@/lib/enums";
 import type { OutboundOrder } from "@/lib/types";
 import { useWarehouseId } from "@/lib/warehouse";
+import { OwnerField } from "@/components/owner-select";
+import { useOwnerMode, withOwner } from "@/lib/owner";
 
 type Partner = { id: number; code: string; name: string; phone?: string; address?: string };
 type Line = { key: number; product?: Product; uomId?: number; orderedQty: string };
@@ -26,6 +28,8 @@ export function OutboundOrderForm({ order }: { order?: OutboundOrder }) {
   const router = useRouter();
   const qc = useQueryClient();
   const currentWarehouse = useWarehouseId();
+  const { ownerId: selectedOwner } = useOwnerMode();
+  const [ownerId, setOwnerId] = useState<number | null>(order?.ownerId ?? selectedOwner);
   const [customerId, setCustomerId] = useState(order?.customerId ? String(order.customerId) : "");
   const [carrierId, setCarrierId] = useState(order?.carrierId ? String(order.carrierId) : "");
   const [orderType, setOrderType] = useState(order?.orderType ?? "SALES");
@@ -48,7 +52,10 @@ export function OutboundOrderForm({ order }: { order?: OutboundOrder }) {
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
 
-  const { data: customers } = useQuery({ queryKey: ["partners", "CUSTOMER"], queryFn: () => api<PageResponse<Partner>>("/partners?type=CUSTOMER&isActive=true&size=200") });
+  const { data: customers } = useQuery({
+    queryKey: ["partners", "CUSTOMER", ownerId],
+    queryFn: () => api<PageResponse<Partner>>(`/partners?${new URLSearchParams(withOwner({ type: "CUSTOMER", isActive: "true", size: "200" }, ownerId))}`),
+  });
   const { data: carriers } = useQuery({ queryKey: ["partners", "CARRIER"], queryFn: () => api<PageResponse<Partner>>("/partners?type=CARRIER&isActive=true&size=200") });
   const { data: uomList } = useQuery({ queryKey: ["uoms"], queryFn: () => api<PageResponse<Uom> | Uom[]>("/uoms?size=200") });
   const uoms = new Map<number, Uom>((Array.isArray(uomList) ? uomList : (uomList?.content ?? [])).map((u) => [u.id, u]));
@@ -80,6 +87,7 @@ export function OutboundOrderForm({ order }: { order?: OutboundOrder }) {
     setFieldErrors({});
     const body = {
       warehouseId: order?.warehouseId ?? currentWarehouse,
+      ownerId,
       customerId: customerId ? Number(customerId) : null,
       carrierId: carrierId ? Number(carrierId) : null,
       orderType, externalRef: externalRef || null, priority: Number(priority), requiredDate: requiredDate || null,
@@ -109,6 +117,7 @@ export function OutboundOrderForm({ order }: { order?: OutboundOrder }) {
     <div className="space-y-4">
       <ErrorText>{error}</ErrorText>
       <Card className="grid grid-cols-1 gap-4 p-4 md:grid-cols-4">
+        <OwnerField value={ownerId} disabled={!!order} onChange={(id) => { setOwnerId(id); setCustomerId(""); }} />
         <Field label={t("customer")}>
           <select className={inputClass} value={customerId} onChange={(e) => pickCustomer(e.target.value)}>
             <option value="">—</option>
@@ -167,7 +176,7 @@ export function OutboundOrderForm({ order }: { order?: OutboundOrder }) {
               <tr key={l.key} className="border-t border-slate-100 align-top">
                 <td className="px-3 py-2 text-slate-400">{i + 1}</td>
                 <td className="px-3 py-2">
-                  <ProductPicker value={l.product} placeholder={ti("productPlaceholder")} onChange={(p) => update(l.key, { product: p, uomId: p.baseUomId })} />
+                  <ProductPicker ownerId={ownerId} value={l.product} placeholder={ti("productPlaceholder")} onChange={(p) => update(l.key, { product: p, uomId: p.baseUomId })} />
                   {fieldErrors[`lines[${i}].productId`] && <p className="mt-1 text-xs text-red-600">{fieldErrors[`lines[${i}].productId`]}</p>}
                 </td>
                 <td className="px-3 py-2"><UomSelect product={l.product} value={l.uomId} uoms={uoms} onChange={(id) => update(l.key, { uomId: id })} /></td>

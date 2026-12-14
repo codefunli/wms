@@ -40,11 +40,11 @@ public class TransferController {
 
     @GetMapping
     @PreAuthorize("hasAuthority('INVENTORY_VIEW')")
-    public PageResponse<TransferSummary> list(@RequestParam(required = false) Long warehouseId,
+    public PageResponse<TransferSummary> list(@RequestParam(required = false) Long warehouseId, @RequestParam(required = false) Long ownerId,
                                               @RequestParam(required = false) TransferOrderStatus status,
                                               @RequestParam(required = false) String q,
                                               @PageableDefault(size = 30, sort = "id", direction = Sort.Direction.DESC) Pageable pageable) {
-        return PageResponse.of(transfers.search(warehouseId, status, q, pageable), x -> x);
+        return PageResponse.of(transfers.search(warehouseId, ownerId, status, q, pageable), x -> x);
     }
 
     /** Every active warehouse may receive a transfer, including ones the user cannot operate in. */

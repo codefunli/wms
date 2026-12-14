@@ -8,6 +8,7 @@ import { Button, Card, ErrorText, Field, Td, Th, inputClass } from "@/components
 import { api, download, errorText } from "@/lib/api";
 import type { ReportColumnType, ReportResult } from "@/lib/types";
 import { useWarehouseId } from "@/lib/warehouse";
+import { useOwnerMode } from "@/lib/owner";
 
 const PERIOD = ["stock-movement", "inventory-accuracy", "on-time-shipping", "productivity"];
 const DAYS: Record<string, number> = { expiring: 30, "slow-moving": 90 };
@@ -15,11 +16,16 @@ const DAYS: Record<string, number> = { expiring: 30, "slow-moving": 90 };
 type Params = { fromDate: string; toDate: string; groupBy: string; days: string };
 
 /** One report (RPT-02 … RPT-05): parameters, a table formatted by column type, Excel and PDF export. */
+const OWNER_REPORTS = ["stock-movement", "abc", "expiring", "slow-moving", "on-time-shipping"];
+
 export default function ReportPage({ params }: { params: Promise<{ code: string }> }) {
   const { code } = use(params);
   const t = useTranslations("reports");
   const format = useFormatter();
   const warehouseId = useWarehouseId();
+  // Reports about goods and orders follow the client chosen in the top bar; counts and staff work are warehouse-wide
+  const { ownerId: selectedOwner } = useOwnerMode();
+  const ownerId = OWNER_REPORTS.includes(code) ? selectedOwner : null;
   const period = PERIOD.includes(code);
   const [form, setForm] = useState<Params>(() => ({ ...range("last30"), groupBy: "product", days: String(DAYS[code] ?? "") }));
   const [applied, setApplied] = useState<Params>(form);
@@ -31,11 +37,12 @@ export default function ReportPage({ params }: { params: Promise<{ code: string 
     if (period) { q.set("fromDate", p.fromDate); q.set("toDate", p.toDate); }
     if (code === "stock-movement") q.set("groupBy", p.groupBy);
     if (code in DAYS && p.days) q.set("days", p.days);
+    if (ownerId) q.set("ownerId", String(ownerId));
     if (fmt) q.set("format", fmt);
     return `/reports/${code}?${q}`;
   };
   const { data, error: loadError, isFetching } = useQuery({
-    queryKey: ["report", code, warehouseId, applied],
+    queryKey: ["report", code, warehouseId, ownerId, applied],
     enabled: warehouseId != null,
     queryFn: () => api<ReportResult>(query(applied)),
   });

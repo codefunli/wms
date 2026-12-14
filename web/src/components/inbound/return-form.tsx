@@ -9,6 +9,8 @@ import { Button, ErrorText, Field, inputClass, Modal, Td, Th } from "@/component
 import { api, errorText, type PageResponse } from "@/lib/api";
 import type { ReturnableLine, ReturnView, ShippedOrder } from "@/lib/types";
 import { useWarehouseId } from "@/lib/warehouse";
+import { OwnerField } from "@/components/owner-select";
+import { useOwnerMode, withOwner } from "@/lib/owner";
 
 type ManualLine = { key: number; product?: Product; qty: string };
 
@@ -33,6 +35,8 @@ export function ReturnForm({ onClose, existing }: { onClose: () => void; existin
   const [manual, setManual] = useState<ManualLine[]>(existing && !existing.outboundOrderId
     ? existing.lines.map((l, i) => ({ key: i, product: { id: l.productId, sku: l.sku, name: l.productName } as Product, qty: String(l.qty) }))
     : [{ key: 0, qty: "" }]);
+  const { ownerId: selectedOwner } = useOwnerMode();
+  const [ownerId, setOwnerId] = useState<number | null>(existing?.ownerId ?? selectedOwner);
   const [customerId, setCustomerId] = useState(existing?.customerId ? String(existing.customerId) : "");
   const [externalRef, setExternalRef] = useState(existing?.externalRef ?? "");
   const [reason, setReason] = useState(existing?.reason ?? "");
@@ -51,9 +55,9 @@ export function ReturnForm({ onClose, existing }: { onClose: () => void; existin
     queryFn: () => api<ReturnableLine[]>(`/return-orders/returnable?outboundOrderId=${order!.id}${existing ? `&excludeReturnId=${existing.id}` : ""}`),
   });
   const { data: customers } = useQuery({
-    queryKey: ["partners", "CUSTOMER"],
+    queryKey: ["partners", "CUSTOMER", ownerId],
     enabled: mode === "manual",
-    queryFn: () => api<PageResponse<Partner>>("/partners?type=CUSTOMER&isActive=true&size=200"),
+    queryFn: () => api<PageResponse<Partner>>(`/partners?${new URLSearchParams(withOwner({ type: "CUSTOMER", isActive: "true", size: "200" }, ownerId))}`),
   });
 
   async function save() {
@@ -65,7 +69,7 @@ export function ReturnForm({ onClose, existing }: { onClose: () => void; existin
           .map(({ r, qty }) => ({ outboundOrderLineId: r.outboundOrderLineId, productId: r.productId, lotId: r.lotId ?? null, qty }))
         : manual.filter((m) => m.product && Number(m.qty) > 0).map((m) => ({ productId: m.product!.id, qty: Number(m.qty) }));
       const body = JSON.stringify({
-        warehouseId, outboundOrderId: mode === "order" ? order?.id : null, customerId: mode === "manual" && customerId ? Number(customerId) : null,
+        warehouseId, ownerId: mode === "manual" ? ownerId : null, outboundOrderId: mode === "order" ? order?.id : null, customerId: mode === "manual" && customerId ? Number(customerId) : null,
         externalRef: externalRef || null, reason: reason || null, note: note || null, lines, version: existing?.version,
       });
       const r = await api<ReturnView>(existing ? `/return-orders/${existing.id}` : "/return-orders", { method: existing ? "PUT" : "POST", body });
@@ -146,6 +150,7 @@ export function ReturnForm({ onClose, existing }: { onClose: () => void; existin
 
       {mode === "manual" && (
         <div className="mb-3 space-y-2">
+          <OwnerField value={ownerId} disabled={!!existing} onChange={(id) => { setOwnerId(id); setCustomerId(""); }} />
           <Field label={t("customer")}>
             <select className={inputClass} value={customerId} onChange={(e) => setCustomerId(e.target.value)}>
               <option value="">—</option>
@@ -155,7 +160,7 @@ export function ReturnForm({ onClose, existing }: { onClose: () => void; existin
           {manual.map((m) => (
             <div key={m.key} className="flex items-center gap-2">
               <div className="flex-1">
-                <ProductPicker value={m.product} placeholder={t("product")}
+                <ProductPicker ownerId={ownerId} value={m.product} placeholder={t("product")}
                   onChange={(p) => setManual((ms) => ms.map((x) => (x.key === m.key ? { ...x, product: p } : x)))} />
               </div>
               <input type="number" min={0} className={`${inputClass} w-28 text-right`} placeholder={t("qty")} value={m.qty}

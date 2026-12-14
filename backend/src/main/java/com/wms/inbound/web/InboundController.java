@@ -74,10 +74,11 @@ public class InboundController {
     @GetMapping("/inbound-orders")
     @PreAuthorize("hasAuthority('INBOUND_VIEW')")
     public PageResponse<OrderSummary> list(@RequestParam(required = false) Long warehouseId,
+                                           @RequestParam(required = false) Long ownerId,
                                            @RequestParam(required = false) InboundOrderStatus status,
                                            @RequestParam(required = false) String q,
                                            @PageableDefault(size = 20, sort = "id", direction = Sort.Direction.DESC) Pageable pageable) {
-        return PageResponse.of(orders.search(warehouseId, status, q, pageable), orders::summary);
+        return PageResponse.of(orders.search(warehouseId, ownerId, status, q, pageable), orders::summary);
     }
 
     @GetMapping("/inbound-orders/{id}")

@@ -51,6 +51,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional(readOnly = true)
 public class OutboundDocumentService {
 
+    private final com.wms.masterdata.service.OwnerService owners;
+
     private final LabelRenderer renderer;
     private final OutboundOrderService orders;
     private final OutboundOrderRepository orderRepo;
@@ -66,11 +68,12 @@ public class OutboundDocumentService {
     private final Messages messages;
     private final JdbcTemplate jdbc;
 
-    public OutboundDocumentService(LabelRenderer renderer, OutboundOrderService orders, OutboundOrderRepository orderRepo,
+    public OutboundDocumentService(com.wms.masterdata.service.OwnerService owners, LabelRenderer renderer, OutboundOrderService orders, OutboundOrderRepository orderRepo,
                                    PackingService packing, ShippingPackageItemRepository items, ShipmentRepository shipments,
                                    WarehouseTaskRepository tasks, WarehouseRepository warehouses, ProductRepository products,
                                    UomRepository uoms, LocationRepository locations, LotRepository lots, Messages messages,
                                    JdbcTemplate jdbc) {
+        this.owners = owners;
         this.jdbc = jdbc;
         this.renderer = renderer;
         this.orders = orders;
@@ -91,7 +94,7 @@ public class OutboundDocumentService {
     public List<ShippingLabel> shippingLabels(Long orderId, Long packageId) {
         OutboundOrder o = orders.get(orderId);
         List<ShippingPackage> all = packing.packagesOf(o.getId());
-        String from = warehouses.findById(o.getWarehouseId()).map(w -> w.getName()).orElse("");
+        String from = owners.sender(o.getOwnerId(), warehouses.findById(o.getWarehouseId()).map(w -> w.getName()).orElse(""));
         List<ShippingLabel> out = new ArrayList<>();
         for (int i = 0; i < all.size(); i++) {
             ShippingPackage p = all.get(i);
@@ -281,7 +284,7 @@ public class OutboundDocumentService {
                 select count(distinct pk.id) from packages pk where pk.outbound_order_id = ?
                 and exists (select 1 from package_items pi where pi.package_id = pk.id)""", Long.class, o.getId());
         String summary = messages.get("label.deliverySummary", cartons, total.stripTrailingZeros().toPlainString());
-        DeliveryNote note = new DeliveryNote(o.getOrderNo(), o.getExternalRef(), date.format(df), wh.getName(), wh.getAddress(),
+        DeliveryNote note = new DeliveryNote(o.getOrderNo(), o.getExternalRef(), date.format(df), owners.sender(o.getOwnerId(), wh.getName()), wh.getAddress(),
                 o.getShipToName() != null ? o.getShipToName() : orders.partnerName(o.getCustomerId()), o.getShipToPhone(),
                 o.getShipToAddress(), String.join("; ", carrierParts), summary, lines, o.getNote());
         DeliveryCaptions c = new DeliveryCaptions(messages.get("label.deliveryNote"), messages.get("label.from"), messages.get("label.to"),

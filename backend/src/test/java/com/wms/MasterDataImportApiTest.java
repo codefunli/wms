@@ -71,7 +71,7 @@ class MasterDataImportApiTest {
         String cat = "C" + n;
         jdbc.update("insert into categories (code, name) values (?, 'Danh mục')", cat);
         String existing = "OLD-" + n;
-        jdbc.update("insert into products (sku, name, base_uom_id, track_lot) values (?, 'Cũ', ?, true)", existing, uom);
+        jdbc.update("insert into products (owner_id, sku, name, base_uom_id, track_lot) values ((select id from owners where code = 'DEFAULT'), ?, 'Cũ', ?, true)", existing, uom);
 
         // One bad row (unknown unit) and one duplicate SKU: nothing is written, every error is reported
         byte[] bad = xlsx(header, List.of(

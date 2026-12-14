@@ -31,7 +31,9 @@ public final class OutboundDtos {
                                    @NotNull @Positive BigDecimal orderedQty) {
     }
 
+    /** ownerId may be left out: it is then the owner of the lines' products (or the only owner). */
     public record OrderRequest(@NotNull Long warehouseId,
+                               Long ownerId,
                                Long customerId,
                                Long carrierId,
                                OutboundOrderType orderType,
@@ -57,13 +59,13 @@ public final class OutboundDtos {
                             String warehouseCode, Long customerId, String customerName, Long carrierId, String carrierName,
                             Long waveId, String waveNo, OutboundOrderType orderType, String externalRef, Short priority,
                             LocalDate requiredDate, String shipToName, String shipToPhone, String shipToAddress,
-                            String note, Instant createdAt, List<OrderLineView> lines, List<String> actions) {
+                            String note, Instant createdAt, List<OrderLineView> lines, List<String> actions, Long ownerId, String ownerCode) {
     }
 
     public record OrderSummary(Long id, String orderNo, OutboundOrderStatus status, OutboundOrderType orderType,
                                Long warehouseId, String warehouseCode, String customerName, String carrierName,
                                String externalRef, Short priority, LocalDate requiredDate, String waveNo,
-                               Instant createdAt, int lineCount, int allocatedPercent, int pickedPercent) {
+                               Instant createdAt, int lineCount, int allocatedPercent, int pickedPercent, Long ownerId, String ownerCode) {
     }
 
     public record ReservationView(Long id, Long lineId, Integer lineNo, String sku, Long locationId, String locationCode,

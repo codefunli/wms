@@ -189,7 +189,6 @@ public class ShipmentService {
         }
         List<Long> packageIds = loaded.stream().map(ShippingPackage::getId).toList();
         serials.requireComplete(packageIds);
-        boolean allowPartial = settings.flag(SettingsService.OUT_ALLOW_PARTIAL_SHIPMENT, s.getWarehouseId(), false);
         for (Long orderId : new TreeSet<>(loaded.stream().map(ShippingPackage::getOutboundOrderId).toList())) {
             OutboundOrder o = orders.lock(orderId);
             if (o.getStatus() != OutboundOrderStatus.PACKED) {
@@ -200,7 +199,8 @@ public class ShipmentService {
             }
             List<OutboundOrderLine> ls = orders.lines(o.getId());
             boolean shortage = ls.stream().anyMatch(l -> l.getPickedQty().compareTo(orders.orderedBase(l)) < 0);
-            if (shortage && !allowPartial) {
+            // A shipment may carry several owners' orders: each order follows its owner's rule
+            if (shortage && !settings.flag(SettingsService.OUT_ALLOW_PARTIAL_SHIPMENT, s.getWarehouseId(), o.getOwnerId(), false)) {
                 throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.partialShipment", o.getOrderNo()));
             }
             Map<Long, OutboundOrderLine> byId = new LinkedHashMap<>();

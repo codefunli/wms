@@ -1,5 +1,6 @@
 package com.wms.inventory.service;
 
+import com.wms.masterdata.service.OwnerService;
 import com.wms.realtime.NotificationService;
 import com.wms.auth.service.AuthenticatedUser;
 import com.wms.auth.service.CurrentUser;
@@ -77,6 +78,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 public class TransferService {
 
+    private final OwnerService owners;
+
     private final NotificationService notifications;
 
     public static final String PREFIX = "CK";
@@ -98,7 +101,7 @@ public class TransferService {
     private final EntityManager em;
     private final Messages messages;
 
-    public TransferService(TransferOrderRepository transfers, TransferOrderLineRepository lines,
+    public TransferService(OwnerService owners, TransferOrderRepository transfers, TransferOrderLineRepository lines,
                            WarehouseRepository warehouses, ProductRepository products, UomRepository uoms,
                            LotRepository lots, UomConversionService conversion, OutboundOrderService outbound,
                            OutboundOrderRepository outboundOrders, OutboundCancelService outboundCancel,
@@ -106,6 +109,7 @@ public class TransferService {
                            InboundOrderLineRepository inboundLines, DocumentNumberService numbers, EntityManager em,
                            Messages messages,
             NotificationService notifications) {
+        this.owners = owners;
         this.notifications = notifications;
         this.transfers = transfers;
         this.lines = lines;
@@ -127,8 +131,8 @@ public class TransferService {
 
     /** Transfers leaving or arriving at the warehouse (all accessible warehouses when none is given). */
     @Transactional(readOnly = true)
-    public Page<TransferSummary> search(Long warehouseId, TransferOrderStatus status, String q, Pageable pageable) {
-        Specification<TransferOrder> spec = Specs.<TransferOrder>eq("status", status).and(Specs.search(q, "transferNo"));
+    public Page<TransferSummary> search(Long warehouseId, Long ownerId, TransferOrderStatus status, String q, Pageable pageable) {
+        Specification<TransferOrder> spec = Specs.<TransferOrder>eq("status", status).and(Specs.eq("ownerId", ownerId)).and(Specs.search(q, "transferNo"));
         if (warehouseId != null) {
             CurrentUser.requireWarehouse(warehouseId);
             spec = spec.and((r, cq, cb) -> cb.or(cb.equal(r.get("fromWarehouseId"), warehouseId),
@@ -190,7 +194,7 @@ public class TransferService {
         Warehouse to = warehouses.findById(t.getToWarehouseId()).orElseThrow();
         List<OutboundDtos.OrderLineRequest> orderLines = ls.stream()
                 .map(l -> new OutboundDtos.OrderLineRequest(l.getProductId(), l.getUomId(), l.getQty())).toList();
-        OutboundOrder o = outbound.create(new OutboundDtos.OrderRequest(t.getFromWarehouseId(), null, null,
+        OutboundOrder o = outbound.create(new OutboundDtos.OrderRequest(t.getFromWarehouseId(), t.getOwnerId(), null, null,
                 OutboundOrderType.TRANSFER, t.getTransferNo(), (short) 5, t.getRequiredDate(),
                 to.getCode() + " · " + to.getName(), null, to.getAddress(), t.getNote(), null, orderLines));
         outbound.confirm(o.getId(), null);
@@ -282,6 +286,7 @@ public class TransferService {
         InboundOrder in = new InboundOrder();
         in.setOrderNo(numbers.next("PN"));
         in.setWarehouseId(t.getToWarehouseId());
+        in.setOwnerId(t.getOwnerId());
         in.setOrderType(InboundOrderType.TRANSFER);
         in.setExternalRef(t.getTransferNo());
         in.setExpectedDate(t.getRequiredDate());
@@ -337,7 +342,7 @@ public class TransferService {
                 to.getCode(), to.getName(), t.getStatus(), t.getRequiredDate(), t.getNote(),
                 o == null ? null : o.getId(), o == null ? null : o.getOrderNo(), o == null ? null : o.getStatus().name(),
                 in == null ? null : in.getId(), in == null ? null : in.getOrderNo(), in == null ? null : in.getStatus().name(),
-                t.getShippedAt(), t.getReceivedAt(), t.getCreatedAt(), t.getVersion(), lvs, allowedActions(t.getStatus()));
+                t.getShippedAt(), t.getReceivedAt(), t.getCreatedAt(), t.getVersion(), lvs, allowedActions(t.getStatus()), t.getOwnerId(), owners.code(t.getOwnerId()));
     }
 
     private TransferSummary summary(TransferOrder t) {
@@ -346,7 +351,7 @@ public class TransferService {
                 (int) lines.count(Specs.<TransferOrderLine>eq("transferOrderId", t.getId())),
                 t.getOutboundOrderId() == null ? null : outboundOrders.findById(t.getOutboundOrderId()).map(OutboundOrder::getOrderNo).orElse(null),
                 t.getInboundOrderId() == null ? null : inboundOrders.findById(t.getInboundOrderId()).map(InboundOrder::getOrderNo).orElse(null),
-                t.getShippedAt(), t.getReceivedAt(), t.getCreatedAt());
+                t.getShippedAt(), t.getReceivedAt(), t.getCreatedAt(), t.getOwnerId(), owners.code(t.getOwnerId()));
     }
 
     public static List<String> allowedActions(TransferOrderStatus s) {
@@ -372,6 +377,7 @@ public class TransferService {
         if (!Boolean.TRUE.equals(to.getIsActive())) {
             throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.warehouseInactive", to.getCode()));
         }
+        t.setOwnerId(owners.ownerOf(req.lines().stream().map(LineRequest::productId).toList(), req.ownerId()));
         t.setFromWarehouseId(req.fromWarehouseId());
         t.setToWarehouseId(req.toWarehouseId());
         t.setRequiredDate(req.requiredDate());

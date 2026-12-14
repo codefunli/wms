@@ -34,6 +34,7 @@ import java.util.Map;
 import java.util.Set;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -48,9 +49,11 @@ public class CatalogService {
     private final ProductRepository products;
     private final ProductUomRepository productUoms;
     private final Messages messages;
+    private final OwnerService owners;
 
     public CatalogService(PartnerRepository partners, UomRepository uoms, CategoryRepository categories,
-                          ProductRepository products, ProductUomRepository productUoms, Messages messages) {
+                          ProductRepository products, ProductUomRepository productUoms, Messages messages, OwnerService owners) {
+        this.owners = owners;
         this.partners = partners;
         this.uoms = uoms;
         this.categories = categories;
@@ -62,8 +65,11 @@ public class CatalogService {
     // ---------- Partners
 
     @Transactional(readOnly = true)
-    public Page<Partner> partners(PartnerType type, String q, Boolean isActive, Pageable pageable) {
-        return partners.findAll(Specs.<Partner>eq("type", type).and(eq("isActive", isActive)).and(search(q, "code", "name")), pageable);
+    public Page<Partner> partners(Long ownerId, PartnerType type, String q, Boolean isActive, Pageable pageable) {
+        // An owner's partners plus the shared ones (carriers)
+        Specification<Partner> owned = ownerId == null ? null
+                : (r, query, cb) -> cb.or(cb.equal(r.get("ownerId"), ownerId), cb.isNull(r.get("ownerId")));
+        return partners.findAll(Specs.<Partner>eq("type", type).and(eq("isActive", isActive)).and(search(q, "code", "name")).and(owned), pageable);
     }
 
     @Transactional(readOnly = true)
@@ -75,9 +81,14 @@ public class CatalogService {
     public Partner savePartner(Long id, PartnerRequest req) {
         Partner p = id == null ? new Partner() : partner(id);
         String code = req.code().trim();
-        if (partners.exists(Specs.<Partner>eq("code", code).and(notId(p.getId())))) {
+        // Suppliers and customers are an owner's own; carriers serve every owner
+        Long ownerId = req.type() == PartnerType.CARRIER ? null
+                : owners.resolve(req.ownerId() != null ? req.ownerId() : p.getOwnerId());
+        Specification<Partner> sameOwner = (r, q, cb) -> ownerId == null ? cb.isNull(r.get("ownerId")) : cb.equal(r.get("ownerId"), ownerId);
+        if (partners.exists(Specs.<Partner>eq("code", code).and(sameOwner).and(notId(p.getId())))) {
             throw new ApiException(ErrorCode.DUPLICATE_CODE, code);
         }
+        p.setOwnerId(ownerId);
         p.setCode(code);
         p.setName(req.name().trim());
         p.setType(req.type());
@@ -191,6 +202,7 @@ public class CatalogService {
     @Transactional
     public List<ProductUom> replaceProductUoms(Long productId, List<ProductUomItem> items) {
         Product product = product(productId);
+        owners.lockBarcodes(product.getOwnerId());
         Set<Long> seenUoms = new HashSet<>();
         for (ProductUomItem item : items) {
             uom(item.uomId());
@@ -201,8 +213,7 @@ public class CatalogService {
                 throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.baseUomFactor"));
             }
             String barcode = trimToNull(item.barcode());
-            if (barcode != null && (products.exists(Specs.<Product>eq("barcode", barcode))
-                    || productUoms.exists(Specs.<ProductUom>eq("barcode", barcode).and((r, q, cb) -> cb.notEqual(r.get("productId"), productId))))) {
+            if (barcode != null && owners.barcodeTaken(product.getOwnerId(), barcode, productId)) {
                 throw new ApiException(ErrorCode.DUPLICATE_CODE, barcode);
             }
         }

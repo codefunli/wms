@@ -22,6 +22,9 @@ public class CycleCount extends BaseEntity {
     @Column(name = "warehouse_id", nullable = false)
     private Long warehouseId;
 
+    @Column(name = "owner_id")
+    private Long ownerId;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "count_type", nullable = false, length = 20)
     private CycleCountType countType;
@@ -79,6 +82,14 @@ public class CycleCount extends BaseEntity {
 
     public void setWarehouseId(Long warehouseId) {
         this.warehouseId = warehouseId;
+    }
+
+    public Long getOwnerId() {
+        return ownerId;
+    }
+
+    public void setOwnerId(Long ownerId) {
+        this.ownerId = ownerId;
     }
 
     public CycleCountType getCountType() {

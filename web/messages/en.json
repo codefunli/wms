@@ -21,7 +21,9 @@
     "save": "Save",
     "saving": "Saving…",
     "remove": "Remove",
-    "close": "Close"
+    "close": "Close",
+    "owner": "Client",
+    "chooseOwner": "Choose the client"
   },
   "language": {
     "label": "Language",
@@ -71,7 +73,10 @@
     "transfers": "Transfers",
     "integrations": "Integration",
     "serials": "Serial lookup",
-    "lpns": "Pallets (LPN)"
+    "lpns": "Pallets (LPN)",
+    "owners": "Clients",
+    "owner": "Client",
+    "allOwners": "All clients"
   },
   "login": {
     "title": "Sign in",
@@ -903,7 +908,9 @@
       "task": "Tasks",
       "report": "Reports",
       "system": "System"
-    }
+    },
+    "forOwner": "Client {name}",
+    "notPerOwner": "not set per client"
   },
   "master": {
     "importExcel": "Import from Excel",
@@ -1026,7 +1033,16 @@
     "onHand": "On hand",
     "daysLeft": "{days} days left",
     "expiredDays": "expired {days} days ago",
-    "holdHelp": "Hold: the lot stays in place but is not allocated to orders until set back to Active."
+    "holdHelp": "Hold: the lot stays in place but is not allocated to orders until set back to Active.",
+    "owners": "Clients",
+    "ownersHint": "Customers storing goods in the warehouse: each client has its own products, partners, documents and settings.",
+    "newOwner": "New client",
+    "ownerCodeFixed": "The client code cannot change once created",
+    "deleteOwnerConfirm": "Delete this client?",
+    "owner": "Client",
+    "anyOwner": "Any client",
+    "sharedPartner": "Shared",
+    "note": "Note"
   },
   "replenish": {
     "title": "Pick face replenishment",
@@ -1195,7 +1211,8 @@
     "defaultLimit": "Default",
     "rateLimitField": "Calls per minute",
     "rateLimitPlaceholder": "Empty: use the global setting",
-    "rateLimitHint": "Above the limit the API answers 429 with a Retry-After header. The global default is under Settings → Integration."
+    "rateLimitHint": "Above the limit the API answers 429 with a Retry-After header. The global default is under Settings → Integration.",
+    "allOwners": "All clients (the warehouse's own system)"
   },
   "serials": {
     "title": "Serial lookup",

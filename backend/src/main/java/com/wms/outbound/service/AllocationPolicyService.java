@@ -64,9 +64,9 @@ public class AllocationPolicyService {
         AllocationStrategy rotation = requested != null ? requested
                 : r != null ? r.getRotation()
                 : Boolean.TRUE.equals(p.getTrackExpiry()) ? AllocationStrategy.FEFO
-                : AllocationStrategy.valueOf(settings.text(SettingsService.OUT_DEFAULT_STRATEGY, warehouseId, "FIFO"));
+                : AllocationStrategy.valueOf(settings.text(SettingsService.OUT_DEFAULT_STRATEGY, warehouseId, p.getOwnerId(), "FIFO"));
         long days = r != null && r.getMinShelfLifeDays() != null ? r.getMinShelfLifeDays()
-                : settings.number(SettingsService.OUT_MIN_REMAINING_SHELF_DAYS, warehouseId, BigDecimal.valueOf(30)).longValue();
+                : settings.number(SettingsService.OUT_MIN_REMAINING_SHELF_DAYS, warehouseId, p.getOwnerId(), BigDecimal.valueOf(30)).longValue();
         if (r != null && r.getMinShelfLifePercent() != null && p.getShelfLifeDays() != null) {
             // e.g. 2/3 rule of retailers: at least 67 % of the total shelf life must remain on delivery
             days = Math.max(days, (long) Math.ceil(p.getShelfLifeDays() * r.getMinShelfLifePercent() / 100.0));

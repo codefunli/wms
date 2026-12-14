@@ -1,6 +1,7 @@
 package com.wms.masterdata.service;
 
 import com.wms.auth.service.CurrentUser;
+import com.wms.common.data.Specs;
 import com.wms.common.error.ApiException;
 import com.wms.common.error.ErrorCode;
 import com.wms.common.i18n.Messages;
@@ -92,20 +93,20 @@ public class MasterImportService {
     private final CategoryRepository categories;
     private final LocationRepository locations;
     private final ZoneRepository zones;
-    private final ProductService productService;
+    private final OwnerService owners;
     private final JdbcTemplate jdbc;
     private final Messages messages;
     private final AuditService audit;
 
     public MasterImportService(ProductRepository products, UomRepository uoms, CategoryRepository categories,
-                               LocationRepository locations, ZoneRepository zones, ProductService productService,
+                               LocationRepository locations, ZoneRepository zones, OwnerService owners,
                                JdbcTemplate jdbc, Messages messages, AuditService audit) {
         this.products = products;
         this.uoms = uoms;
         this.categories = categories;
         this.locations = locations;
         this.zones = zones;
-        this.productService = productService;
+        this.owners = owners;
         this.jdbc = jdbc;
         this.messages = messages;
         this.audit = audit;
@@ -182,13 +183,16 @@ public class MasterImportService {
     // ---------- products
 
     @Transactional
-    public ImportResult importProducts(InputStream file, boolean dryRun) {
+    public ImportResult importProducts(Long requestedOwner, InputStream file, boolean dryRun) {
+        Long ownerId = owners.resolve(requestedOwner);
+        owners.lockBarcodes(ownerId);
         List<Map<String, String>> rows = read(file, PRODUCT_COLS);
         List<ImportError> errors = new ArrayList<>();
         Map<String, Uom> uomByCode = uoms.findAll().stream().collect(Collectors.toMap(u -> u.getCode().toUpperCase(Locale.ROOT), Function.identity(), (a, b) -> a));
         Map<String, Category> catByCode = categories.findAll().stream().collect(Collectors.toMap(c -> c.getCode().toUpperCase(Locale.ROOT), Function.identity(), (a, b) -> a));
         Map<String, Product> bySku = new HashMap<>();
-        products.findAll().forEach(p -> bySku.put(p.getSku().toUpperCase(Locale.ROOT), p));
+        // SKUs are the owner's own: the same SKU of another owner is another product
+        products.findAll(Specs.<Product>eq("ownerId", ownerId)).forEach(p -> bySku.put(p.getSku().toUpperCase(Locale.ROOT), p));
         Set<String> skus = new HashSet<>();
         Set<String> barcodes = new HashSet<>();
         List<Product> toSave = new ArrayList<>();
@@ -217,7 +221,7 @@ public class MasterImportService {
             if (barcode != null) {
                 if (!barcodes.add(barcode)) {
                     c.error("barcode", "import.duplicateInFile", barcode);
-                } else if (productService.barcodeTaken(barcode, p == null ? null : p.getId())) {
+                } else if (owners.barcodeTaken(ownerId, barcode, p == null ? null : p.getId())) {
                     c.error("barcode", "import.taken", barcode);
                 }
             }
@@ -246,6 +250,7 @@ public class MasterImportService {
             boolean isNew = p == null;
             if (isNew) {
                 p = new Product();
+                p.setOwnerId(ownerId);
                 p.setSku(sku);
                 created++;
             } else {

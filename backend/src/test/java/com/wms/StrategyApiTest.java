@@ -276,7 +276,7 @@ class StrategyApiTest {
     }
 
     long customer(String code) {
-        return jdbc.queryForObject("insert into partners (code, name, type) values (?, ?, 'CUSTOMER') returning id",
+        return jdbc.queryForObject("insert into partners (owner_id, code, name, type) values ((select id from owners where code = 'DEFAULT'), ?, ?, 'CUSTOMER') returning id",
                 Long.class, code + "-" + n, "Khách " + code);
     }
 
@@ -295,7 +295,7 @@ class StrategyApiTest {
     }
 
     long product(String sku, Long categoryId, String weight) {
-        return jdbc.queryForObject("insert into products (sku, name, base_uom_id, category_id, weight_kg) values (?, ?, ?, ?, ?::numeric) returning id",
+        return jdbc.queryForObject("insert into products (owner_id, sku, name, base_uom_id, category_id, weight_kg) values ((select id from owners where code = 'DEFAULT'), ?, ?, ?, ?, ?::numeric) returning id",
                 Long.class, sku + "-" + n, "Hàng " + sku, ea, categoryId, weight);
     }
 

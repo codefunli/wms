@@ -89,7 +89,8 @@ public class ApiClientService {
 
     private Principal load(String hash, Instant now) {
         List<Principal> rows = jdbc.query("""
-                select c.id, c.code, c.scopes, c.is_active and u.status = 'ACTIVE', c.expires_at, u.id, c.rate_limit_per_minute
+                select c.id, c.code, c.scopes, c.is_active and u.status = 'ACTIVE', c.expires_at, u.id, c.rate_limit_per_minute,
+                       c.owner_id
                 from api_clients c join users u on u.id = c.user_id where c.key_hash = ?""", (rs, i) -> {
             long userId = rs.getLong(6);
             Set<String> scopes = Arrays.stream(rs.getString(3).split(",")).map(s -> "SCOPE_" + s.trim())
@@ -99,8 +100,9 @@ public class ApiClientService {
             Timestamp exp = rs.getTimestamp(5);
             int own = rs.getInt(7);
             int limit = rs.wasNull() ? defaultRateLimit() : own;
+            Long owner = rs.getObject(8) == null ? null : rs.getLong(8);
             return new Principal(rs.getLong(1), new AuthenticatedUser(userId, "api." + rs.getString(2).toLowerCase(Locale.ROOT),
-                    scopes, warehouses, false), rs.getBoolean(4), exp == null ? null : exp.toInstant(), limit, now);
+                    scopes, warehouses, false, owner), rs.getBoolean(4), exp == null ? null : exp.toInstant(), limit, now);
         }, hash);
         return rows.isEmpty() ? null : rows.get(0);
     }
@@ -135,6 +137,7 @@ public class ApiClientService {
         String code = req.code().trim().toUpperCase(Locale.ROOT);
         String scopes = scopes(req.scopes());
         checkWarehouses(req.warehouseIds());
+        checkOwner(req.ownerId());
         if (jdbc.queryForObject("select count(*) from api_clients where code = ?", Integer.class, code) > 0) {
             throw new ApiException(ErrorCode.DUPLICATE_CODE, code);
         }
@@ -149,9 +152,9 @@ public class ApiClientService {
         setWarehouses(userId, req.warehouseIds());
         String key = newKey();
         Long id = jdbc.queryForObject("""
-                insert into api_clients (code, name, user_id, key_prefix, key_hash, scopes, expires_at, rate_limit_per_minute, created_by)
-                values (?, ?, ?, ?, ?, ?, ?, ?, ?) returning id""", Long.class, code, req.name().trim(), userId,
-                prefix(key), sha256(key), scopes, ts(req.expiresAt()), req.rateLimitPerMinute(), CurrentUser.idOrNull());
+                insert into api_clients (code, name, user_id, key_prefix, key_hash, scopes, expires_at, rate_limit_per_minute, created_by, owner_id)
+                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) returning id""", Long.class, code, req.name().trim(), userId,
+                prefix(key), sha256(key), scopes, ts(req.expiresAt()), req.rateLimitPerMinute(), CurrentUser.idOrNull(), req.ownerId());
         ClientView v = view(id);
         audit.log("CREATE", "API_CLIENT", id, null, v);
         return new ClientWithKey(v, key);
@@ -161,10 +164,11 @@ public class ApiClientService {
     public ClientView update(Long id, ClientRequest req) {
         ClientView before = locked(id, req.version());
         checkWarehouses(req.warehouseIds());
+        checkOwner(req.ownerId());
         jdbc.update("""
-                update api_clients set name = ?, scopes = ?, expires_at = ?, rate_limit_per_minute = ?, version = version + 1,
+                update api_clients set name = ?, scopes = ?, expires_at = ?, rate_limit_per_minute = ?, owner_id = ?, version = version + 1,
                 updated_at = now(), updated_by = ? where id = ?""", req.name().trim(), scopes(req.scopes()),
-                ts(req.expiresAt()), req.rateLimitPerMinute(), CurrentUser.idOrNull(), id);
+                ts(req.expiresAt()), req.rateLimitPerMinute(), req.ownerId(), CurrentUser.idOrNull(), id);
         jdbc.update("update users set full_name = ?, updated_at = now() where id = ?", req.name().trim(), before.userId());
         setWarehouses(before.userId(), req.warehouseIds());
         cache.clear();
@@ -208,12 +212,14 @@ public class ApiClientService {
     private ClientView view(Long id) {
         List<ClientView> rows = jdbc.query("""
                 select c.id, c.code, c.name, c.user_id, c.key_prefix, c.scopes, c.is_active, c.expires_at, c.last_used_at,
-                       c.created_at, c.version, (select count(*) from webhooks w where w.client_id = c.id), c.rate_limit_per_minute
+                       c.created_at, c.version, (select count(*) from webhooks w where w.client_id = c.id), c.rate_limit_per_minute,
+                       c.owner_id, (select o.code from owners o where o.id = c.owner_id)
                 from api_clients c where c.id = ?""", (rs, i) -> new ClientView(rs.getLong(1), rs.getString(2),
                 rs.getString(3), rs.getLong(4), rs.getString(5), List.of(rs.getString(6).split(",")), jdbc.queryForList(
                         "select warehouse_id from user_warehouses where user_id = ? order by warehouse_id", Long.class,
                         rs.getLong(4)), rs.getBoolean(7), instant(rs.getTimestamp(8)), instant(rs.getTimestamp(9)),
-                instant(rs.getTimestamp(10)), rs.getLong(11), rs.getInt(12), (Integer) rs.getObject(13)), id);
+                instant(rs.getTimestamp(10)), rs.getLong(11), rs.getInt(12), (Integer) rs.getObject(13),
+                rs.getObject(14) == null ? null : rs.getLong(14), rs.getString(15)), id);
         if (rows.isEmpty()) {
             throw ApiException.notFound("apiClient", id);
         }
@@ -224,6 +230,13 @@ public class ApiClientService {
         jdbc.update("delete from user_warehouses where user_id = ?", userId);
         for (Long wh : new LinkedHashSet<>(warehouseIds)) {
             jdbc.update("insert into user_warehouses (user_id, warehouse_id) values (?, ?)", userId, wh);
+        }
+    }
+
+    /** A client bound to an owner (a 3PL client's own system) sees and creates only that owner's data. */
+    private void checkOwner(Long ownerId) {
+        if (ownerId != null && jdbc.queryForObject("select count(*) from owners where id = ?", Integer.class, ownerId) == 0) {
+            throw ApiException.notFound("owner", ownerId);
         }
     }
 

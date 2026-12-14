@@ -1,5 +1,6 @@
 package com.wms.inbound.service;
 
+import com.wms.masterdata.service.OwnerService;
 import com.wms.auth.service.AuthenticatedUser;
 import com.wms.auth.service.CurrentUser;
 import com.wms.common.data.Specs;
@@ -80,6 +81,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 public class ReturnOrderService {
 
+    private final OwnerService owners;
+
     public static final String REF_TYPE = "RETURN_ORDER";
     /** Putaway tasks of restocked goods point at the inspection result. */
     public static final String TASK_REF = "RETURN_RESULT";
@@ -104,11 +107,12 @@ public class ReturnOrderService {
     private final EntityManager em;
     private final SerialService serials;
 
-    public ReturnOrderService(ReturnOrderRepository returns, ReturnOrderLineRepository lines, ReturnLineResultRepository results,
+    public ReturnOrderService(OwnerService owners, ReturnOrderRepository returns, ReturnOrderLineRepository lines, ReturnLineResultRepository results,
                               OutboundOrderRepository orders, OutboundOrderLineRepository orderLines, ProductRepository products,
                               LotRepository lots, LocationRepository locations, ZoneRepository zones, ReceiptService receipts,
                               InventoryService inventory, TaskService tasks, DocumentNumberService numbers, Messages messages,
                               JdbcTemplate jdbc, EntityManager em, SerialService serials) {
+        this.owners = owners;
         this.serials = serials;
         this.returns = returns;
         this.lines = lines;
@@ -131,8 +135,8 @@ public class ReturnOrderService {
     // ---------- queries
 
     @Transactional(readOnly = true)
-    public Page<ReturnSummary> search(Long warehouseId, ReturnOrderStatus status, Long outboundOrderId, String q, Pageable pageable) {
-        Specification<ReturnOrder> spec = Specs.<ReturnOrder>eq("status", status).and(Specs.eq("outboundOrderId", outboundOrderId))
+    public Page<ReturnSummary> search(Long warehouseId, Long ownerId, ReturnOrderStatus status, Long outboundOrderId, String q, Pageable pageable) {
+        Specification<ReturnOrder> spec = Specs.<ReturnOrder>eq("status", status).and(Specs.eq("ownerId", ownerId)).and(Specs.eq("outboundOrderId", outboundOrderId))
                 .and(Specs.search(q, "returnNo", "externalRef", "reason"));
         if (warehouseId != null) {
             CurrentUser.requireWarehouse(warehouseId);
@@ -151,7 +155,7 @@ public class ReturnOrderService {
             return new ReturnSummary(r.getId(), r.getReturnNo(), r.getWarehouseId(), r.getStatus(), r.getOutboundOrderId(),
                     orderNo(r.getOutboundOrderId()), r.getCustomerId(), partnerName(r.getCustomerId()), r.getExternalRef(),
                     r.getReason(), ((Number) m.get("n")).longValue(), (BigDecimal) m.get("req"), (BigDecimal) m.get("rec"),
-                    r.getCreatedAt());
+                    r.getCreatedAt(), r.getOwnerId(), owners.code(r.getOwnerId()));
         });
     }
 
@@ -197,7 +201,7 @@ public class ReturnOrderService {
         return new ReturnView(r.getId(), r.getReturnNo(), r.getWarehouseId(), r.getStatus(), r.getOutboundOrderId(),
                 orderNo(r.getOutboundOrderId()), r.getCustomerId(), partnerName(r.getCustomerId()), r.getExternalRef(), r.getReason(),
                 r.getNote(), r.getReceiveLocationId(), loc, userName(r.getReceivedBy()), r.getReceivedAt(), r.getClosedAt(),
-                userName(r.getCreatedBy()), r.getCreatedAt(), ls, r.getVersion());
+                userName(r.getCreatedBy()), r.getCreatedAt(), ls, r.getVersion(), r.getOwnerId(), owners.code(r.getOwnerId()));
     }
 
     /** Shipped orders of a warehouse a return can be raised against, newest first. */
@@ -272,6 +276,12 @@ public class ReturnOrderService {
                 throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.returnOrderNotShipped"));
             }
         }
+        Long ownerId = owners.ownerOf(req.lines().stream().map(ReturnLineRequest::productId).toList(),
+                o != null ? o.getOwnerId() : req.ownerId());
+        if (o == null) {
+            owners.checkPartner(req.customerId(), ownerId);
+        }
+        r.setOwnerId(ownerId);
         r.setWarehouseId(req.warehouseId());
         r.setOutboundOrderId(o == null ? null : o.getId());
         r.setCustomerId(o != null ? o.getCustomerId() : req.customerId());

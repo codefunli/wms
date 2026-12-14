@@ -32,7 +32,9 @@ public final class InboundDtos {
                                    LocalDate expiryDate) {
     }
 
+    /** ownerId may be left out: it is then the owner of the lines' products (or the only owner). */
     public record OrderRequest(@NotNull Long warehouseId,
+                               Long ownerId,
                                Long supplierId,
                                InboundOrderType orderType,
                                @Size(max = 64) String externalRef,
@@ -50,14 +52,14 @@ public final class InboundDtos {
 
     public record OrderView(Long id, String orderNo, InboundOrderStatus status, Long version, Long warehouseId,
                             String warehouseCode, Long supplierId, String supplierName, InboundOrderType orderType, String externalRef, LocalDate expectedDate,
-                            String note, Instant createdAt, List<OrderLineView> lines, List<String> allowedActions) {
+                            String note, Instant createdAt, List<OrderLineView> lines, List<String> allowedActions, Long ownerId, String ownerCode) {
     }
 
     /** progressPercent = received / expected over all lines, in base units. */
     public record OrderSummary(Long id, String orderNo, InboundOrderStatus status, InboundOrderType orderType,
                                Long warehouseId, String warehouseCode, Long supplierId, String supplierName,
                                String externalRef, LocalDate expectedDate, Instant createdAt, int lineCount,
-                               int progressPercent) {
+                               int progressPercent, Long ownerId, String ownerCode) {
     }
 
     public record DockView(Long id, String code, String zoneCode) {

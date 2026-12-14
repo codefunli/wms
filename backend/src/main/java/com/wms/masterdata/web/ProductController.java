@@ -32,12 +32,13 @@ public class ProductController {
 
     @GetMapping
     @PreAuthorize("hasAuthority('MASTER_VIEW')")
-    public PageResponse<ProductResponse> list(@RequestParam(required = false) String q,
+    public PageResponse<ProductResponse> list(@RequestParam(required = false) Long ownerId,
+                                              @RequestParam(required = false) String q,
                                               @RequestParam(required = false) Long categoryId,
                                               @RequestParam(required = false) Boolean isActive,
                                               @RequestParam(required = false) Boolean trackLot,
                                               @PageableDefault(size = 20, sort = "sku", direction = Sort.Direction.ASC) Pageable pageable) {
-        return PageResponse.of(service.search(q, categoryId, isActive, trackLot, pageable), ProductResponse::of);
+        return PageResponse.of(service.search(ownerId, q, categoryId, isActive, trackLot, pageable), ProductResponse::of);
     }
 
     @GetMapping("/{id}")

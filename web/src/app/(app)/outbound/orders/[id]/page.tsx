@@ -12,6 +12,7 @@ import { Button, Card, ErrorText, Field, LinkButton, Modal, Tabs, Td, Th, inputC
 import { api, errorText, openPdf, type PageResponse } from "@/lib/api";
 import { useEnumLabel } from "@/lib/enums";
 import { getUser } from "@/lib/session";
+import { useOwnerMode } from "@/lib/owner";
 import type { AllocationResult, OutboundOrder, PackingView, ReservationRow, Task } from "@/lib/types";
 
 type Tab = "lines" | "reservations" | "tasks" | "packages";
@@ -21,6 +22,7 @@ export default function OutboundOrderDetailPage({ params }: { params: Promise<{ 
   const { id } = use(params);
   const t = useTranslations("outbound");
   const tc = useTranslations("common");
+  const { multi: multiOwner } = useOwnerMode();
   const format = useFormatter();
   const label = useEnumLabel();
   const router = useRouter();
@@ -132,6 +134,7 @@ export default function OutboundOrderDetailPage({ params }: { params: Promise<{ 
       </div>
 
       <Card className="mb-4 grid grid-cols-2 gap-x-6 gap-y-3 p-4 text-sm md:grid-cols-4">
+        {multiOwner && <Info k={tc("owner")} v={order.ownerCode} />}
         <Info k={t("customer")} v={order.customerName} />
         <Info k={t("type")} v={label(order.orderType)} />
         <Info k={t("externalRef")} v={order.externalRef} mono />

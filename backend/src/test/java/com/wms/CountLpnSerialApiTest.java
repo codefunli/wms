@@ -205,7 +205,7 @@ class CountLpnSerialApiTest {
     }
 
     long product(String sku, boolean serial) {
-        return jdbc.queryForObject("insert into products (sku, name, base_uom_id, track_serial) values (?, ?, ?, ?) returning id",
+        return jdbc.queryForObject("insert into products (owner_id, sku, name, base_uom_id, track_serial) values ((select id from owners where code = 'DEFAULT'), ?, ?, ?, ?) returning id",
                 Long.class, sku + "-" + n, "Hàng " + sku, ea, serial);
     }
 

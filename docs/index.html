@@ -104,11 +104,11 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </tr>
 </thead><tbody><tr>
 <td><strong>Phiên bản</strong></td>
-<td>0.39</td>
+<td>0.40</td>
 </tr>
 <tr>
 <td><strong>Cập nhật</strong></td>
-<td>12/12/2026</td>
+<td>14/12/2026</td>
 </tr>
 <tr>
 <td><strong>Công nghệ</strong></td>
@@ -5099,6 +5099,69 @@ RETURNING last_value;</code></pre>
 </tbody></table></div>
 <p><strong>Khi đưa ra môi trường thật:</strong> đặt HTTPS trước nginx (hoặc thêm chứng chỉ vào nginx). Cookie refresh token có cờ <code>Secure</code> và Web Push cần HTTPS; trình duyệt chỉ miễn cho <code>localhost</code>. Đặt <code>WMS_PUBLIC_URL</code> là địa chỉ người dùng mở. Sao lưu volume <code>pgdata</code> (hoặc <code>pg_dump</code>); Redis chỉ giữ dữ liệu tạm (khóa chống gửi trùng, tin realtime) nên không cần sao lưu.</p>
 <p><strong>Đã thử:</strong> dựng cả cụm từ đầu trên cơ sở dữ liệu trống (22 migration, tạo tài khoản admin); nạp dữ liệu mẫu và chạy đủ 15 bước nghiệp vụ (nhập, cất, xuất, soạn, đóng gói, giao, trả hàng, kiểm kê, điều chỉnh, pallet, đợt soạn gộp, báo cáo) qua <code>http://localhost:8000</code>; yêu cầu chia đều cho hai backend (77/74); WebSocket nối vào backend này nhận tin khi thao tác đi qua backend kia, bảng tác vụ trên trình duyệt tự cập nhật; dừng một backend thì mọi yêu cầu vẫn thành công (vài yêu cầu đầu chậm tối đa 2 giây), bật lại thì backend đó nhận việc trở lại; nhật ký ghi đúng địa chỉ máy khách.</p>
+<h3 id="832-nhieu-chu-hang-trong-mot-kho-3pl">8.32. Nhiều chủ hàng trong một kho (3PL)</h3>
+<p>Từ bản 0.40, một kho phục vụ nhiều chủ hàng (khách thuê kho). Mỗi chủ hàng có sản phẩm, nhà cung cấp, khách hàng, chứng từ và thiết lập riêng; nhân viên kho làm việc cho mọi chủ hàng trên cùng màn hình. Kho chỉ có một chủ hàng thì mọi thứ chạy như trước: không có ô chọn chủ hàng, máy chủ tự điền.</p>
+<pre class="mermaid">flowchart LR
+  O["owners&lt;br/&gt;chủ hàng"] --&gt; P["products&lt;br/&gt;SKU, barcode riêng"]
+  O --&gt; PT["partners&lt;br/&gt;NCC, khách riêng"]
+  C["partners CARRIER&lt;br/&gt;dùng chung"] -.-&gt; D
+  O --&gt; D["inbound / outbound / return /&lt;br/&gt;adjustment / transfer orders"]
+  O --&gt; S["settings&lt;br/&gt;riêng theo chủ hàng"]
+  O --&gt; A["api_clients&lt;br/&gt;gắn một chủ hàng"]
+  P --&gt; B["inventory_balances&lt;br/&gt;một vị trí có thể chứa hàng nhiều chủ"]</pre>
+<div class="tw"><table class="stack"><thead><tr>
+<th>Quy tắc</th>
+<th>Cách làm</th>
+</tr>
+</thead><tbody><tr>
+<td>Mã</td>
+<td>SKU, mã vạch (cả mã vạch đơn vị quy đổi) và mã đối tác chỉ cần không trùng trong một chủ hàng. Hai chủ hàng có thể cùng SKU, cùng mã vạch: đó là hai sản phẩm. Mã chủ hàng không đổi được sau khi tạo; chủ hàng của sản phẩm cũng vậy</td>
+</tr>
+<tr>
+<td>Đối tác</td>
+<td>Nhà cung cấp và khách hàng thuộc một chủ hàng; đơn vị vận chuyển dùng chung (không có chủ hàng). Danh sách đối tác lọc theo chủ hàng trả về cả đối tác dùng chung</td>
+</tr>
+<tr>
+<td>Chứng từ</td>
+<td>Phiếu nhập, đơn xuất, phiếu trả, phiếu điều chỉnh, phiếu chuyển kho thuộc đúng một chủ hàng. Không gửi <code>ownerId</code> thì lấy theo sản phẩm trên dòng (hoặc chủ hàng duy nhất). Hàng hai chủ hàng trên một chứng từ, hay nhà cung cấp / khách hàng của chủ hàng khác, bị từ chối. Phiếu trả theo đơn xuất lấy chủ hàng của đơn</td>
+</tr>
+<tr>
+<td>Vị trí, đợt soạn, chuyến giao</td>
+<td>Một vị trí được chứa hàng nhiều chủ hàng. Đợt soạn và chuyến giao được gộp đơn của nhiều chủ hàng</td>
+</tr>
+<tr>
+<td>Kiểm kê</td>
+<td>Phiếu kiểm kê có thể lọc theo chủ hàng (chọn vị trí có hàng của chủ hàng đó) nhưng vẫn đếm cả vị trí. Chênh lệch được tách thành một phiếu điều chỉnh cho mỗi chủ hàng</td>
+</tr>
+<tr>
+<td>Quét mã</td>
+<td>Mã trùng giữa các chủ hàng được hiểu theo việc đang làm: nhận hàng và đóng gói lấy sản phẩm của chủ hàng trên chứng từ, soạn và bổ sung hàng lấy sản phẩm của tác vụ, phân loại lấy sản phẩm của chủ hàng có đơn trong đợt. Không phân biệt được thì báo <code>BARCODE_AMBIGUOUS</code> (409) kèm các mã chủ hàng; tra mã <code>/barcodes/resolve</code> nhận <code>ownerId</code></td>
+</tr>
+<tr>
+<td>Thiết lập</td>
+<td>Thứ tự ưu tiên: chủ hàng &gt; kho &gt; chung. Đặt riêng được: dung sai nhập thừa, hạn dùng tối thiểu khi nhận, chiến lược xuất mặc định, hạn dùng còn lại tối thiểu khi xuất, cho đổi lô khi soạn, cho giao thiếu (mỗi đơn trong chuyến giao theo chủ hàng của đơn)</td>
+</tr>
+<tr>
+<td>Báo cáo</td>
+<td>Xuất nhập tồn, ABC, sắp hết hạn, chậm luân chuyển, giao đúng hạn nhận <code>ownerId</code>; tiêu đề ghi chủ hàng. Độ chính xác kiểm kê và năng suất vẫn tính cho cả kho</td>
+</tr>
+<tr>
+<td>Chứng từ in</td>
+<td>Khi kho có từ hai chủ hàng, nhãn vận chuyển và phiếu giao hàng ghi người gửi là &quot;Tên chủ hàng · Tên kho&quot;</td>
+</tr>
+<tr>
+<td>API tích hợp</td>
+<td>Khách API có thể gắn một chủ hàng: đẩy đơn theo SKU của chủ hàng đó, chỉ thấy chứng từ và tồn kho của chủ hàng đó; gửi mã chủ hàng khác thì nhận <code>CODE_NOT_FOUND</code>. Khách không gắn chủ hàng (hệ thống của chính kho) gửi <code>ownerCode</code> khi kho có nhiều chủ hàng</td>
+</tr>
+<tr>
+<td>Xóa</td>
+<td>Chủ hàng đã có sản phẩm, đối tác, chứng từ hay khách API thì không xóa được, chỉ ngừng hoạt động. Chủ hàng ngừng hoạt động không nhận dữ liệu mới</td>
+</tr>
+</tbody></table></div>
+<p><strong>API:</strong> <code>GET/POST /owners</code>, <code>GET/PUT/DELETE /owners/{id}</code> (xem: <code>MASTER_VIEW</code>, sửa: <code>MASTER_EDIT</code>). Các danh sách sản phẩm, đối tác, phiếu nhập, đơn xuất, phiếu trả, điều chỉnh, chuyển kho, kiểm kê nhận thêm <code>ownerId</code>; các phản hồi chứng từ có <code>ownerId</code>, <code>ownerCode</code>. <code>GET/PUT /settings</code> nhận <code>ownerId</code> (không đi cùng <code>warehouseId</code>).</p>
+<p><strong>Giao diện:</strong> màn hình Dữ liệu gốc → Chủ hàng. Khi có từ hai chủ hàng, thanh tiêu đề có ô chọn chủ hàng (&quot;Tất cả chủ hàng&quot; hoặc một chủ hàng): mọi danh sách lọc theo chủ hàng đã chọn và thêm cột Chủ hàng; form tạo chứng từ, sản phẩm, đối tác chọn sẵn chủ hàng đó, ô chọn sản phẩm chỉ gợi ý sản phẩm của chủ hàng; báo cáo theo hàng hóa lọc theo chủ hàng; trang thiết lập có phạm vi &quot;Chủ hàng …&quot;; khách API có ô chủ hàng.</p>
+<p><strong>Chuyển dữ liệu cũ (V23):</strong> tạo chủ hàng <code>DEFAULT</code> và gán cho mọi sản phẩm, nhà cung cấp, khách hàng và chứng từ đã có; ràng buộc duy nhất của SKU, mã vạch, mã đối tác, thiết lập đổi sang theo chủ hàng.</p>
+<p><strong>Đã thử:</strong> test tự động cho hai chủ hàng cùng SKU và mã vạch, chứng từ trộn chủ hàng, đối tác của chủ hàng khác, nhận hàng quét mã trùng, tra mã không rõ chủ hàng, thiết lập riêng (nhập thừa 10 % qua với chủ hàng cho 20 %, bị chặn với chủ hàng theo mức kho 5 %), khách API gắn chủ hàng, tách phiếu điều chỉnh khi kiểm kê vị trí chung. Trên dữ liệu dev: migration giữ nguyên dữ liệu cũ dưới chủ hàng <code>DEFAULT</code>; tạo chủ hàng thứ hai và sản phẩm trùng SKU, mã vạch qua giao diện; lọc theo chủ hàng trên thanh tiêu đề.</p>
 
 <h2 id="9-thiet-ke-giao-dien">9. Thiết kế giao diện</h2>
 <h3 id="91-nguyen-tac">9.1. Nguyên tắc</h3>
@@ -5935,6 +5998,11 @@ RETURNING last_value;</code></pre>
 <td>Chuyển kho (INV-04): bảng <code>transfer_orders</code>, <code>transfer_order_lines</code>; xác nhận sinh đơn xuất <code>TRANSFER</code>, giao sinh phiếu nhập <code>TRANSFER</code> theo lô thực xuất; trạng thái đang vận chuyển, hao hụt khi đóng phiếu nhập thiếu; hủy theo đơn xuất; phiếu nhập chuyển kho không hủy được; nhận hàng tự lấy lô khi phiếu nhập chỉ báo một lô. Tiền tố <code>CK</code> (mục 8.14, 8.21, 7.4.4, 9.2)</td>
 </tr>
 <tr>
+<td>0.40</td>
+<td>14/12/2026</td>
+<td>Nhiều chủ hàng trong một kho (3PL): bảng <code>owners</code>; SKU, mã vạch, mã đối tác riêng theo chủ hàng; mỗi chứng từ thuộc một chủ hàng; quét mã trùng theo việc đang làm (lỗi <code>BARCODE_AMBIGUOUS</code>); kiểm kê tách điều chỉnh theo chủ hàng; thiết lập, báo cáo, khách API, chứng từ in theo chủ hàng; ô chọn chủ hàng trên thanh tiêu đề. Flyway V23 (mục 8.32)</td>
+</tr>
+<tr>
 <td>0.39</td>
 <td>13/12/2026</td>
 <td>Đóng gói và triển khai: Dockerfile cho backend và web, <code>deploy/docker-compose.yml</code> dựng PostgreSQL, Redis, 2 backend, web và nginx làm load balancer (WebSocket, <code>X-Forwarded-For</code>), một lệnh chạy cả hệ thống (mục 8.31)</td>
@@ -6071,12 +6139,23 @@ parent_id|bigint|FK:categories|Danh mục cha, NULL nếu là gốc`);
 t('uoms','md','Đơn vị tính.',`
 code|varchar(20)|NN UQ|PCS, BOX, CTN, KG…
 name|varchar(100)|NN|`);
-t('products','md','Sản phẩm (SKU) và cờ quản lý lô, hạn dùng, serial.',`
-sku|varchar(64)|NN UQ|Mã nội bộ
+t('owners','md','Chủ hàng (client) của kho dịch vụ 3PL: mỗi sản phẩm, nhà cung cấp, khách hàng và chứng từ thuộc một chủ hàng; hàng của nhiều chủ hàng có thể nằm chung một ô (mục 8.32).',`
+code|varchar(30)|NN UQ|Mã chủ hàng, ví dụ ACME
+name|varchar(255)|NN|
+tax_code|varchar(20)||
+phone|varchar(20)||
+email|varchar(150)||
+address|text||
+note|text||
+is_active|boolean|NN||default true
+version|bigint|NN|@Version (optimistic lock)|default 0`);
+t('products','md','Sản phẩm (SKU) và cờ quản lý lô, hạn dùng, serial. SKU và mã vạch duy nhất trong phạm vi một chủ hàng.',`
+owner_id|bigint|NN FK:owners|Chủ hàng sở hữu sản phẩm; tồn của sản phẩm là tồn của chủ hàng này
+sku|varchar(64)|NN|Mã nội bộ, duy nhất theo chủ hàng
 name|varchar(255)|NN|
 category_id|bigint|FK:categories|
 base_uom_id|bigint|NN FK:uoms|Đơn vị cơ sở dùng để lưu tồn
-barcode|varchar(64)|UQ|Mã vạch của đơn vị cơ sở
+barcode|varchar(64)||Mã vạch của đơn vị cơ sở
 track_lot|boolean|NN||default false
 track_expiry|boolean|NN|Bật thì xuất theo FEFO|default false
 track_serial|boolean|NN||default false
@@ -6089,21 +6168,22 @@ weight_kg|numeric(10,3)||
 min_stock|numeric(18,3)||Ngưỡng cảnh báo sắp hết hàng
 max_stock|numeric(18,3)||
 image_url|varchar(500)||
-is_active|boolean|NN||default true`,{i:['category_id']});
+is_active|boolean|NN||default true`,{u:[['owner_id','sku'],['owner_id','barcode']],i:['category_id','barcode']});
 t('product_uoms','md','Quy đổi đơn vị: 1 thùng = 24 cái.',`
 product_id|bigint|NN FK:products|
 uom_id|bigint|NN FK:uoms|
 conversion_factor|numeric(18,6)|NN|Số đơn vị cơ sở trong 1 đơn vị này|check (conversion_factor > 0)
 barcode|varchar(64)|UQ|Mã vạch thùng hoặc hộp`,{u:[['product_id','uom_id']]});
-t('partners','md','Nhà cung cấp, khách hàng và đơn vị vận chuyển gộp chung một bảng.',`
-code|varchar(50)|NN UQ|
+t('partners','md','Nhà cung cấp, khách hàng và đơn vị vận chuyển gộp chung một bảng. Nhà cung cấp và khách hàng thuộc một chủ hàng; đơn vị vận chuyển dùng chung (owner_id NULL).',`
+owner_id|bigint|FK:owners|Chủ hàng; NULL với đơn vị vận chuyển
+code|varchar(50)|NN|Duy nhất theo chủ hàng
 name|varchar(255)|NN|
 type|varchar(20)|NN|SUPPLIER, CUSTOMER, CARRIER
 tax_code|varchar(20)||
 phone|varchar(20)||
 email|varchar(150)||
 address|text||
-is_active|boolean|NN||default true`,{i:['type']});
+is_active|boolean|NN||default true`,{u:[['owner_id','code',1]],i:['type']});
 t('warehouses','md','Kho vật lý.',`
 code|varchar(20)|NN UQ|
 name|varchar(150)|NN|
@@ -6197,6 +6277,7 @@ version|bigint|NN|@Version (optimistic lock)|default 0`,{i:['warehouse_id']});
 t('cycle_counts','inv','Phiếu kiểm kê: toàn bộ, xoay vòng hoặc đột xuất.',`
 count_no|varchar(30)|NN UQ|
 warehouse_id|bigint|NN FK:warehouses|
+owner_id|bigint|FK:owners|Chỉ đếm hàng của chủ hàng này; NULL là mọi chủ hàng
 count_type|varchar(20)|NN|FULL, CYCLE, SPOT
 blind|boolean|NN|Kiểm mù: không hiện số trên hệ thống|default true
 status|varchar(20)|NN|DRAFT, IN_PROGRESS, REVIEW, COMPLETED, CANCELLED|default 'DRAFT'
@@ -6246,6 +6327,7 @@ counted_at|timestamptz|NN|`,{u:[['cycle_count_id','lpn_id']]});
 t('stock_adjustments','inv','Phiếu điều chỉnh tồn; cần duyệt trước khi ghi sổ.',`
 adj_no|varchar(30)|NN UQ|
 warehouse_id|bigint|NN FK:warehouses|
+owner_id|bigint|NN FK:owners|Chủ hàng; mọi dòng là sản phẩm của chủ hàng này
 reason_code|varchar(30)|NN|COUNT_DIFF, DAMAGE, LOSS, FOUND, EXPIRED, DATA_ERROR — lý do điều chỉnh
 cycle_count_id|bigint|FK:cycle_counts|Nếu phát sinh từ kiểm kê
 status|varchar(20)|NN|DRAFT, PENDING_APPROVAL, APPROVED, REJECTED|default 'DRAFT'
@@ -6267,6 +6349,7 @@ t('transfer_orders','inv','Phiếu chuyển kho: xác nhận thì sinh đơn xu�
 transfer_no|varchar(30)|NN UQ|
 from_warehouse_id|bigint|NN FK:warehouses|Kho đi
 to_warehouse_id|bigint|NN FK:warehouses|Kho đến, khác kho đi
+owner_id|bigint|NN FK:owners|Chủ hàng; mọi dòng là sản phẩm của chủ hàng này
 outbound_order_id|bigint|FK:outbound_orders|Đơn xuất (loại TRANSFER) ở kho đi, sinh khi xác nhận
 inbound_order_id|bigint|FK:inbound_orders|Phiếu nhập (loại TRANSFER) ở kho đến, sinh khi xuất giao
 status|varchar(20)|NN|DRAFT, CONFIRMED, IN_TRANSIT, COMPLETED, CANCELLED|default 'DRAFT'
@@ -6323,6 +6406,7 @@ ref_no|varchar(30)||Số chứng từ để hiển thị`,{i:['serial_id']});
 t('inbound_orders','in','Phiếu dự kiến nhập (ASN / PO).',`
 order_no|varchar(30)|NN UQ|
 warehouse_id|bigint|NN FK:warehouses|
+owner_id|bigint|NN FK:owners|Chủ hàng; mọi dòng là sản phẩm của chủ hàng này
 supplier_id|bigint|FK:partners|
 order_type|varchar(20)|NN|PURCHASE, TRANSFER, CUSTOMER_RETURN|default 'PURCHASE'
 external_ref|varchar(64)||Số PO bên ERP
@@ -6360,6 +6444,7 @@ lpn_id|bigint|FK:lpns|Pallet / thùng LPN nhận hàng vào`,{i:['receipt_id','l
 t('return_orders','in','Khách trả hàng (RMA).',`
 return_no|varchar(30)|NN UQ|
 warehouse_id|bigint|NN FK:warehouses|
+owner_id|bigint|NN FK:owners|Chủ hàng; mọi dòng là sản phẩm của chủ hàng này
 outbound_order_id|bigint|FK:outbound_orders|Đơn xuất gốc
 customer_id|bigint|FK:partners|
 external_ref|varchar(50)||Số RMA của khách / ERP
@@ -6400,6 +6485,7 @@ version|bigint|NN|@Version (optimistic lock)|default 0`);
 t('outbound_orders','out','Đơn xuất kho (SO).',`
 order_no|varchar(30)|NN UQ|
 warehouse_id|bigint|NN FK:warehouses|
+owner_id|bigint|NN FK:owners|Chủ hàng; mọi dòng là sản phẩm của chủ hàng này
 customer_id|bigint|FK:partners|
 carrier_id|bigint|FK:partners|
 wave_id|bigint|FK:waves|
@@ -6517,6 +6603,7 @@ t('api_clients','sys','Hệ thống bên ngoài (ERP, sàn TMĐT, đơn vị v�
 code|varchar(30)|NN UQ|Mã client, ví dụ ERP, SHOPEE
 name|varchar(150)|NN|
 user_id|bigint|NN UQ FK:users|Tài khoản dịch vụ (is_service = true): người tạo chứng từ và người thao tác trong nhật ký
+owner_id|bigint|FK:owners|Chủ hàng của client: đơn và tồn chỉ của chủ hàng này; NULL là client của kho, phải ghi chủ hàng trong từng đơn
 key_prefix|varchar(16)|NN|Phần đầu của key để nhận ra trên màn hình, ví dụ wms_7KQ2M4XA
 key_hash|char(64)|NN UQ|SHA-256 của cả key; key gốc chỉ hiện một lần khi tạo hoặc đổi
 scopes|varchar(200)|NN|Danh sách quyền, cách nhau bằng dấu phẩy: inbound:write, outbound:write, inventory:read
@@ -6600,11 +6687,12 @@ role_id|bigint|PK FK:roles|`,{noId:1});
 t('user_warehouses','sys','Người dùng được thao tác ở kho nào.',`
 user_id|bigint|PK FK:users|
 warehouse_id|bigint|PK FK:warehouses|`,{noId:1});
-t('settings','sys','Cấu hình hệ thống; dòng có warehouse_id ghi đè giá trị chung cho một kho.',`
+t('settings','sys','Cấu hình hệ thống; dòng có warehouse_id ghi đè giá trị chung cho một kho, dòng có owner_id ghi đè cho một chủ hàng.',`
 setting_key|varchar(100)|NN|Ví dụ inbound.overReceiptPercent (danh sách ở mục 8.13)
 warehouse_id|bigint|FK:warehouses|NULL là giá trị chung
+owner_id|bigint|FK:owners|Dòng riêng của một chủ hàng (mục 8.32); NULL là giá trị của kho hoặc chung
 value|jsonb|NN|
-description|varchar(255)||`,{u:[['setting_key','warehouse_id',1]]});
+description|varchar(255)||`,{u:[['setting_key','warehouse_id','owner_id',1]]});
 t('document_sequences','sys','Bộ đếm sinh số chứng từ theo tiền tố và ngày.',`
 prefix|varchar(10)|PK|PN, PX, NH, KK, DC, TS, DS, GH, TH, GD
 seq_date|date|PK|
@@ -6619,7 +6707,7 @@ new_value|jsonb||
 ip_address|varchar(45)||`,{i:['entity_type, entity_id','user_id','created_at desc']});
 
 /* English table comments, used in the generated DDL */
-const EN={"categories":"Product categories (tree)","uoms":"Units of measure","products":"Products (SKU) and tracking flags","product_uoms":"Unit conversions per product","partners":"Suppliers, customers and carriers","warehouses":"Physical warehouses","zones":"Zones inside a warehouse","locations":"Storage locations (bins)","lots":"Lots with manufacturing and expiry dates","inventory_balances":"Current stock per location, product, lot and status (hot table)","inventory_transactions":"Append-only stock ledger","product_abc":"ABC classification per warehouse by pick velocity","pick_faces":"Fixed pick locations per product with min / max","putaway_rules":"Putaway strategy rules evaluated in sequence","cycle_counts":"Stock count headers","cycle_count_lines":"Stock count lines","stock_adjustments":"Stock adjustment headers (require approval)","stock_adjustment_lines":"Stock adjustment lines","transfer_orders":"Warehouse transfers between two warehouses","transfer_order_lines":"Warehouse transfer lines","inbound_orders":"Expected receipts (ASN / PO)","inbound_order_lines":"Expected receipt lines","receipts":"Physical receiving sessions","receipt_lines":"Scanned received goods with QC result","return_orders":"Customer returns (RMA)","return_order_lines":"Customer return lines (requested and received)","return_line_results":"Inspection result and disposition per part of a return line","waves":"Pick waves","outbound_orders":"Outbound orders (SO)","outbound_order_lines":"Outbound order lines","reservations":"Stock reserved for outbound order lines","allocation_rules":"Allocation strategy rules per customer / product / order type","shipments":"Shipments handed to carriers","packages":"Packed cartons","package_items":"Items inside each carton","tasks":"Warehouse task queue (putaway, pick, move, replenish, count)","users":"User accounts","roles":"Roles","permissions":"Fine-grained permissions","role_permissions":"Role to permission mapping","user_roles":"User to role mapping","user_warehouses":"Warehouses a user may operate in","settings":"System settings with optional per-warehouse override","document_sequences":"Document number counters per prefix and day","audit_logs":"User action audit log","api_clients":"External systems calling the integration API with an API key","webhooks":"Event endpoints of an API client, HMAC-signed","webhook_deliveries":"Webhook outbox with retries","notifications":"Per-user notifications (bell), pushed over WebSocket","refresh_tokens":"Refresh tokens per login session (hash only, rotated on use)","scheduled_locks":"Locks so each clock-driven job runs on one backend only"};
+const EN={"categories":"Product categories (tree)","uoms":"Units of measure","owners":"Clients (stock owners) of a 3PL warehouse","products":"Products (SKU) and tracking flags","product_uoms":"Unit conversions per product","partners":"Suppliers, customers and carriers","warehouses":"Physical warehouses","zones":"Zones inside a warehouse","locations":"Storage locations (bins)","lots":"Lots with manufacturing and expiry dates","inventory_balances":"Current stock per location, product, lot and status (hot table)","inventory_transactions":"Append-only stock ledger","product_abc":"ABC classification per warehouse by pick velocity","pick_faces":"Fixed pick locations per product with min / max","putaway_rules":"Putaway strategy rules evaluated in sequence","cycle_counts":"Stock count headers","cycle_count_lines":"Stock count lines","stock_adjustments":"Stock adjustment headers (require approval)","stock_adjustment_lines":"Stock adjustment lines","transfer_orders":"Warehouse transfers between two warehouses","transfer_order_lines":"Warehouse transfer lines","inbound_orders":"Expected receipts (ASN / PO)","inbound_order_lines":"Expected receipt lines","receipts":"Physical receiving sessions","receipt_lines":"Scanned received goods with QC result","return_orders":"Customer returns (RMA)","return_order_lines":"Customer return lines (requested and received)","return_line_results":"Inspection result and disposition per part of a return line","waves":"Pick waves","outbound_orders":"Outbound orders (SO)","outbound_order_lines":"Outbound order lines","reservations":"Stock reserved for outbound order lines","allocation_rules":"Allocation strategy rules per customer / product / order type","shipments":"Shipments handed to carriers","packages":"Packed cartons","package_items":"Items inside each carton","tasks":"Warehouse task queue (putaway, pick, move, replenish, count)","users":"User accounts","roles":"Roles","permissions":"Fine-grained permissions","role_permissions":"Role to permission mapping","user_roles":"User to role mapping","user_warehouses":"Warehouses a user may operate in","settings":"System settings with optional per-warehouse override","document_sequences":"Document number counters per prefix and day","audit_logs":"User action audit log","api_clients":"External systems calling the integration API with an API key","webhooks":"Event endpoints of an API client, HMAC-signed","webhook_deliveries":"Webhook outbox with retries","notifications":"Per-user notifications (bell), pushed over WebSocket","refresh_tokens":"Refresh tokens per login session (hash only, rotated on use)","scheduled_locks":"Locks so each clock-driven job runs on one backend only"};
 
 /* ---------- derived ---------- */
 const by=Object.fromEntries(T.map(x=>[x.n,x]));
@@ -6628,7 +6716,7 @@ for(const x of T)for(const c of x.c){const d=fkOf(c);if(!d||d===x.n)continue;con
 const nFk=T.reduce((a,x)=>a+x.c.filter(c=>fkOf(c)).length,0);
 const esc=s=>String(s).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const aid=n=>'t-'+n.replace(/_/g,'-');
-document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.39</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>196</b>dòng endpoint</span>`;
+document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.40</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>196</b>dòng endpoint</span>`;
 
 /* ---------- diagram ---------- */
 const CW=240,BW=190,BH=30,GAP=12,X0=20,Y0=58;const pos={};

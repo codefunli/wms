@@ -33,7 +33,7 @@ public final class CountDtos {
     /** Scope fields are optional and combine with AND; none = every storage bin of the warehouse. */
     public record CountRequest(@NotNull Long warehouseId, @NotNull CycleCountType countType, Boolean blind, Long zoneId,
                                Long locationId, Long productId, AbcClass abcClass, @Min(1) @Max(5000) Integer maxLocations,
-                               LocalDate scheduledDate, @Size(max = 1000) String note) {
+                               LocalDate scheduledDate, @Size(max = 1000) String note, Long ownerId) {
     }
 
     public enum CountMode { SET, ADD }
@@ -79,7 +79,7 @@ public final class CountDtos {
 
     public record CountSummary(Long id, String countNo, Long warehouseId, CycleCountType countType, boolean blind,
                                CycleCountStatus status, String scope, LocalDate scheduledDate, Instant startedAt,
-                               Instant completedAt, long lineCount, long countedLines, long diffLines, Instant createdAt) {
+                               Instant completedAt, long lineCount, long countedLines, long diffLines, Instant createdAt, Long ownerId, String ownerCode) {
     }
 
     /**
@@ -101,7 +101,7 @@ public final class CountDtos {
                             Long productId, String sku, AbcClass abcClass, Integer maxLocations, LocalDate scheduledDate,
                             Instant startedAt, Instant completedAt, String note, boolean showSystemQty,
                             List<CountLocationView> locations, List<CountLineView> lines, List<AdjustmentRef> adjustments,
-                            List<CountLpnView> lpns, List<CountSerialView> serials, Long version) {
+                            List<CountLpnView> lpns, List<CountSerialView> serials, Long version, Long ownerId, String ownerCode) {
     }
 
     public record AdjustmentRef(Long id, String adjNo, StockAdjustmentStatus status) {
@@ -114,7 +114,8 @@ public final class CountDtos {
                                         @NotNull @PositiveOrZero BigDecimal qtyAfter) {
     }
 
-    public record AdjustmentRequest(@NotNull Long warehouseId, @NotNull AdjustmentReason reasonCode,
+    /** ownerId may be left out: it is then the owner of the lines' products. */
+    public record AdjustmentRequest(@NotNull Long warehouseId, Long ownerId, @NotNull AdjustmentReason reasonCode,
                                     @Size(max = 1000) String note, @NotEmpty @Valid List<AdjustmentLineRequest> lines,
                                     Long version) {
     }
@@ -129,14 +130,14 @@ public final class CountDtos {
 
     public record AdjustmentSummary(Long id, String adjNo, Long warehouseId, AdjustmentReason reasonCode,
                                     StockAdjustmentStatus status, Long cycleCountId, String countNo, long lineCount,
-                                    BigDecimal qtyIn, BigDecimal qtyOut, String createdByName, Instant createdAt) {
+                                    BigDecimal qtyIn, BigDecimal qtyOut, String createdByName, Instant createdAt, Long ownerId, String ownerCode) {
     }
 
     public record AdjustmentView(Long id, String adjNo, Long warehouseId, AdjustmentReason reasonCode,
                                  StockAdjustmentStatus status, Long cycleCountId, String countNo, String note,
                                  String rejectReason, Long createdBy, String createdByName, Instant createdAt,
                                  Long approvedBy, String approvedByName, Instant approvedAt, boolean canApprove,
-                                 List<AdjustmentLineView> lines, Long version) {
+                                 List<AdjustmentLineView> lines, Long version, Long ownerId, String ownerCode) {
     }
 
     // ---------- alerts

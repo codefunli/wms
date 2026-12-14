@@ -85,11 +85,12 @@ public class OutboundController {
     @GetMapping
     @PreAuthorize("hasAuthority('OUTBOUND_VIEW')")
     public PageResponse<OrderSummary> list(@RequestParam(required = false) Long warehouseId,
+                                           @RequestParam(required = false) Long ownerId,
                                            @RequestParam(required = false) OutboundOrderStatus status,
                                            @RequestParam(required = false) Long waveId,
                                            @RequestParam(required = false) String q,
                                            @PageableDefault(size = 20, sort = "id", direction = Sort.Direction.DESC) Pageable pageable) {
-        return PageResponse.of(orders.search(warehouseId, status, waveId, q, pageable), orders::summary);
+        return PageResponse.of(orders.search(warehouseId, ownerId, status, waveId, q, pageable), orders::summary);
     }
 
     @GetMapping("/{id}")
@@ -213,7 +214,7 @@ public class OutboundController {
     @PreAuthorize("hasAuthority('OUTBOUND_VIEW')")
     public OrderView byCode(@RequestParam Long warehouseId, @RequestParam String code) {
         String c = code.trim();
-        var page = orders.search(warehouseId, null, null, c, Pageable.ofSize(5));
+        var page = orders.search(warehouseId, null, null, null, c, Pageable.ofSize(5));
         OutboundOrder o = page.getContent().stream()
                 .filter(x -> c.equalsIgnoreCase(x.getOrderNo()) || c.equalsIgnoreCase(x.getExternalRef()))
                 .findFirst().orElseThrow(() -> new ApiException(com.wms.common.error.ErrorCode.BARCODE_NOT_FOUND, c));

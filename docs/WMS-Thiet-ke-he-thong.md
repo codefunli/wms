@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Phiên bản** | 0.39 |
-| **Cập nhật** | 12/12/2026 |
+| **Phiên bản** | 0.40 |
+| **Cập nhật** | 14/12/2026 |
 | **Công nghệ** | Backend Spring Boot 3 (Java 21) · Frontend Next.js 15 · PostgreSQL 15+ |
 | **Trạng thái** | Đang triển khai. Đã xong: thiết kế, khung dự án, dữ liệu gốc, InventoryService, nhập kho (API và giao diện web + PDA), phân loại ABC, in nhãn GS1-128, chống gửi trùng, xuất kho (phân bổ, đợt soạn, soạn hàng, đóng gói, giao hàng; giao diện web + PDA). Tiếp theo: tồn kho, kiểm kê và điều chỉnh |
 
@@ -515,6 +515,7 @@ Phiếu dự kiến nhập (ASN / PO).
 | `id` | bigint | PK |  |
 | `order_no` | varchar(30) | NOT NULL, UNIQUE |  |
 | `warehouse_id` | bigint | NOT NULL, FK → `warehouses` |  |
+| `owner_id` | bigint | NOT NULL, FK → `owners` | Chủ hàng; mọi dòng là sản phẩm của chủ hàng này |
 | `supplier_id` | bigint | FK → `partners` |  |
 | `order_type` | varchar(20) | NOT NULL; `default 'PURCHASE'` | PURCHASE, TRANSFER, CUSTOMER_RETURN |
 | `external_ref` | varchar(64) |  | Số PO bên ERP |
@@ -588,6 +589,7 @@ Khách trả hàng (RMA).
 | `id` | bigint | PK |  |
 | `return_no` | varchar(30) | NOT NULL, UNIQUE |  |
 | `warehouse_id` | bigint | NOT NULL, FK → `warehouses` |  |
+| `owner_id` | bigint | NOT NULL, FK → `owners` | Chủ hàng; mọi dòng là sản phẩm của chủ hàng này |
 | `outbound_order_id` | bigint | FK → `outbound_orders` | Đơn xuất gốc |
 | `customer_id` | bigint | FK → `partners` |  |
 | `external_ref` | varchar(50) |  | Số RMA của khách / ERP |
@@ -637,7 +639,7 @@ Kết quả kiểm tra hàng trả: một dòng có thể tách thành nhiều p
 
 Index: `(return_order_line_id)`
 
-### 6.5. Dữ liệu gốc (9 bảng)
+### 6.5. Dữ liệu gốc (10 bảng)
 
 #### `categories`
 
@@ -660,18 +662,36 @@ Danh mục sản phẩm, hỗ trợ cây nhiều cấp.
 | `code` | varchar(20) | NOT NULL, UNIQUE | PCS, BOX, CTN, KG… |
 | `name` | varchar(100) | NOT NULL |  |
 
-#### `products`
+#### `owners`
 
-Sản phẩm (SKU) và cờ quản lý lô, hạn dùng, serial.
+Chủ hàng (client) của kho dịch vụ 3PL: mỗi sản phẩm, nhà cung cấp, khách hàng và chứng từ thuộc một chủ hàng; hàng của nhiều chủ hàng có thể nằm chung một ô (mục 8.32).
 
 | Cột | Kiểu | Ràng buộc | Ghi chú |
 |---|---|---|---|
 | `id` | bigint | PK |  |
-| `sku` | varchar(64) | NOT NULL, UNIQUE | Mã nội bộ |
+| `code` | varchar(30) | NOT NULL, UNIQUE | Mã chủ hàng, ví dụ ACME |
+| `name` | varchar(255) | NOT NULL |  |
+| `tax_code` | varchar(20) |  |  |
+| `phone` | varchar(20) |  |  |
+| `email` | varchar(150) |  |  |
+| `address` | text |  |  |
+| `note` | text |  |  |
+| `is_active` | boolean | NOT NULL; `default true` |  |
+| `version` | bigint | NOT NULL; `default 0` | @Version (optimistic lock) |
+
+#### `products`
+
+Sản phẩm (SKU) và cờ quản lý lô, hạn dùng, serial. SKU và mã vạch duy nhất trong phạm vi một chủ hàng.
+
+| Cột | Kiểu | Ràng buộc | Ghi chú |
+|---|---|---|---|
+| `id` | bigint | PK |  |
+| `owner_id` | bigint | NOT NULL, FK → `owners` | Chủ hàng sở hữu sản phẩm; tồn của sản phẩm là tồn của chủ hàng này |
+| `sku` | varchar(64) | NOT NULL | Mã nội bộ, duy nhất theo chủ hàng |
 | `name` | varchar(255) | NOT NULL |  |
 | `category_id` | bigint | FK → `categories` |  |
 | `base_uom_id` | bigint | NOT NULL, FK → `uoms` | Đơn vị cơ sở dùng để lưu tồn |
-| `barcode` | varchar(64) | UNIQUE | Mã vạch của đơn vị cơ sở |
+| `barcode` | varchar(64) |  | Mã vạch của đơn vị cơ sở |
 | `track_lot` | boolean | NOT NULL; `default false` |  |
 | `track_expiry` | boolean | NOT NULL; `default false` | Bật thì xuất theo FEFO |
 | `track_serial` | boolean | NOT NULL; `default false` |  |
@@ -686,7 +706,7 @@ Sản phẩm (SKU) và cờ quản lý lô, hạn dùng, serial.
 | `image_url` | varchar(500) |  |  |
 | `is_active` | boolean | NOT NULL; `default true` |  |
 
-Index: `(category_id)`
+Duy nhất: `(owner_id, sku)` · Duy nhất: `(owner_id, barcode)` · Index: `(category_id)` · Index: `(barcode)`
 
 #### `product_uoms`
 
@@ -704,12 +724,13 @@ Duy nhất: `(product_id, uom_id)`
 
 #### `partners`
 
-Nhà cung cấp, khách hàng và đơn vị vận chuyển gộp chung một bảng.
+Nhà cung cấp, khách hàng và đơn vị vận chuyển gộp chung một bảng. Nhà cung cấp và khách hàng thuộc một chủ hàng; đơn vị vận chuyển dùng chung (owner_id NULL).
 
 | Cột | Kiểu | Ràng buộc | Ghi chú |
 |---|---|---|---|
 | `id` | bigint | PK |  |
-| `code` | varchar(50) | NOT NULL, UNIQUE |  |
+| `owner_id` | bigint | FK → `owners` | Chủ hàng; NULL với đơn vị vận chuyển |
+| `code` | varchar(50) | NOT NULL | Duy nhất theo chủ hàng |
 | `name` | varchar(255) | NOT NULL |  |
 | `type` | varchar(20) | NOT NULL | SUPPLIER, CUSTOMER, CARRIER |
 | `tax_code` | varchar(20) |  |  |
@@ -718,7 +739,7 @@ Nhà cung cấp, khách hàng và đơn vị vận chuyển gộp chung một b�
 | `address` | text |  |  |
 | `is_active` | boolean | NOT NULL; `default true` |  |
 
-Index: `(type)`
+Duy nhất: `(owner_id, code)` NULLS NOT DISTINCT · Index: `(type)`
 
 #### `warehouses`
 
@@ -898,6 +919,7 @@ Phiếu kiểm kê: toàn bộ, xoay vòng hoặc đột xuất.
 | `id` | bigint | PK |  |
 | `count_no` | varchar(30) | NOT NULL, UNIQUE |  |
 | `warehouse_id` | bigint | NOT NULL, FK → `warehouses` |  |
+| `owner_id` | bigint | FK → `owners` | Chỉ đếm hàng của chủ hàng này; NULL là mọi chủ hàng |
 | `count_type` | varchar(20) | NOT NULL | FULL, CYCLE, SPOT |
 | `blind` | boolean | NOT NULL; `default true` | Kiểm mù: không hiện số trên hệ thống |
 | `status` | varchar(20) | NOT NULL; `default 'DRAFT'` | DRAFT, IN_PROGRESS, REVIEW, COMPLETED, CANCELLED |
@@ -981,6 +1003,7 @@ Phiếu điều chỉnh tồn; cần duyệt trước khi ghi sổ.
 | `id` | bigint | PK |  |
 | `adj_no` | varchar(30) | NOT NULL, UNIQUE |  |
 | `warehouse_id` | bigint | NOT NULL, FK → `warehouses` |  |
+| `owner_id` | bigint | NOT NULL, FK → `owners` | Chủ hàng; mọi dòng là sản phẩm của chủ hàng này |
 | `reason_code` | varchar(30) | NOT NULL | COUNT_DIFF, DAMAGE, LOSS, FOUND, EXPIRED, DATA_ERROR — lý do điều chỉnh |
 | `cycle_count_id` | bigint | FK → `cycle_counts` | Nếu phát sinh từ kiểm kê |
 | `status` | varchar(20) | NOT NULL; `default 'DRAFT'` | DRAFT, PENDING_APPROVAL, APPROVED, REJECTED |
@@ -1018,6 +1041,7 @@ Phiếu chuyển kho: xác nhận thì sinh đơn xuất ở kho đi; xuất gia
 | `transfer_no` | varchar(30) | NOT NULL, UNIQUE |  |
 | `from_warehouse_id` | bigint | NOT NULL, FK → `warehouses` | Kho đi |
 | `to_warehouse_id` | bigint | NOT NULL, FK → `warehouses` | Kho đến, khác kho đi |
+| `owner_id` | bigint | NOT NULL, FK → `owners` | Chủ hàng; mọi dòng là sản phẩm của chủ hàng này |
 | `outbound_order_id` | bigint | FK → `outbound_orders` | Đơn xuất (loại TRANSFER) ở kho đi, sinh khi xác nhận |
 | `inbound_order_id` | bigint | FK → `inbound_orders` | Phiếu nhập (loại TRANSFER) ở kho đến, sinh khi xuất giao |
 | `status` | varchar(20) | NOT NULL; `default 'DRAFT'` | DRAFT, CONFIRMED, IN_TRANSIT, COMPLETED, CANCELLED |
@@ -1141,6 +1165,7 @@ Index: `(serial_id)`
 | `id` | bigint | PK |  |
 | `order_no` | varchar(30) | NOT NULL, UNIQUE |  |
 | `warehouse_id` | bigint | NOT NULL, FK → `warehouses` |  |
+| `owner_id` | bigint | NOT NULL, FK → `owners` | Chủ hàng; mọi dòng là sản phẩm của chủ hàng này |
 | `customer_id` | bigint | FK → `partners` |  |
 | `carrier_id` | bigint | FK → `partners` |  |
 | `wave_id` | bigint | FK → `waves` |  |
@@ -1335,6 +1360,7 @@ Hệ thống bên ngoài (ERP, sàn TMĐT, đơn vị vận chuyển) gọi API 
 | `code` | varchar(30) | NOT NULL, UNIQUE | Mã client, ví dụ ERP, SHOPEE |
 | `name` | varchar(150) | NOT NULL |  |
 | `user_id` | bigint | NOT NULL, UNIQUE, FK → `users` | Tài khoản dịch vụ (is_service = true): người tạo chứng từ và người thao tác trong nhật ký |
+| `owner_id` | bigint | FK → `owners` | Chủ hàng của client: đơn và tồn chỉ của chủ hàng này; NULL là client của kho, phải ghi chủ hàng trong từng đơn |
 | `key_prefix` | varchar(16) | NOT NULL | Phần đầu của key để nhận ra trên màn hình, ví dụ wms_7KQ2M4XA |
 | `key_hash` | char(64) | NOT NULL, UNIQUE | SHA-256 của cả key; key gốc chỉ hiện một lần khi tạo hoặc đổi |
 | `scopes` | varchar(200) | NOT NULL | Danh sách quyền, cách nhau bằng dấu phẩy: inbound:write, outbound:write, inventory:read |
@@ -1512,17 +1538,18 @@ Người dùng được thao tác ở kho nào.
 
 #### `settings`
 
-Cấu hình hệ thống; dòng có warehouse_id ghi đè giá trị chung cho một kho.
+Cấu hình hệ thống; dòng có warehouse_id ghi đè giá trị chung cho một kho, dòng có owner_id ghi đè cho một chủ hàng.
 
 | Cột | Kiểu | Ràng buộc | Ghi chú |
 |---|---|---|---|
 | `id` | bigint | PK |  |
 | `setting_key` | varchar(100) | NOT NULL | Ví dụ inbound.overReceiptPercent (danh sách ở mục 8.13) |
 | `warehouse_id` | bigint | FK → `warehouses` | NULL là giá trị chung |
+| `owner_id` | bigint | FK → `owners` | Dòng riêng của một chủ hàng (mục 8.32); NULL là giá trị của kho hoặc chung |
 | `value` | jsonb | NOT NULL |  |
 | `description` | varchar(255) |  |  |
 
-Duy nhất: `(setting_key, warehouse_id)` NULLS NOT DISTINCT
+Duy nhất: `(setting_key, warehouse_id, owner_id)` NULLS NOT DISTINCT
 
 #### `document_sequences`
 
@@ -3234,6 +3261,43 @@ flowchart LR
 **Khi đưa ra môi trường thật:** đặt HTTPS trước nginx (hoặc thêm chứng chỉ vào nginx). Cookie refresh token có cờ `Secure` và Web Push cần HTTPS; trình duyệt chỉ miễn cho `localhost`. Đặt `WMS_PUBLIC_URL` là địa chỉ người dùng mở. Sao lưu volume `pgdata` (hoặc `pg_dump`); Redis chỉ giữ dữ liệu tạm (khóa chống gửi trùng, tin realtime) nên không cần sao lưu.
 
 **Đã thử:** dựng cả cụm từ đầu trên cơ sở dữ liệu trống (22 migration, tạo tài khoản admin); nạp dữ liệu mẫu và chạy đủ 15 bước nghiệp vụ (nhập, cất, xuất, soạn, đóng gói, giao, trả hàng, kiểm kê, điều chỉnh, pallet, đợt soạn gộp, báo cáo) qua `http://localhost:8000`; yêu cầu chia đều cho hai backend (77/74); WebSocket nối vào backend này nhận tin khi thao tác đi qua backend kia, bảng tác vụ trên trình duyệt tự cập nhật; dừng một backend thì mọi yêu cầu vẫn thành công (vài yêu cầu đầu chậm tối đa 2 giây), bật lại thì backend đó nhận việc trở lại; nhật ký ghi đúng địa chỉ máy khách.
+
+### 8.32. Nhiều chủ hàng trong một kho (3PL)
+
+Từ bản 0.40, một kho phục vụ nhiều chủ hàng (khách thuê kho). Mỗi chủ hàng có sản phẩm, nhà cung cấp, khách hàng, chứng từ và thiết lập riêng; nhân viên kho làm việc cho mọi chủ hàng trên cùng màn hình. Kho chỉ có một chủ hàng thì mọi thứ chạy như trước: không có ô chọn chủ hàng, máy chủ tự điền.
+
+```mermaid
+flowchart LR
+  O["owners<br/>chủ hàng"] --> P["products<br/>SKU, barcode riêng"]
+  O --> PT["partners<br/>NCC, khách riêng"]
+  C["partners CARRIER<br/>dùng chung"] -.-> D
+  O --> D["inbound / outbound / return /<br/>adjustment / transfer orders"]
+  O --> S["settings<br/>riêng theo chủ hàng"]
+  O --> A["api_clients<br/>gắn một chủ hàng"]
+  P --> B["inventory_balances<br/>một vị trí có thể chứa hàng nhiều chủ"]
+```
+
+| Quy tắc | Cách làm |
+|---|---|
+| Mã | SKU, mã vạch (cả mã vạch đơn vị quy đổi) và mã đối tác chỉ cần không trùng trong một chủ hàng. Hai chủ hàng có thể cùng SKU, cùng mã vạch: đó là hai sản phẩm. Mã chủ hàng không đổi được sau khi tạo; chủ hàng của sản phẩm cũng vậy |
+| Đối tác | Nhà cung cấp và khách hàng thuộc một chủ hàng; đơn vị vận chuyển dùng chung (không có chủ hàng). Danh sách đối tác lọc theo chủ hàng trả về cả đối tác dùng chung |
+| Chứng từ | Phiếu nhập, đơn xuất, phiếu trả, phiếu điều chỉnh, phiếu chuyển kho thuộc đúng một chủ hàng. Không gửi `ownerId` thì lấy theo sản phẩm trên dòng (hoặc chủ hàng duy nhất). Hàng hai chủ hàng trên một chứng từ, hay nhà cung cấp / khách hàng của chủ hàng khác, bị từ chối. Phiếu trả theo đơn xuất lấy chủ hàng của đơn |
+| Vị trí, đợt soạn, chuyến giao | Một vị trí được chứa hàng nhiều chủ hàng. Đợt soạn và chuyến giao được gộp đơn của nhiều chủ hàng |
+| Kiểm kê | Phiếu kiểm kê có thể lọc theo chủ hàng (chọn vị trí có hàng của chủ hàng đó) nhưng vẫn đếm cả vị trí. Chênh lệch được tách thành một phiếu điều chỉnh cho mỗi chủ hàng |
+| Quét mã | Mã trùng giữa các chủ hàng được hiểu theo việc đang làm: nhận hàng và đóng gói lấy sản phẩm của chủ hàng trên chứng từ, soạn và bổ sung hàng lấy sản phẩm của tác vụ, phân loại lấy sản phẩm của chủ hàng có đơn trong đợt. Không phân biệt được thì báo `BARCODE_AMBIGUOUS` (409) kèm các mã chủ hàng; tra mã `/barcodes/resolve` nhận `ownerId` |
+| Thiết lập | Thứ tự ưu tiên: chủ hàng > kho > chung. Đặt riêng được: dung sai nhập thừa, hạn dùng tối thiểu khi nhận, chiến lược xuất mặc định, hạn dùng còn lại tối thiểu khi xuất, cho đổi lô khi soạn, cho giao thiếu (mỗi đơn trong chuyến giao theo chủ hàng của đơn) |
+| Báo cáo | Xuất nhập tồn, ABC, sắp hết hạn, chậm luân chuyển, giao đúng hạn nhận `ownerId`; tiêu đề ghi chủ hàng. Độ chính xác kiểm kê và năng suất vẫn tính cho cả kho |
+| Chứng từ in | Khi kho có từ hai chủ hàng, nhãn vận chuyển và phiếu giao hàng ghi người gửi là "Tên chủ hàng · Tên kho" |
+| API tích hợp | Khách API có thể gắn một chủ hàng: đẩy đơn theo SKU của chủ hàng đó, chỉ thấy chứng từ và tồn kho của chủ hàng đó; gửi mã chủ hàng khác thì nhận `CODE_NOT_FOUND`. Khách không gắn chủ hàng (hệ thống của chính kho) gửi `ownerCode` khi kho có nhiều chủ hàng |
+| Xóa | Chủ hàng đã có sản phẩm, đối tác, chứng từ hay khách API thì không xóa được, chỉ ngừng hoạt động. Chủ hàng ngừng hoạt động không nhận dữ liệu mới |
+
+**API:** `GET/POST /owners`, `GET/PUT/DELETE /owners/{id}` (xem: `MASTER_VIEW`, sửa: `MASTER_EDIT`). Các danh sách sản phẩm, đối tác, phiếu nhập, đơn xuất, phiếu trả, điều chỉnh, chuyển kho, kiểm kê nhận thêm `ownerId`; các phản hồi chứng từ có `ownerId`, `ownerCode`. `GET/PUT /settings` nhận `ownerId` (không đi cùng `warehouseId`).
+
+**Giao diện:** màn hình Dữ liệu gốc → Chủ hàng. Khi có từ hai chủ hàng, thanh tiêu đề có ô chọn chủ hàng ("Tất cả chủ hàng" hoặc một chủ hàng): mọi danh sách lọc theo chủ hàng đã chọn và thêm cột Chủ hàng; form tạo chứng từ, sản phẩm, đối tác chọn sẵn chủ hàng đó, ô chọn sản phẩm chỉ gợi ý sản phẩm của chủ hàng; báo cáo theo hàng hóa lọc theo chủ hàng; trang thiết lập có phạm vi "Chủ hàng …"; khách API có ô chủ hàng.
+
+**Chuyển dữ liệu cũ (V23):** tạo chủ hàng `DEFAULT` và gán cho mọi sản phẩm, nhà cung cấp, khách hàng và chứng từ đã có; ràng buộc duy nhất của SKU, mã vạch, mã đối tác, thiết lập đổi sang theo chủ hàng.
+
+**Đã thử:** test tự động cho hai chủ hàng cùng SKU và mã vạch, chứng từ trộn chủ hàng, đối tác của chủ hàng khác, nhận hàng quét mã trùng, tra mã không rõ chủ hàng, thiết lập riêng (nhập thừa 10 % qua với chủ hàng cho 20 %, bị chặn với chủ hàng theo mức kho 5 %), khách API gắn chủ hàng, tách phiếu điều chỉnh khi kiểm kê vị trí chung. Trên dữ liệu dev: migration giữ nguyên dữ liệu cũ dưới chủ hàng `DEFAULT`; tạo chủ hàng thứ hai và sản phẩm trùng SKU, mã vạch qua giao diện; lọc theo chủ hàng trên thanh tiêu đề.
 ---
 
 ## 9. Thiết kế giao diện
@@ -3526,10 +3590,12 @@ Hiển thị được trên GitHub, GitLab, VS Code (extension Markdown Preview 
 
 ```mermaid
 erDiagram
+  owners ||--o{ products : "owner_id"
   categories ||--o{ products : "category_id"
   uoms ||--o{ products : "base_uom_id"
   products ||--o{ product_uoms : "product_id"
   uoms ||--o{ product_uoms : "uom_id"
+  owners ||--o{ partners : "owner_id"
   warehouses ||--o{ zones : "warehouse_id"
   warehouses ||--o{ locations : "warehouse_id"
   zones ||--o{ locations : "zone_id"
@@ -3555,6 +3621,7 @@ erDiagram
   categories ||--o{ putaway_rules : "category_id"
   zones ||--o{ putaway_rules : "target_zone_id"
   warehouses ||--o{ cycle_counts : "warehouse_id"
+  owners ||--o{ cycle_counts : "owner_id"
   zones ||--o{ cycle_counts : "zone_id"
   locations ||--o{ cycle_counts : "location_id"
   products ||--o{ cycle_counts : "product_id"
@@ -3575,6 +3642,7 @@ erDiagram
   locations ||--o{ cycle_count_lpns : "book_location_id"
   users ||--o{ cycle_count_lpns : "counted_by"
   warehouses ||--o{ stock_adjustments : "warehouse_id"
+  owners ||--o{ stock_adjustments : "owner_id"
   cycle_counts ||--o{ stock_adjustments : "cycle_count_id"
   users ||--o{ stock_adjustments : "approved_by"
   stock_adjustments ||--o{ stock_adjustment_lines : "adjustment_id"
@@ -3583,6 +3651,7 @@ erDiagram
   lots ||--o{ stock_adjustment_lines : "lot_id"
   warehouses ||--o{ transfer_orders : "from_warehouse_id"
   warehouses ||--o{ transfer_orders : "to_warehouse_id"
+  owners ||--o{ transfer_orders : "owner_id"
   outbound_orders ||--o{ transfer_orders : "outbound_order_id"
   inbound_orders ||--o{ transfer_orders : "inbound_order_id"
   transfer_orders ||--o{ transfer_order_lines : "transfer_order_id"
@@ -3605,6 +3674,7 @@ erDiagram
   serial_numbers ||--o{ serial_events : "serial_id"
   warehouses ||--o{ serial_events : "warehouse_id"
   warehouses ||--o{ inbound_orders : "warehouse_id"
+  owners ||--o{ inbound_orders : "owner_id"
   partners ||--o{ inbound_orders : "supplier_id"
   inbound_orders ||--o{ inbound_order_lines : "inbound_order_id"
   products ||--o{ inbound_order_lines : "product_id"
@@ -3620,6 +3690,7 @@ erDiagram
   locations ||--o{ receipt_lines : "location_id"
   lpns ||--o{ receipt_lines : "lpn_id"
   warehouses ||--o{ return_orders : "warehouse_id"
+  owners ||--o{ return_orders : "owner_id"
   outbound_orders ||--o{ return_orders : "outbound_order_id"
   partners ||--o{ return_orders : "customer_id"
   locations ||--o{ return_orders : "receive_location_id"
@@ -3634,6 +3705,7 @@ erDiagram
   tasks ||--o{ return_line_results : "task_id"
   warehouses ||--o{ waves : "warehouse_id"
   warehouses ||--o{ outbound_orders : "warehouse_id"
+  owners ||--o{ outbound_orders : "owner_id"
   partners ||--o{ outbound_orders : "customer_id"
   partners ||--o{ outbound_orders : "carrier_id"
   waves ||--o{ outbound_orders : "wave_id"
@@ -3670,6 +3742,7 @@ erDiagram
   lpns ||--o{ tasks : "lpn_id"
   users ||--o{ tasks : "assigned_to"
   users ||--o{ api_clients : "user_id"
+  owners ||--o{ api_clients : "owner_id"
   api_clients ||--o{ webhooks : "client_id"
   webhooks ||--o{ webhook_deliveries : "webhook_id"
   warehouses ||--o{ webhook_deliveries : "warehouse_id"
@@ -3684,6 +3757,7 @@ erDiagram
   users ||--o{ user_warehouses : "user_id"
   warehouses ||--o{ user_warehouses : "warehouse_id"
   warehouses ||--o{ settings : "warehouse_id"
+  owners ||--o{ settings : "owner_id"
   users ||--o{ audit_logs : "user_id"
 ```
 
@@ -3717,14 +3791,33 @@ create table uoms (
   updated_by bigint
 );
 
+-- Clients (stock owners) of a 3PL warehouse
+create table owners (
+  id bigint generated always as identity primary key,
+  code varchar(30) not null unique,
+  name varchar(255) not null,
+  tax_code varchar(20),
+  phone varchar(20),
+  email varchar(150),
+  address text,
+  note text,
+  is_active boolean not null default true,
+  version bigint not null default 0,
+  created_at timestamptz not null default now(),
+  created_by bigint,
+  updated_at timestamptz,
+  updated_by bigint
+);
+
 -- Products (SKU) and tracking flags
 create table products (
   id bigint generated always as identity primary key,
-  sku varchar(64) not null unique,
+  owner_id bigint not null references owners(id),
+  sku varchar(64) not null,
   name varchar(255) not null,
   category_id bigint references categories(id),
   base_uom_id bigint not null references uoms(id),
-  barcode varchar(64) unique,
+  barcode varchar(64),
   track_lot boolean not null default false,
   track_expiry boolean not null default false,
   track_serial boolean not null default false,
@@ -3741,9 +3834,12 @@ create table products (
   created_at timestamptz not null default now(),
   created_by bigint,
   updated_at timestamptz,
-  updated_by bigint
+  updated_by bigint,
+  constraint uq_products_owner_sku unique (owner_id, sku),
+  constraint uq_products_owner_barcode unique (owner_id, barcode)
 );
 create index ix_products_category_id on products (category_id);
+create index ix_products_barcode on products (barcode);
 
 -- Unit conversions per product
 create table product_uoms (
@@ -3762,7 +3858,8 @@ create table product_uoms (
 -- Suppliers, customers and carriers
 create table partners (
   id bigint generated always as identity primary key,
-  code varchar(50) not null unique,
+  owner_id bigint references owners(id),
+  code varchar(50) not null,
   name varchar(255) not null,
   type varchar(20) not null,
   tax_code varchar(20),
@@ -3773,7 +3870,8 @@ create table partners (
   created_at timestamptz not null default now(),
   created_by bigint,
   updated_at timestamptz,
-  updated_by bigint
+  updated_by bigint,
+  constraint uq_partners_owner_code unique nulls not distinct (owner_id, code)
 );
 create index ix_partners_type on partners (type);
 
@@ -3983,6 +4081,7 @@ create table cycle_counts (
   id bigint generated always as identity primary key,
   count_no varchar(30) not null unique,
   warehouse_id bigint not null references warehouses(id),
+  owner_id bigint references owners(id),
   count_type varchar(20) not null,
   blind boolean not null default true,
   status varchar(20) not null default 'DRAFT',
@@ -4029,6 +4128,7 @@ create table inbound_orders (
   id bigint generated always as identity primary key,
   order_no varchar(30) not null unique,
   warehouse_id bigint not null references warehouses(id),
+  owner_id bigint not null references owners(id),
   supplier_id bigint references partners(id),
   order_type varchar(20) not null default 'PURCHASE',
   external_ref varchar(64),
@@ -4098,6 +4198,7 @@ create table outbound_orders (
   id bigint generated always as identity primary key,
   order_no varchar(30) not null unique,
   warehouse_id bigint not null references warehouses(id),
+  owner_id bigint not null references owners(id),
   customer_id bigint references partners(id),
   carrier_id bigint references partners(id),
   wave_id bigint references waves(id),
@@ -4218,6 +4319,7 @@ create table return_orders (
   id bigint generated always as identity primary key,
   return_no varchar(30) not null unique,
   warehouse_id bigint not null references warehouses(id),
+  owner_id bigint not null references owners(id),
   outbound_order_id bigint references outbound_orders(id),
   customer_id bigint references partners(id),
   external_ref varchar(50),
@@ -4399,6 +4501,7 @@ create table stock_adjustments (
   id bigint generated always as identity primary key,
   adj_no varchar(30) not null unique,
   warehouse_id bigint not null references warehouses(id),
+  owner_id bigint not null references owners(id),
   reason_code varchar(30) not null,
   cycle_count_id bigint references cycle_counts(id),
   status varchar(20) not null default 'DRAFT',
@@ -4437,6 +4540,7 @@ create table transfer_orders (
   transfer_no varchar(30) not null unique,
   from_warehouse_id bigint not null references warehouses(id),
   to_warehouse_id bigint not null references warehouses(id),
+  owner_id bigint not null references owners(id),
   outbound_order_id bigint references outbound_orders(id),
   inbound_order_id bigint references inbound_orders(id),
   status varchar(20) not null default 'DRAFT',
@@ -4547,6 +4651,7 @@ create table api_clients (
   code varchar(30) not null unique,
   name varchar(150) not null,
   user_id bigint not null unique references users(id),
+  owner_id bigint references owners(id),
   key_prefix varchar(16) not null,
   key_hash char(64) not null unique,
   scopes varchar(200) not null,
@@ -4732,13 +4837,14 @@ create table settings (
   id bigint generated always as identity primary key,
   setting_key varchar(100) not null,
   warehouse_id bigint references warehouses(id),
+  owner_id bigint references owners(id),
   value jsonb not null,
   description varchar(255),
   created_at timestamptz not null default now(),
   created_by bigint,
   updated_at timestamptz,
   updated_by bigint,
-  constraint uq_settings_setting_key_warehouse unique nulls not distinct (setting_key, warehouse_id)
+  constraint uq_settings_setting_key_warehouse_owner unique nulls not distinct (setting_key, warehouse_id, owner_id)
 );
 
 -- Document number counters per prefix and day
@@ -4810,6 +4916,7 @@ create index ix_audit_logs_created_at_desc on audit_logs (created_at desc);
 | 0.18 | 12/12/2026 | Dữ liệu gốc: màn hình danh mục và đơn vị tính, đối tác, kho và khu, vị trí (sinh hàng loạt, khóa, in nhãn), lô hàng (tạm giữ, sửa ngày); sản phẩm thêm kích thước, ảnh, tồn tối đa, đơn vị quy đổi trên cùng hộp sửa; barcode không trùng giữa sản phẩm và đơn vị quy đổi. Nhập sản phẩm và vị trí từ Excel có chạy thử và báo lỗi từng dòng (mục 8.20, 7.4.2, 9.2) |
 | 0.19 | 12/12/2026 | Bổ sung hàng (TSK-04): kiểm tra định kỳ, sau phát hành đợt / đơn, sau mỗi lần soạn từ vị trí cố định và bấm tay; tính cả hàng đang mang tới; làm tròn theo thùng; nguồn FEFO ở khu lưu trữ; giữ hàng nguồn khi sinh tác vụ, trả lại khi hủy; báo thiếu khi kho không đủ; màn hình mức tồn và PDA 4 bước. Khóa cấu hình `replenish.intervalMinutes`, `replenish.roundToCase` (mục 8.11, 8.12, 8.13, 7.4.6, 9.2) |
 | 0.20 | 12/12/2026 | Chuyển kho (INV-04): bảng `transfer_orders`, `transfer_order_lines`; xác nhận sinh đơn xuất `TRANSFER`, giao sinh phiếu nhập `TRANSFER` theo lô thực xuất; trạng thái đang vận chuyển, hao hụt khi đóng phiếu nhập thiếu; hủy theo đơn xuất; phiếu nhập chuyển kho không hủy được; nhận hàng tự lấy lô khi phiếu nhập chỉ báo một lô. Tiền tố `CK` (mục 8.14, 8.21, 7.4.4, 9.2) |
+| 0.40 | 14/12/2026 | Nhiều chủ hàng trong một kho (3PL): bảng `owners`; SKU, mã vạch, mã đối tác riêng theo chủ hàng; mỗi chứng từ thuộc một chủ hàng; quét mã trùng theo việc đang làm (lỗi `BARCODE_AMBIGUOUS`); kiểm kê tách điều chỉnh theo chủ hàng; thiết lập, báo cáo, khách API, chứng từ in theo chủ hàng; ô chọn chủ hàng trên thanh tiêu đề. Flyway V23 (mục 8.32) |
 | 0.39 | 13/12/2026 | Đóng gói và triển khai: Dockerfile cho backend và web, `deploy/docker-compose.yml` dựng PostgreSQL, Redis, 2 backend, web và nginx làm load balancer (WebSocket, `X-Forwarded-For`), một lệnh chạy cả hệ thống (mục 8.31) |
 | 0.38 | 13/12/2026 | Kiểm thử lại toàn bộ (test tự động, luồng nghiệp vụ trên hệ thống thật, mọi màn hình). Sửa lỗi: hoàn tất phiếu kiểm kê từng nhả cả hàng `HOLD` do người dùng đặt tay; nay chỉ nhả phần do báo thiếu giữ (mục 8.7). Màn hình PDA soạn, cất, bổ sung hàng: tác vụ bị hủy (đơn hủy khi đang làm) hiện thông báo "Tác vụ đã bị hủy" thay vì vẫn cho quét, cập nhật ngay qua realtime |
 | 0.37 | 13/12/2026 | Chạy nhiều backend cùng lúc: tin realtime đi qua kênh Redis `wms:realtime` tới mọi backend (`wms.realtime.bus`), job theo giờ (ABC, cảnh báo tồn kho, dọn token, dọn webhook) chỉ chạy trên một máy nhờ bảng `scheduled_locks` (V22). Đã thử với 2 backend (mục 8.30) |

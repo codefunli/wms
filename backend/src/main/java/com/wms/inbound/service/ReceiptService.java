@@ -177,7 +177,7 @@ public class ReceiptService {
         if (o.getStatus() != InboundOrderStatus.CONFIRMED && o.getStatus() != InboundOrderStatus.RECEIVING) {
             throw orders.stateError(o);
         }
-        UomConversionService.ScanMatch match = conversion.resolveScan(req.barcode());
+        UomConversionService.ScanMatch match = conversion.resolveScan(req.barcode(), p -> p.getOwnerId().equals(o.getOwnerId()));
         Scanned scanned = match.scanned();
         Product p = scanned.product();
         var gs1 = match.gs1();
@@ -217,7 +217,7 @@ public class ReceiptService {
 
         // Over-receipt tolerance (design doc 8.3)
         BigDecimal expected = orders.expectedBase(line, p);
-        BigDecimal pct = settings.number(SettingsService.OVER_RECEIPT_PERCENT, o.getWarehouseId(), BigDecimal.ZERO);
+        BigDecimal pct = settings.number(SettingsService.OVER_RECEIPT_PERCENT, o.getWarehouseId(), o.getOwnerId(), BigDecimal.ZERO);
         BigDecimal limit = expected.multiply(BigDecimal.ONE.add(pct.divide(HUNDRED, 6, RoundingMode.HALF_UP)))
                 .setScale(3, RoundingMode.DOWN);
         BigDecimal canStill = limit.subtract(line.getReceivedQty()).max(BigDecimal.ZERO);
@@ -484,7 +484,7 @@ public class ReceiptService {
         if (p.getShelfLifeDays() == null || p.getShelfLifeDays() <= 0) {
             return false;
         }
-        BigDecimal min = settings.number(SettingsService.MIN_SHELF_LIFE_PERCENT, warehouseId, new BigDecimal("70"));
+        BigDecimal min = settings.number(SettingsService.MIN_SHELF_LIFE_PERCENT, warehouseId, p.getOwnerId(), new BigDecimal("70"));
         BigDecimal pct = BigDecimal.valueOf(left).multiply(HUNDRED).divide(BigDecimal.valueOf(p.getShelfLifeDays()), 2, RoundingMode.HALF_UP);
         return pct.compareTo(min) < 0;
     }

@@ -2,6 +2,7 @@ package com.wms.masterdata.service;
 
 import com.wms.common.error.ApiException;
 import com.wms.common.error.ErrorCode;
+import com.wms.common.i18n.Messages;
 import com.wms.masterdata.domain.Product;
 import com.wms.masterdata.repository.CategoryRepository;
 import com.wms.masterdata.repository.ProductRepository;
@@ -10,7 +11,6 @@ import com.wms.masterdata.web.ProductDtos.ProductRequest;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -21,27 +21,24 @@ public class ProductService {
     private final ProductRepository products;
     private final UomRepository uoms;
     private final CategoryRepository categories;
-    private final JdbcTemplate jdbc;
+    private final OwnerService owners;
+    private final Messages messages;
 
-    public ProductService(ProductRepository products, UomRepository uoms, CategoryRepository categories, JdbcTemplate jdbc) {
+    public ProductService(ProductRepository products, UomRepository uoms, CategoryRepository categories, OwnerService owners,
+                          Messages messages) {
         this.products = products;
         this.uoms = uoms;
         this.categories = categories;
-        this.jdbc = jdbc;
-    }
-
-    /** A barcode identifies one product unit: it may be on no other product nor on any product's pack unit. */
-    public boolean barcodeTaken(String barcode, Long productId) {
-        Long n = jdbc.queryForObject("""
-                select (select count(*) from products where barcode = ? and id is distinct from ?)
-                     + (select count(*) from product_uoms where barcode = ? and product_id is distinct from ?)""",
-                Long.class, barcode, productId, barcode, productId);
-        return n != null && n > 0;
+        this.owners = owners;
+        this.messages = messages;
     }
 
     @Transactional(readOnly = true)
-    public Page<Product> search(String q, Long categoryId, Boolean isActive, Boolean trackLot, Pageable pageable) {
+    public Page<Product> search(Long ownerId, String q, Long categoryId, Boolean isActive, Boolean trackLot, Pageable pageable) {
         Specification<Product> spec = (root, query, cb) -> cb.conjunction();
+        if (ownerId != null) {
+            spec = spec.and((root, query, cb) -> cb.equal(root.get("ownerId"), ownerId));
+        }
         if (q != null && !q.isBlank()) {
             String like = "%" + q.trim().toLowerCase() + "%";
             spec = spec.and((root, query, cb) -> cb.or(
@@ -90,15 +87,21 @@ public class ProductService {
         if (req.minStock() != null && req.maxStock() != null && req.maxStock().compareTo(req.minStock()) < 0) {
             throw new ApiException(ErrorCode.VALIDATION_ERROR, "maxStock");
         }
-        products.findOne((root, query, cb) -> cb.equal(root.get("sku"), req.sku()))
+        Long ownerId = owners.resolve(req.ownerId() != null ? req.ownerId() : p.getOwnerId());
+        if (p.getOwnerId() != null && !p.getOwnerId().equals(ownerId)) {
+            throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.ownerFixed", p.getSku()));
+        }
+        owners.lockBarcodes(ownerId);
+        products.findOne((root, query, cb) -> cb.and(cb.equal(root.get("ownerId"), ownerId), cb.equal(root.get("sku"), req.sku().trim())))
                 .filter(other -> !other.getId().equals(p.getId()))
                 .ifPresent(other -> {
                     throw new ApiException(ErrorCode.DUPLICATE_CODE, req.sku());
                 });
         String barcode = req.barcode() == null || req.barcode().isBlank() ? null : req.barcode().trim();
-        if (barcode != null && barcodeTaken(barcode, p.getId())) {
+        if (barcode != null && owners.barcodeTaken(ownerId, barcode, p.getId())) {
             throw new ApiException(ErrorCode.DUPLICATE_CODE, barcode);
         }
+        p.setOwnerId(ownerId);
         p.setSku(req.sku().trim());
         p.setName(req.name().trim());
         p.setCategoryId(req.categoryId());

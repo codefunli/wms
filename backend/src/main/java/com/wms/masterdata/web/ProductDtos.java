@@ -14,7 +14,9 @@ public final class ProductDtos {
     private ProductDtos() {
     }
 
+    /** ownerId may be left out when the warehouse has a single owner; it cannot change once the product exists. */
     public record ProductRequest(
+            Long ownerId,
             @NotBlank @Size(max = 64) String sku,
             @NotBlank @Size(max = 255) String name,
             Long categoryId,
@@ -35,14 +37,14 @@ public final class ProductDtos {
             Boolean isActive) {
     }
 
-    public record ProductResponse(Long id, String sku, String name, Long categoryId, Long baseUomId, String barcode,
+    public record ProductResponse(Long id, Long ownerId, String sku, String name, Long categoryId, Long baseUomId, String barcode,
                                   boolean trackLot, boolean trackExpiry, boolean trackSerial, boolean requiresQc,
                                   Integer shelfLifeDays, BigDecimal lengthCm, BigDecimal widthCm, BigDecimal heightCm,
                                   BigDecimal weightKg, BigDecimal minStock, BigDecimal maxStock, String imageUrl,
                                   boolean isActive) {
 
         public static ProductResponse of(Product p) {
-            return new ProductResponse(p.getId(), p.getSku(), p.getName(), p.getCategoryId(), p.getBaseUomId(),
+            return new ProductResponse(p.getId(), p.getOwnerId(), p.getSku(), p.getName(), p.getCategoryId(), p.getBaseUomId(),
                     p.getBarcode(), p.getTrackLot(), p.getTrackExpiry(), p.getTrackSerial(), p.getRequiresQc(),
                     p.getShelfLifeDays(), p.getLengthCm(), p.getWidthCm(), p.getHeightCm(), p.getWeightKg(),
                     p.getMinStock(), p.getMaxStock(), p.getImageUrl(), p.getIsActive());

@@ -166,7 +166,7 @@ class ReturnApiTest {
 
     /** An order shipped directly in SQL: 10 milk in two lots (6 + 4) and 5 soap. */
     long shippedOrder() {
-        long o = jdbc.queryForObject("insert into outbound_orders (order_no, warehouse_id, status) values (?, ?, 'SHIPPED') returning id",
+        long o = jdbc.queryForObject("insert into outbound_orders (owner_id, order_no, warehouse_id, status) values ((select id from owners where code = 'DEFAULT'), ?, ?, 'SHIPPED') returning id",
                 Long.class, "SO-" + n, wh);
         long a = jdbc.queryForObject("""
                 insert into outbound_order_lines (outbound_order_id, line_no, product_id, uom_id, ordered_qty, allocated_qty, picked_qty, shipped_qty)
@@ -258,7 +258,7 @@ class ReturnApiTest {
     }
 
     long product(String sku, boolean trackLot) {
-        return jdbc.queryForObject("insert into products (sku, name, base_uom_id, track_lot) values (?, ?, ?, ?) returning id",
+        return jdbc.queryForObject("insert into products (owner_id, sku, name, base_uom_id, track_lot) values ((select id from owners where code = 'DEFAULT'), ?, ?, ?, ?) returning id",
                 Long.class, sku + "-" + n, "Hàng " + sku, ea, trackLot);
     }
 

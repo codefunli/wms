@@ -1,5 +1,6 @@
 package com.wms.inbound.service;
 
+import com.wms.masterdata.service.OwnerService;
 import com.wms.auth.service.AuthenticatedUser;
 import com.wms.auth.service.CurrentUser;
 import com.wms.common.data.Specs;
@@ -52,6 +53,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 public class InboundOrderService {
 
+    private final OwnerService owners;
+
     private final ApplicationEventPublisher events;
 
     private final InboundOrderRepository orders;
@@ -66,11 +69,12 @@ public class InboundOrderService {
     private final EntityManager em;
     private final Messages messages;
 
-    public InboundOrderService(InboundOrderRepository orders, InboundOrderLineRepository lines, ReceiptRepository receipts,
+    public InboundOrderService(OwnerService owners, InboundOrderRepository orders, InboundOrderLineRepository lines, ReceiptRepository receipts,
                                WarehouseRepository warehouses, PartnerRepository partners, ProductRepository products,
                                UomRepository uoms, UomConversionService conversion, DocumentNumberService numbers,
                                EntityManager em, Messages messages,
             ApplicationEventPublisher events) {
+        this.owners = owners;
         this.events = events;
         this.orders = orders;
         this.lines = lines;
@@ -86,8 +90,8 @@ public class InboundOrderService {
     }
 
     @Transactional(readOnly = true)
-    public Page<InboundOrder> search(Long warehouseId, InboundOrderStatus status, String q, Pageable pageable) {
-        Specification<InboundOrder> spec = Specs.<InboundOrder>eq("status", status)
+    public Page<InboundOrder> search(Long warehouseId, Long ownerId, InboundOrderStatus status, String q, Pageable pageable) {
+        Specification<InboundOrder> spec = Specs.<InboundOrder>eq("status", status).and(Specs.eq("ownerId", ownerId))
                 .and(Specs.search(q, "orderNo", "externalRef"));
         if (warehouseId != null) {
             CurrentUser.requireWarehouse(warehouseId);
@@ -228,7 +232,7 @@ public class InboundOrderService {
                 o.getSupplierId() == null ? null : partners.findById(o.getSupplierId()).map(p -> p.getName()).orElse(null), o.getOrderType(), o.getExternalRef(), o.getExpectedDate(), o.getNote(),
                 o.getCreatedAt(), views, o.getOrderType() == InboundOrderType.TRANSFER
                         ? allowedActions(o.getStatus()).stream().filter(a -> !a.equals("cancel")).toList()
-                        : allowedActions(o.getStatus()));
+                        : allowedActions(o.getStatus()), o.getOwnerId(), owners.code(o.getOwnerId()));
     }
 
     @Transactional(readOnly = true)
@@ -246,7 +250,7 @@ public class InboundOrderService {
         return new com.wms.inbound.web.InboundDtos.OrderSummary(o.getId(), o.getOrderNo(), o.getStatus(), o.getOrderType(),
                 o.getWarehouseId(), warehouses.findById(o.getWarehouseId()).map(w -> w.getCode()).orElse(null),
                 o.getSupplierId(), o.getSupplierId() == null ? null : partners.findById(o.getSupplierId()).map(p -> p.getName()).orElse(null),
-                o.getExternalRef(), o.getExpectedDate(), o.getCreatedAt(), ls.size(), pct);
+                o.getExternalRef(), o.getExpectedDate(), o.getCreatedAt(), ls.size(), pct, o.getOwnerId(), owners.code(o.getOwnerId()));
     }
 
     /** Actions the UI may offer for a status; the server still checks each one. */
@@ -274,9 +278,9 @@ public class InboundOrderService {
     }
 
     private void apply(InboundOrder o, OrderRequest req) {
-        if (req.supplierId() != null) {
-            partners.findById(req.supplierId()).orElseThrow(() -> ApiException.notFound("partner", req.supplierId()));
-        }
+        Long ownerId = owners.ownerOf(req.lines().stream().map(OrderLineRequest::productId).toList(), req.ownerId());
+        owners.checkPartner(req.supplierId(), ownerId);
+        o.setOwnerId(ownerId);
         o.setWarehouseId(req.warehouseId());
         o.setSupplierId(req.supplierId());
         o.setOrderType(req.orderType() == null ? InboundOrderType.PURCHASE : req.orderType());

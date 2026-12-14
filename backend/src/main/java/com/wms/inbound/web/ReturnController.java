@@ -45,12 +45,12 @@ public class ReturnController {
 
     @GetMapping
     @PreAuthorize("hasAuthority('RETURN_VIEW')")
-    public PageResponse<ReturnSummary> list(@RequestParam(required = false) Long warehouseId,
+    public PageResponse<ReturnSummary> list(@RequestParam(required = false) Long warehouseId, @RequestParam(required = false) Long ownerId,
                                             @RequestParam(required = false) ReturnOrderStatus status,
                                             @RequestParam(required = false) Long outboundOrderId,
                                             @RequestParam(required = false) String q,
                                             @PageableDefault(size = 30, sort = "id", direction = Sort.Direction.DESC) Pageable pageable) {
-        return PageResponse.of(returns.search(warehouseId, status, outboundOrderId, q, pageable), x -> x);
+        return PageResponse.of(returns.search(warehouseId, ownerId, status, outboundOrderId, q, pageable), x -> x);
     }
 
     @GetMapping("/shipped-orders")

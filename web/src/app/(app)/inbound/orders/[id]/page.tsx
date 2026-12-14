@@ -13,6 +13,7 @@ import { Button, Card, ErrorText, Field, LinkButton, Modal, Progress, Tabs, Td, 
 import { api, errorText, type PageResponse } from "@/lib/api";
 import { useEnumLabel } from "@/lib/enums";
 import { getUser } from "@/lib/session";
+import { useOwnerMode } from "@/lib/owner";
 import type { Dock, InboundOrder, OrderLine, Receipt, Task } from "@/lib/types";
 
 type Tab = "lines" | "receipts" | "tasks";
@@ -22,6 +23,7 @@ export default function InboundOrderDetailPage({ params }: { params: Promise<{ i
   const { id } = use(params);
   const t = useTranslations("inbound");
   const tc = useTranslations("common");
+  const { multi: multiOwner } = useOwnerMode();
   const format = useFormatter();
   const label = useEnumLabel();
   const router = useRouter();
@@ -115,6 +117,7 @@ export default function InboundOrderDetailPage({ params }: { params: Promise<{ i
       <div className="mb-4"><ErrorText>{error}</ErrorText></div>
 
       <Card className="mb-4 grid grid-cols-2 gap-x-6 gap-y-3 p-4 text-sm md:grid-cols-4">
+        {multiOwner && <Info k={tc("owner")} v={order.ownerCode} />}
         <Info k={t("supplier")} v={order.supplierName} />
         <Info k={t("type")} v={label(order.orderType)} />
         <Info k={t("externalRef")} v={order.externalRef} mono />

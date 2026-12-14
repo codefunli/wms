@@ -57,7 +57,7 @@ class ReplenishmentApiTest {
         s2 = data.location(wh, storage, "S2-" + n);
         face = data.location(wh, picking, "PF-" + n);
         long pcs = data.uom();
-        product = jdbc.queryForObject("insert into products (sku, name, base_uom_id, track_lot, track_expiry) values (?, 'Sữa', ?, true, true) returning id",
+        product = jdbc.queryForObject("insert into products (owner_id, sku, name, base_uom_id, track_lot, track_expiry) values ((select id from owners where code = 'DEFAULT'), ?, 'Sữa', ?, true, true) returning id",
                 Long.class, "MILK-" + n, pcs);
         jdbc.update("insert into product_uoms (product_id, uom_id, conversion_factor, barcode) values (?, ?, 12, ?)", product, data.uom(), "CASE" + n);
         early = jdbc.queryForObject("insert into lots (product_id, lot_no, expiry_date) values (?, ?, current_date + 60) returning id", Long.class, product, "E-" + n);

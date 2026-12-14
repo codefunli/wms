@@ -22,7 +22,9 @@ public final class TransferDtos {
     public record LineRequest(@NotNull Long productId, @NotNull Long uomId, @NotNull @Positive BigDecimal qty) {
     }
 
+    /** ownerId may be left out: it is then the owner of the lines' products. */
     public record TransferRequest(@NotNull Long fromWarehouseId,
+                                  Long ownerId,
                                   @NotNull Long toWarehouseId,
                                   LocalDate requiredDate,
                                   String note,
@@ -33,7 +35,7 @@ public final class TransferDtos {
     public record TransferSummary(Long id, String transferNo, Long fromWarehouseId, String fromWarehouseCode,
                                   Long toWarehouseId, String toWarehouseCode, TransferOrderStatus status,
                                   LocalDate requiredDate, int lineCount, String outboundOrderNo, String inboundOrderNo,
-                                  Instant shippedAt, Instant receivedAt, Instant createdAt) {
+                                  Instant shippedAt, Instant receivedAt, Instant createdAt, Long ownerId, String ownerCode) {
     }
 
     /**
@@ -51,6 +53,6 @@ public final class TransferDtos {
                                Long outboundOrderId, String outboundOrderNo, String outboundStatus,
                                Long inboundOrderId, String inboundOrderNo, String inboundStatus,
                                Instant shippedAt, Instant receivedAt, Instant createdAt, Long version,
-                               List<LineView> lines, List<String> allowedActions) {
+                               List<LineView> lines, List<String> allowedActions, Long ownerId, String ownerCode) {
     }
 }

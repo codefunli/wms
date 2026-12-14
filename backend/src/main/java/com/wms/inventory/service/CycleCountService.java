@@ -1,5 +1,6 @@
 package com.wms.inventory.service;
 
+import com.wms.masterdata.service.OwnerService;
 import com.wms.auth.service.AuthenticatedUser;
 import com.wms.auth.service.CurrentUser;
 import com.wms.common.data.Specs;
@@ -74,6 +75,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 public class CycleCountService {
 
+    private final OwnerService owners;
+
     public static final String REF_TYPE = "CYCLE_COUNT";
     private static final List<WarehouseTaskStatus> OPEN_TASK = List.of(WarehouseTaskStatus.PENDING, WarehouseTaskStatus.ASSIGNED,
             WarehouseTaskStatus.IN_PROGRESS);
@@ -108,12 +111,13 @@ public class CycleCountService {
     }
 
     // LpnService is lazy: it reaches TaskService, which starts spot counts here after a short pick
-    public CycleCountService(CycleCountRepository counts, CycleCountLineRepository lines, StockAdjustmentRepository adjustments,
+    public CycleCountService(OwnerService owners, CycleCountRepository counts, CycleCountLineRepository lines, StockAdjustmentRepository adjustments,
                              StockAdjustmentService adjust, InventoryService inventory, WarehouseTaskRepository tasks,
                              LocationRepository locations, ZoneRepository zones, ProductRepository products,
                              SettingsService settings, DocumentNumberService numbers, Messages messages, JdbcTemplate jdbc,
                              EntityManager em, CountSerialService countSerials, @Lazy LpnService lpns, LpnTracker lpnTracker,
                              ObjectMapper json) {
+        this.owners = owners;
         this.countSerials = countSerials;
         this.lpns = lpns;
         this.lpnTracker = lpnTracker;
@@ -137,8 +141,8 @@ public class CycleCountService {
     // ---------- queries
 
     @Transactional(readOnly = true)
-    public Page<CountSummary> search(Long warehouseId, CycleCountStatus status, CycleCountType type, String q, Pageable pageable) {
-        Specification<CycleCount> spec = Specs.<CycleCount>eq("status", status).and(Specs.eq("countType", type))
+    public Page<CountSummary> search(Long warehouseId, Long ownerId, CycleCountStatus status, CycleCountType type, String q, Pageable pageable) {
+        Specification<CycleCount> spec = Specs.<CycleCount>eq("status", status).and(Specs.eq("ownerId", ownerId)).and(Specs.eq("countType", type))
                 .and(Specs.search(q, "countNo", "note"));
         if (warehouseId != null) {
             CurrentUser.requireWarehouse(warehouseId);
@@ -161,7 +165,7 @@ public class CycleCountService {
         return new CountSummary(c.getId(), c.getCountNo(), c.getWarehouseId(), c.getCountType(), Boolean.TRUE.equals(c.getBlind()),
                 c.getStatus(), scope(c), c.getScheduledDate(), c.getStartedAt(), c.getCompletedAt(),
                 ((Number) n.get("total")).longValue(), ((Number) n.get("counted")).longValue(),
-                ((Number) n.get("diff")).longValue(), c.getCreatedAt());
+                ((Number) n.get("diff")).longValue(), c.getCreatedAt(), c.getOwnerId(), owners.code(c.getOwnerId()));
     }
 
     /** Short human-readable scope, built from codes (master data is not translated). */
@@ -208,7 +212,7 @@ public class CycleCountService {
                 c.getLocationId(), c.getLocationId() == null ? null : locations.findById(c.getLocationId()).map(Location::getCode).orElse(null),
                 c.getProductId(), c.getProductId() == null ? null : products.findById(c.getProductId()).map(Product::getSku).orElse(null),
                 c.getAbcClass(), c.getMaxLocations(), c.getScheduledDate(), c.getStartedAt(), c.getCompletedAt(), c.getNote(), show,
-                locs, lineViews(c, null, show), adj, lpnViews(c, null, show), countSerials.findings(c, show), c.getVersion());
+                locs, lineViews(c, null, show), adj, lpnViews(c, null, show), countSerials.findings(c, show), c.getVersion(), c.getOwnerId(), owners.code(c.getOwnerId()));
     }
 
     /** Lines of one bin for the counting screen (PDA): a blind count never shows the books there. */
@@ -275,6 +279,9 @@ public class CycleCountService {
         if (req.productId() != null && !products.existsById(req.productId())) {
             throw ApiException.notFound("product", req.productId());
         }
+        if (req.ownerId() != null) {
+            owners.get(req.ownerId());
+        }
         CycleCount c = new CycleCount();
         c.setCountNo(numbers.next("KK"));
         c.setWarehouseId(req.warehouseId());
@@ -284,6 +291,7 @@ public class CycleCountService {
         c.setZoneId(req.zoneId());
         c.setLocationId(req.locationId());
         c.setProductId(req.productId());
+        c.setOwnerId(req.ownerId());
         c.setAbcClass(req.abcClass());
         c.setMaxLocations(req.maxLocations());
         c.setScheduledDate(req.scheduledDate());
@@ -347,6 +355,12 @@ public class CycleCountService {
         if (c.getProductId() != null) {
             sql.append(" and exists (select 1 from inventory_balances b where b.location_id = l.id and b.product_id = ? and b.qty_on_hand > 0)");
             args.add(c.getProductId());
+        }
+        if (c.getOwnerId() != null) {
+            // Bins holding the owner's goods; a bin shared with other owners is still counted whole
+            sql.append(" and exists (select 1 from inventory_balances b join products p on p.id = b.product_id"
+                    + " where b.location_id = l.id and p.owner_id = ? and b.qty_on_hand > 0)");
+            args.add(c.getOwnerId());
         }
         if (c.getAbcClass() != null) {
             sql.append("\n").append("""

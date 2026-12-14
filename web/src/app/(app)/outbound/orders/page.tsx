@@ -12,6 +12,8 @@ import { useEnumLabel } from "@/lib/enums";
 import { getUser } from "@/lib/session";
 import type { BulkAllocationItem, OutboundSummary, Wave } from "@/lib/types";
 import { useWarehouseId } from "@/lib/warehouse";
+import { OwnerTd, OwnerTh } from "@/components/owner-select";
+import { useOwnerMode, withOwner } from "@/lib/owner";
 
 const STATUSES = ["", "DRAFT", "CONFIRMED", "ALLOCATED", "PICKING", "PICKED", "PACKED", "SHIPPED", "CANCELLED"];
 
@@ -29,6 +31,7 @@ function OutboundOrdersList() {
   const params = useSearchParams();
   const status = params.get("status") ?? "";
   const warehouseId = useWarehouseId();
+  const { ownerId } = useOwnerMode();
   const [q, setQ] = useState(params.get("q") ?? "");
   const search = params.get("q") ?? "";
   const page = Number(params.get("page") ?? 0);
@@ -45,16 +48,16 @@ function OutboundOrdersList() {
     router.replace(`/outbound/orders?${p}`);
   };
 
-  const base = { warehouseId: String(warehouseId ?? ""), q: search };
+  const base = withOwner({ warehouseId: String(warehouseId ?? ""), q: search }, ownerId);
   const counts = useQueries({
     queries: STATUSES.map((s) => ({
-      queryKey: ["outbound-orders", "count", warehouseId, search, s],
+      queryKey: ["outbound-orders", "count", ownerId, warehouseId, search, s],
       enabled: warehouseId != null,
       queryFn: () => api<PageResponse<OutboundSummary>>(`/outbound-orders?${new URLSearchParams({ ...base, status: s, size: "1" })}`),
     })),
   });
   const { data, isLoading, error: loadError } = useQuery({
-    queryKey: ["outbound-orders", warehouseId, status, search, page],
+    queryKey: ["outbound-orders", ownerId, warehouseId, status, search, page],
     enabled: warehouseId != null,
     queryFn: () => api<PageResponse<OutboundSummary>>(`/outbound-orders?${new URLSearchParams({ ...base, status, page: String(page), size: "20", sort: "priority,asc" })}`),
   });
@@ -148,7 +151,7 @@ function OutboundOrdersList() {
                 <input type="checkbox" aria-label={tc("all")} checked={rows.length > 0 && chosen.length === rows.length}
                   onChange={(e) => setSelected(e.target.checked ? new Set(rows.map((o) => o.id)) : new Set())} />
               </th>
-              <Th>{t("orderNo")}</Th><Th>{t("customer")}</Th><Th>{t("priority")}</Th><Th>{t("requiredDate")}</Th>
+              <Th>{t("orderNo")}</Th><OwnerTh /><Th>{t("customer")}</Th><Th>{t("priority")}</Th><Th>{t("requiredDate")}</Th>
               <Th>{t("carrier")}</Th><Th>{t("wave")}</Th><Th right>{t("lines")}</Th><Th>{t("allocated")}</Th><Th>{t("picked")}</Th><Th>{t("status")}</Th>
             </tr>
           </thead>
@@ -163,7 +166,7 @@ function OutboundOrdersList() {
                   <Td mono>
                     <Link href={`/outbound/orders/${o.id}`} className="font-medium text-blue-700 hover:underline">{o.orderNo}</Link>
                     {o.externalRef && <div className="text-xs text-slate-400">{o.externalRef}</div>}
-                  </Td>
+                  </Td><OwnerTd id={o.ownerId} />
                   <Td>{o.customerName ?? "—"}</Td>
                   <Td>{o.priority <= 2 ? <span className="rounded bg-red-50 px-1.5 font-medium text-red-700">{o.priority}</span> : o.priority}</Td>
                   <Td className={late ? "font-medium text-red-600" : ""}>{o.requiredDate ? format.dateTime(new Date(o.requiredDate), "date") : "—"}</Td>

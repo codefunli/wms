@@ -45,12 +45,12 @@ public class CountController {
 
     @GetMapping
     @PreAuthorize("hasAuthority('COUNT_VIEW')")
-    public PageResponse<CountSummary> list(@RequestParam(required = false) Long warehouseId,
+    public PageResponse<CountSummary> list(@RequestParam(required = false) Long warehouseId, @RequestParam(required = false) Long ownerId,
                                            @RequestParam(required = false) CycleCountStatus status,
                                            @RequestParam(required = false) CycleCountType countType,
                                            @RequestParam(required = false) String q,
                                            @PageableDefault(size = 30, sort = "id", direction = Sort.Direction.DESC) Pageable pageable) {
-        return PageResponse.of(counts.search(warehouseId, status, countType, q, pageable), x -> x);
+        return PageResponse.of(counts.search(warehouseId, ownerId, status, countType, q, pageable), x -> x);
     }
 
     @PostMapping

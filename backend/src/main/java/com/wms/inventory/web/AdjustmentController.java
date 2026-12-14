@@ -42,12 +42,12 @@ public class AdjustmentController {
 
     @GetMapping
     @PreAuthorize("hasAuthority('INVENTORY_VIEW')")
-    public PageResponse<AdjustmentSummary> list(@RequestParam(required = false) Long warehouseId,
+    public PageResponse<AdjustmentSummary> list(@RequestParam(required = false) Long warehouseId, @RequestParam(required = false) Long ownerId,
                                                 @RequestParam(required = false) StockAdjustmentStatus status,
                                                 @RequestParam(required = false) AdjustmentReason reasonCode,
                                                 @RequestParam(required = false) String q,
                                                 @PageableDefault(size = 30, sort = "id", direction = Sort.Direction.DESC) Pageable pageable) {
-        return PageResponse.of(adjustments.search(warehouseId, status, reasonCode, q, pageable), x -> x);
+        return PageResponse.of(adjustments.search(warehouseId, ownerId, status, reasonCode, q, pageable), x -> x);
     }
 
     @PostMapping

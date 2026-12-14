@@ -128,7 +128,7 @@ public class PickService implements TaskConfirmHandler {
         }
         String lotNo = Specs.trimToNull(req.lotNo());
         if (Specs.trimToNull(req.scannedBarcode()) != null) {
-            UomConversionService.ScanMatch m = conversion.resolveScan(req.scannedBarcode().trim());
+            UomConversionService.ScanMatch m = conversion.resolveScan(req.scannedBarcode().trim(), p -> p.getId().equals(t.getProductId()));
             if (!m.scanned().product().getId().equals(t.getProductId())) {
                 throw new ApiException(ErrorCode.WRONG_PRODUCT, m.scanned().product().getSku(), t.getTaskNo());
             }
@@ -304,7 +304,7 @@ public class PickService implements TaskConfirmHandler {
         }
         String lotNo = Specs.trimToNull(req.lotNo());
         if (Specs.trimToNull(req.scannedBarcode()) != null) {
-            UomConversionService.ScanMatch m = conversion.resolveScan(req.scannedBarcode().trim());
+            UomConversionService.ScanMatch m = conversion.resolveScan(req.scannedBarcode().trim(), p -> p.getId().equals(t.getProductId()));
             if (!m.scanned().product().getId().equals(t.getProductId())) {
                 throw new ApiException(ErrorCode.WRONG_PRODUCT, m.scanned().product().getSku(), t.getTaskNo());
             }
@@ -451,7 +451,7 @@ public class PickService implements TaskConfirmHandler {
      * picked, for an active lot expiring no later than the reserved one with enough free stock. Audited.
      */
     private void substitute(OutboundOrder o, WarehouseTask t, Reservation r, Lot reserved, String lotNo) {
-        boolean allowed = settings.flag(SettingsService.OUT_ALLOW_LOT_SUBSTITUTION, o.getWarehouseId(), true);
+        boolean allowed = settings.flag(SettingsService.OUT_ALLOW_LOT_SUBSTITUTION, o.getWarehouseId(), o.getOwnerId(), true);
         Lot other = lots.findOne(Specs.<Lot>eq("productId", t.getProductId()).and(Specs.eq("lotNo", lotNo.toUpperCase())))
                 .or(() -> lots.findOne(Specs.<Lot>eq("productId", t.getProductId()).and(Specs.eq("lotNo", lotNo))))
                 .orElse(null);

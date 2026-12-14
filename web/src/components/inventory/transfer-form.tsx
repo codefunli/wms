@@ -10,6 +10,8 @@ import { api, ApiError, errorText, type PageResponse } from "@/lib/api";
 import { getUser } from "@/lib/session";
 import type { TransferView } from "@/lib/types";
 import { useWarehouseId } from "@/lib/warehouse";
+import { OwnerField } from "@/components/owner-select";
+import { useOwnerMode } from "@/lib/owner";
 
 type WarehouseRef = { id: number; code: string; name: string };
 type Line = { key: number; product?: Product; uomId?: number; qty: string };
@@ -42,6 +44,8 @@ export function TransferForm({ transfer }: { transfer?: TransferView }) {
   const mine = getUser()?.warehouses ?? [];
   const [fromId, setFromId] = useState<number | null>(transfer?.fromWarehouseId ?? null);
   const [toId, setToId] = useState(transfer ? String(transfer.toWarehouseId) : "");
+  const { ownerId: selectedOwner } = useOwnerMode();
+  const [ownerId, setOwnerId] = useState<number | null>(transfer?.ownerId ?? selectedOwner);
   const [requiredDate, setRequiredDate] = useState(transfer?.requiredDate ?? "");
   const [note, setNote] = useState(transfer?.note ?? "");
   const [lines, setLines] = useState<Line[]>(() =>
@@ -76,7 +80,7 @@ export function TransferForm({ transfer }: { transfer?: TransferView }) {
     setError(null);
     setFieldErrors({});
     const body = {
-      fromWarehouseId: from, toWarehouseId: toId ? Number(toId) : null, requiredDate: requiredDate || null, note: note || null,
+      fromWarehouseId: from, ownerId, toWarehouseId: toId ? Number(toId) : null, requiredDate: requiredDate || null, note: note || null,
       version: transfer?.version,
       lines: lines.filter((l) => l.product).map((l) => ({
         productId: l.product!.id, uomId: l.uomId ?? l.product!.baseUomId, qty: l.qty === "" ? null : Number(l.qty),
@@ -102,6 +106,7 @@ export function TransferForm({ transfer }: { transfer?: TransferView }) {
     <div className="space-y-4">
       <ErrorText>{error}</ErrorText>
       <Card className="grid grid-cols-1 gap-4 p-4 md:grid-cols-4">
+        <OwnerField value={ownerId} disabled={!!transfer} onChange={setOwnerId} />
         <Field label={t("from")}>
           <select className={inputClass} value={from ?? ""} onChange={(e) => setFromId(Number(e.target.value))}>
             {mine.map((w) => <option key={w.id} value={w.id}>{w.code} · {w.name}</option>)}
@@ -138,7 +143,7 @@ export function TransferForm({ transfer }: { transfer?: TransferView }) {
               <tr key={l.key} className="border-t border-slate-100 align-top">
                 <td className="px-3 py-2 text-slate-400">{i + 1}</td>
                 <td className="px-3 py-2">
-                  <ProductPicker value={l.product} placeholder={ti("productPlaceholder")} onChange={(p) => update(l.key, { product: p, uomId: p.baseUomId })} />
+                  <ProductPicker ownerId={ownerId} value={l.product} placeholder={ti("productPlaceholder")} onChange={(p) => update(l.key, { product: p, uomId: p.baseUomId })} />
                 </td>
                 <td className="px-3 py-2"><UomSelect product={l.product} value={l.uomId} uoms={uoms} onChange={(id) => update(l.key, { uomId: id })} /></td>
                 <td className="px-3 py-2">

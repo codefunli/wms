@@ -36,11 +36,12 @@ public class SystemController {
         this.audit = audit;
     }
 
-    /** Without warehouseId: global values; with it: also that warehouse's overrides. */
+    /** Without warehouseId: global values; with it: also that warehouse's overrides; with ownerId: that owner's own values. */
     @GetMapping("/settings")
     @PreAuthorize("hasAuthority('SETTINGS_MANAGE')")
-    public List<SettingView> settings(@RequestParam(required = false) Long warehouseId) {
-        return settings.list(warehouseId);
+    public List<SettingView> settings(@RequestParam(required = false) Long warehouseId,
+                                      @RequestParam(required = false) Long ownerId) {
+        return settings.list(warehouseId, ownerId);
     }
 
     @PutMapping("/settings")

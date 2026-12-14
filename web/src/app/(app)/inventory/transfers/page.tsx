@@ -11,6 +11,8 @@ import { useEnumLabel } from "@/lib/enums";
 import { getUser } from "@/lib/session";
 import type { TransferSummary } from "@/lib/types";
 import { useWarehouseId } from "@/lib/warehouse";
+import { OwnerTd, OwnerTh } from "@/components/owner-select";
+import { useOwnerMode, withOwner } from "@/lib/owner";
 
 const STATUSES = ["", "DRAFT", "CONFIRMED", "IN_TRANSIT", "COMPLETED", "CANCELLED"];
 const inlineInput = inputClass.replace("w-full ", "");
@@ -22,14 +24,15 @@ export default function TransfersPage() {
   const format = useFormatter();
   const label = useEnumLabel();
   const warehouseId = useWarehouseId();
+  const { ownerId } = useOwnerMode();
   const canCreate = getUser()?.permissions.includes("TRANSFER_CREATE");
   const [status, setStatus] = useState("");
   const [q, setQ] = useState("");
   const [page, setPage] = useState(0);
   const { data } = useQuery({
-    queryKey: ["transfers", warehouseId, status, q, page],
+    queryKey: ["transfers", ownerId, warehouseId, status, q, page],
     enabled: warehouseId != null,
-    queryFn: () => api<PageResponse<TransferSummary>>(`/transfers?${new URLSearchParams({ warehouseId: String(warehouseId), status, q, page: String(page), size: "30" })}`),
+    queryFn: () => api<PageResponse<TransferSummary>>(`/transfers?${new URLSearchParams(withOwner({ warehouseId: String(warehouseId), status, q, page: String(page), size: "30" }, ownerId))}`),
   });
 
   return (
@@ -51,7 +54,7 @@ export default function TransfersPage() {
       <Card className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="bg-slate-50 text-slate-500">
-            <tr><Th>{t("transferNo")}</Th><Th>{t("direction")}</Th><Th>{t("route")}</Th><Th>{t("status")}</Th><Th right>{t("lines")}</Th><Th>{t("outboundOrder")}</Th><Th>{t("inboundOrder")}</Th><Th>{t("requiredDate")}</Th><Th>{t("createdAt")}</Th></tr>
+            <tr><Th>{t("transferNo")}</Th><OwnerTh /><Th>{t("direction")}</Th><Th>{t("route")}</Th><Th>{t("status")}</Th><Th right>{t("lines")}</Th><Th>{t("outboundOrder")}</Th><Th>{t("inboundOrder")}</Th><Th>{t("requiredDate")}</Th><Th>{t("createdAt")}</Th></tr>
           </thead>
           <tbody>
             {data?.content.length === 0 && <tr><td colSpan={9} className="px-4 py-6 text-center text-slate-400">{t("empty")}</td></tr>}
@@ -59,7 +62,7 @@ export default function TransfersPage() {
               const outgoing = x.fromWarehouseId === warehouseId;
               return (
                 <tr key={x.id} className="border-t border-slate-100">
-                  <Td><Link href={`/inventory/transfers/${x.id}`} className="whitespace-nowrap font-mono text-sky-700 hover:underline">{x.transferNo}</Link></Td>
+                  <Td><Link href={`/inventory/transfers/${x.id}`} className="whitespace-nowrap font-mono text-sky-700 hover:underline">{x.transferNo}</Link></Td><OwnerTd id={x.ownerId} />
                   <Td><span className={`rounded px-1.5 py-0.5 text-xs ${outgoing ? "bg-orange-50 text-orange-700" : "bg-sky-50 text-sky-700"}`}>{outgoing ? t("outgoing") : t("incoming")}</span></Td>
                   <Td mono className="whitespace-nowrap">{x.fromWarehouseCode} → {x.toWarehouseCode}</Td>
                   <Td><StatusBadge value={x.status} /></Td>

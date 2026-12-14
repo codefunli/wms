@@ -59,8 +59,8 @@ class TransferApiTest {
         dock = location(dst, zone(dst, "RECEIVING", "RCV"), "RCV-" + n);
         ean = OutboundFlowApiTest.ean13("8931177" + String.format("%05d", Math.abs(n.hashCode()) % 100000));
         milk = jdbc.queryForObject("""
-                insert into products (sku, name, base_uom_id, track_lot, track_expiry, barcode)
-                values (?, 'Sữa chuyển kho', ?, true, true, ?) returning id""", Long.class, "TRF-" + n, ea, ean);
+                insert into products (owner_id, sku, name, base_uom_id, track_lot, track_expiry, barcode)
+                values ((select id from owners where code = 'DEFAULT'), ?, 'Sữa chuyển kho', ?, true, true, ?) returning id""", Long.class, "TRF-" + n, ea, ean);
     }
 
     @Test

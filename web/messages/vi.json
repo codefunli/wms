@@ -21,7 +21,9 @@
     "save": "Lưu",
     "saving": "Đang lưu…",
     "remove": "Xóa dòng",
-    "close": "Đóng"
+    "close": "Đóng",
+    "owner": "Chủ hàng",
+    "chooseOwner": "Chọn chủ hàng"
   },
   "language": {
     "label": "Ngôn ngữ",
@@ -71,7 +73,10 @@
     "transfers": "Chuyển kho",
     "integrations": "Tích hợp",
     "serials": "Tra cứu serial",
-    "lpns": "Pallet (LPN)"
+    "lpns": "Pallet (LPN)",
+    "owners": "Chủ hàng",
+    "owner": "Chủ hàng",
+    "allOwners": "Tất cả chủ hàng"
   },
   "login": {
     "title": "Đăng nhập",
@@ -903,7 +908,9 @@
       "task": "Tác vụ",
       "report": "Báo cáo",
       "system": "Hệ thống"
-    }
+    },
+    "forOwner": "Chủ hàng {name}",
+    "notPerOwner": "không đặt riêng theo chủ hàng"
   },
   "master": {
     "importExcel": "Nhập từ Excel",
@@ -1026,7 +1033,16 @@
     "onHand": "Tồn",
     "daysLeft": "còn {days} ngày",
     "expiredDays": "quá hạn {days} ngày",
-    "holdHelp": "Tạm giữ: lô vẫn ở vị trí nhưng không được phân bổ cho đơn xuất cho tới khi chuyển lại Đang hoạt động."
+    "holdHelp": "Tạm giữ: lô vẫn ở vị trí nhưng không được phân bổ cho đơn xuất cho tới khi chuyển lại Đang hoạt động.",
+    "owners": "Chủ hàng",
+    "ownersHint": "Khách hàng thuê kho: mỗi chủ hàng có sản phẩm, đối tác, chứng từ và thiết lập riêng.",
+    "newOwner": "Thêm chủ hàng",
+    "ownerCodeFixed": "Mã chủ hàng không đổi được sau khi tạo",
+    "deleteOwnerConfirm": "Xóa chủ hàng này?",
+    "owner": "Chủ hàng",
+    "anyOwner": "Mọi chủ hàng",
+    "sharedPartner": "Dùng chung",
+    "note": "Ghi chú"
   },
   "replenish": {
     "title": "Bổ sung hàng cho khu soạn",
@@ -1195,7 +1211,8 @@
     "defaultLimit": "Mặc định",
     "rateLimitField": "Giới hạn số lần gọi mỗi phút",
     "rateLimitPlaceholder": "Để trống: theo cấu hình chung",
-    "rateLimitHint": "Vượt giới hạn thì API trả 429 kèm header Retry-After. Mức chung đặt ở Cấu hình → Tích hợp."
+    "rateLimitHint": "Vượt giới hạn thì API trả 429 kèm header Retry-After. Mức chung đặt ở Cấu hình → Tích hợp.",
+    "allOwners": "Mọi chủ hàng (hệ thống của kho)"
   },
   "serials": {
     "title": "Tra cứu serial",

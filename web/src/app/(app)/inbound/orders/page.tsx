@@ -12,6 +12,8 @@ import { useEnumLabel } from "@/lib/enums";
 import { getUser } from "@/lib/session";
 import type { OrderSummary } from "@/lib/types";
 import { useWarehouseId } from "@/lib/warehouse";
+import { OwnerTd, OwnerTh } from "@/components/owner-select";
+import { useOwnerMode, withOwner } from "@/lib/owner";
 
 const STATUSES = ["", "DRAFT", "CONFIRMED", "RECEIVING", "RECEIVED", "COMPLETED", "CANCELLED"];
 
@@ -25,6 +27,7 @@ function InboundOrdersList() {
   const params = useSearchParams();
   const status = params.get("status") ?? "";
   const warehouseId = useWarehouseId();
+  const { ownerId } = useOwnerMode();
   const [q, setQ] = useState(params.get("q") ?? "");
   const search = params.get("q") ?? "";
   const page = Number(params.get("page") ?? 0);
@@ -36,16 +39,16 @@ function InboundOrdersList() {
     router.replace(`/inbound/orders?${p}`);
   };
 
-  const base = { warehouseId: String(warehouseId ?? ""), q: search };
+  const base = withOwner({ warehouseId: String(warehouseId ?? ""), q: search }, ownerId);
   const counts = useQueries({
     queries: STATUSES.map((s) => ({
-      queryKey: ["inbound-orders", "count", warehouseId, search, s],
+      queryKey: ["inbound-orders", "count", ownerId, warehouseId, search, s],
       enabled: warehouseId != null,
       queryFn: () => api<PageResponse<OrderSummary>>(`/inbound-orders?${new URLSearchParams({ ...base, status: s, size: "1" })}`),
     })),
   });
   const { data, isLoading, error } = useQuery({
-    queryKey: ["inbound-orders", warehouseId, status, search, page],
+    queryKey: ["inbound-orders", ownerId, warehouseId, status, search, page],
     enabled: warehouseId != null,
     queryFn: () => api<PageResponse<OrderSummary>>(`/inbound-orders?${new URLSearchParams({ ...base, status, page: String(page), size: "20" })}`),
   });
@@ -80,7 +83,7 @@ function InboundOrdersList() {
         <table className="w-full text-sm">
           <thead className="bg-slate-50 text-slate-500">
             <tr>
-              <Th>{t("orderNo")}</Th><Th>{t("supplier")}</Th><Th>{t("type")}</Th><Th>{t("externalRef")}</Th>
+              <Th>{t("orderNo")}</Th><OwnerTh /><Th>{t("supplier")}</Th><Th>{t("type")}</Th><Th>{t("externalRef")}</Th>
               <Th>{t("expectedDate")}</Th><Th right>{t("lines")}</Th><Th>{t("progress")}</Th><Th>{t("status")}</Th>
             </tr>
           </thead>
@@ -89,7 +92,7 @@ function InboundOrdersList() {
             {data?.content.length === 0 && <tr><td colSpan={8} className="px-4 py-6 text-center text-slate-400">{tc("empty")}</td></tr>}
             {data?.content.map((o) => (
               <tr key={o.id} className="cursor-pointer border-t border-slate-100 hover:bg-slate-50" onClick={() => router.push(`/inbound/orders/${o.id}`)}>
-                <Td mono><Link href={`/inbound/orders/${o.id}`} className="font-medium text-blue-700 hover:underline">{o.orderNo}</Link></Td>
+                <Td mono><Link href={`/inbound/orders/${o.id}`} className="font-medium text-blue-700 hover:underline">{o.orderNo}</Link></Td><OwnerTd id={o.ownerId} />
                 <Td>{o.supplierName ?? "—"}</Td>
                 <Td>{label(o.orderType)}</Td>
                 <Td mono className="text-slate-500">{o.externalRef ?? "—"}</Td>

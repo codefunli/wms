@@ -145,12 +145,23 @@ parent_id|bigint|FK:categories|Danh mục cha, NULL nếu là gốc`);
 t('uoms','md','Đơn vị tính.',`
 code|varchar(20)|NN UQ|PCS, BOX, CTN, KG…
 name|varchar(100)|NN|`);
-t('products','md','Sản phẩm (SKU) và cờ quản lý lô, hạn dùng, serial.',`
-sku|varchar(64)|NN UQ|Mã nội bộ
+t('owners','md','Chủ hàng (client) của kho dịch vụ 3PL: mỗi sản phẩm, nhà cung cấp, khách hàng và chứng từ thuộc một chủ hàng; hàng của nhiều chủ hàng có thể nằm chung một ô (mục 8.32).',`
+code|varchar(30)|NN UQ|Mã chủ hàng, ví dụ ACME
+name|varchar(255)|NN|
+tax_code|varchar(20)||
+phone|varchar(20)||
+email|varchar(150)||
+address|text||
+note|text||
+is_active|boolean|NN||default true
+version|bigint|NN|@Version (optimistic lock)|default 0`);
+t('products','md','Sản phẩm (SKU) và cờ quản lý lô, hạn dùng, serial. SKU và mã vạch duy nhất trong phạm vi một chủ hàng.',`
+owner_id|bigint|NN FK:owners|Chủ hàng sở hữu sản phẩm; tồn của sản phẩm là tồn của chủ hàng này
+sku|varchar(64)|NN|Mã nội bộ, duy nhất theo chủ hàng
 name|varchar(255)|NN|
 category_id|bigint|FK:categories|
 base_uom_id|bigint|NN FK:uoms|Đơn vị cơ sở dùng để lưu tồn
-barcode|varchar(64)|UQ|Mã vạch của đơn vị cơ sở
+barcode|varchar(64)||Mã vạch của đơn vị cơ sở
 track_lot|boolean|NN||default false
 track_expiry|boolean|NN|Bật thì xuất theo FEFO|default false
 track_serial|boolean|NN||default false
@@ -163,21 +174,22 @@ weight_kg|numeric(10,3)||
 min_stock|numeric(18,3)||Ngưỡng cảnh báo sắp hết hàng
 max_stock|numeric(18,3)||
 image_url|varchar(500)||
-is_active|boolean|NN||default true`,{i:['category_id']});
+is_active|boolean|NN||default true`,{u:[['owner_id','sku'],['owner_id','barcode']],i:['category_id','barcode']});
 t('product_uoms','md','Quy đổi đơn vị: 1 thùng = 24 cái.',`
 product_id|bigint|NN FK:products|
 uom_id|bigint|NN FK:uoms|
 conversion_factor|numeric(18,6)|NN|Số đơn vị cơ sở trong 1 đơn vị này|check (conversion_factor > 0)
 barcode|varchar(64)|UQ|Mã vạch thùng hoặc hộp`,{u:[['product_id','uom_id']]});
-t('partners','md','Nhà cung cấp, khách hàng và đơn vị vận chuyển gộp chung một bảng.',`
-code|varchar(50)|NN UQ|
+t('partners','md','Nhà cung cấp, khách hàng và đơn vị vận chuyển gộp chung một bảng. Nhà cung cấp và khách hàng thuộc một chủ hàng; đơn vị vận chuyển dùng chung (owner_id NULL).',`
+owner_id|bigint|FK:owners|Chủ hàng; NULL với đơn vị vận chuyển
+code|varchar(50)|NN|Duy nhất theo chủ hàng
 name|varchar(255)|NN|
 type|varchar(20)|NN|SUPPLIER, CUSTOMER, CARRIER
 tax_code|varchar(20)||
 phone|varchar(20)||
 email|varchar(150)||
 address|text||
-is_active|boolean|NN||default true`,{i:['type']});
+is_active|boolean|NN||default true`,{u:[['owner_id','code',1]],i:['type']});
 t('warehouses','md','Kho vật lý.',`
 code|varchar(20)|NN UQ|
 name|varchar(150)|NN|
@@ -271,6 +283,7 @@ version|bigint|NN|@Version (optimistic lock)|default 0`,{i:['warehouse_id']});
 t('cycle_counts','inv','Phiếu kiểm kê: toàn bộ, xoay vòng hoặc đột xuất.',`
 count_no|varchar(30)|NN UQ|
 warehouse_id|bigint|NN FK:warehouses|
+owner_id|bigint|FK:owners|Chỉ đếm hàng của chủ hàng này; NULL là mọi chủ hàng
 count_type|varchar(20)|NN|FULL, CYCLE, SPOT
 blind|boolean|NN|Kiểm mù: không hiện số trên hệ thống|default true
 status|varchar(20)|NN|DRAFT, IN_PROGRESS, REVIEW, COMPLETED, CANCELLED|default 'DRAFT'
@@ -320,6 +333,7 @@ counted_at|timestamptz|NN|`,{u:[['cycle_count_id','lpn_id']]});
 t('stock_adjustments','inv','Phiếu điều chỉnh tồn; cần duyệt trước khi ghi sổ.',`
 adj_no|varchar(30)|NN UQ|
 warehouse_id|bigint|NN FK:warehouses|
+owner_id|bigint|NN FK:owners|Chủ hàng; mọi dòng là sản phẩm của chủ hàng này
 reason_code|varchar(30)|NN|COUNT_DIFF, DAMAGE, LOSS, FOUND, EXPIRED, DATA_ERROR — lý do điều chỉnh
 cycle_count_id|bigint|FK:cycle_counts|Nếu phát sinh từ kiểm kê
 status|varchar(20)|NN|DRAFT, PENDING_APPROVAL, APPROVED, REJECTED|default 'DRAFT'
@@ -341,6 +355,7 @@ t('transfer_orders','inv','Phiếu chuyển kho: xác nhận thì sinh đơn xu�
 transfer_no|varchar(30)|NN UQ|
 from_warehouse_id|bigint|NN FK:warehouses|Kho đi
 to_warehouse_id|bigint|NN FK:warehouses|Kho đến, khác kho đi
+owner_id|bigint|NN FK:owners|Chủ hàng; mọi dòng là sản phẩm của chủ hàng này
 outbound_order_id|bigint|FK:outbound_orders|Đơn xuất (loại TRANSFER) ở kho đi, sinh khi xác nhận
 inbound_order_id|bigint|FK:inbound_orders|Phiếu nhập (loại TRANSFER) ở kho đến, sinh khi xuất giao
 status|varchar(20)|NN|DRAFT, CONFIRMED, IN_TRANSIT, COMPLETED, CANCELLED|default 'DRAFT'
@@ -397,6 +412,7 @@ ref_no|varchar(30)||Số chứng từ để hiển thị`,{i:['serial_id']});
 t('inbound_orders','in','Phiếu dự kiến nhập (ASN / PO).',`
 order_no|varchar(30)|NN UQ|
 warehouse_id|bigint|NN FK:warehouses|
+owner_id|bigint|NN FK:owners|Chủ hàng; mọi dòng là sản phẩm của chủ hàng này
 supplier_id|bigint|FK:partners|
 order_type|varchar(20)|NN|PURCHASE, TRANSFER, CUSTOMER_RETURN|default 'PURCHASE'
 external_ref|varchar(64)||Số PO bên ERP
@@ -434,6 +450,7 @@ lpn_id|bigint|FK:lpns|Pallet / thùng LPN nhận hàng vào`,{i:['receipt_id','l
 t('return_orders','in','Khách trả hàng (RMA).',`
 return_no|varchar(30)|NN UQ|
 warehouse_id|bigint|NN FK:warehouses|
+owner_id|bigint|NN FK:owners|Chủ hàng; mọi dòng là sản phẩm của chủ hàng này
 outbound_order_id|bigint|FK:outbound_orders|Đơn xuất gốc
 customer_id|bigint|FK:partners|
 external_ref|varchar(50)||Số RMA của khách / ERP
@@ -474,6 +491,7 @@ version|bigint|NN|@Version (optimistic lock)|default 0`);
 t('outbound_orders','out','Đơn xuất kho (SO).',`
 order_no|varchar(30)|NN UQ|
 warehouse_id|bigint|NN FK:warehouses|
+owner_id|bigint|NN FK:owners|Chủ hàng; mọi dòng là sản phẩm của chủ hàng này
 customer_id|bigint|FK:partners|
 carrier_id|bigint|FK:partners|
 wave_id|bigint|FK:waves|
@@ -591,6 +609,7 @@ t('api_clients','sys','Hệ thống bên ngoài (ERP, sàn TMĐT, đơn vị v�
 code|varchar(30)|NN UQ|Mã client, ví dụ ERP, SHOPEE
 name|varchar(150)|NN|
 user_id|bigint|NN UQ FK:users|Tài khoản dịch vụ (is_service = true): người tạo chứng từ và người thao tác trong nhật ký
+owner_id|bigint|FK:owners|Chủ hàng của client: đơn và tồn chỉ của chủ hàng này; NULL là client của kho, phải ghi chủ hàng trong từng đơn
 key_prefix|varchar(16)|NN|Phần đầu của key để nhận ra trên màn hình, ví dụ wms_7KQ2M4XA
 key_hash|char(64)|NN UQ|SHA-256 của cả key; key gốc chỉ hiện một lần khi tạo hoặc đổi
 scopes|varchar(200)|NN|Danh sách quyền, cách nhau bằng dấu phẩy: inbound:write, outbound:write, inventory:read
@@ -674,11 +693,12 @@ role_id|bigint|PK FK:roles|`,{noId:1});
 t('user_warehouses','sys','Người dùng được thao tác ở kho nào.',`
 user_id|bigint|PK FK:users|
 warehouse_id|bigint|PK FK:warehouses|`,{noId:1});
-t('settings','sys','Cấu hình hệ thống; dòng có warehouse_id ghi đè giá trị chung cho một kho.',`
+t('settings','sys','Cấu hình hệ thống; dòng có warehouse_id ghi đè giá trị chung cho một kho, dòng có owner_id ghi đè cho một chủ hàng.',`
 setting_key|varchar(100)|NN|Ví dụ inbound.overReceiptPercent (danh sách ở mục 8.13)
 warehouse_id|bigint|FK:warehouses|NULL là giá trị chung
+owner_id|bigint|FK:owners|Dòng riêng của một chủ hàng (mục 8.32); NULL là giá trị của kho hoặc chung
 value|jsonb|NN|
-description|varchar(255)||`,{u:[['setting_key','warehouse_id',1]]});
+description|varchar(255)||`,{u:[['setting_key','warehouse_id','owner_id',1]]});
 t('document_sequences','sys','Bộ đếm sinh số chứng từ theo tiền tố và ngày.',`
 prefix|varchar(10)|PK|PN, PX, NH, KK, DC, TS, DS, GH, TH, GD
 seq_date|date|PK|
@@ -693,7 +713,7 @@ new_value|jsonb||
 ip_address|varchar(45)||`,{i:['entity_type, entity_id','user_id','created_at desc']});
 
 /* English table comments, used in the generated DDL */
-const EN={"categories":"Product categories (tree)","uoms":"Units of measure","products":"Products (SKU) and tracking flags","product_uoms":"Unit conversions per product","partners":"Suppliers, customers and carriers","warehouses":"Physical warehouses","zones":"Zones inside a warehouse","locations":"Storage locations (bins)","lots":"Lots with manufacturing and expiry dates","inventory_balances":"Current stock per location, product, lot and status (hot table)","inventory_transactions":"Append-only stock ledger","product_abc":"ABC classification per warehouse by pick velocity","pick_faces":"Fixed pick locations per product with min / max","putaway_rules":"Putaway strategy rules evaluated in sequence","cycle_counts":"Stock count headers","cycle_count_lines":"Stock count lines","stock_adjustments":"Stock adjustment headers (require approval)","stock_adjustment_lines":"Stock adjustment lines","transfer_orders":"Warehouse transfers between two warehouses","transfer_order_lines":"Warehouse transfer lines","inbound_orders":"Expected receipts (ASN / PO)","inbound_order_lines":"Expected receipt lines","receipts":"Physical receiving sessions","receipt_lines":"Scanned received goods with QC result","return_orders":"Customer returns (RMA)","return_order_lines":"Customer return lines (requested and received)","return_line_results":"Inspection result and disposition per part of a return line","waves":"Pick waves","outbound_orders":"Outbound orders (SO)","outbound_order_lines":"Outbound order lines","reservations":"Stock reserved for outbound order lines","allocation_rules":"Allocation strategy rules per customer / product / order type","shipments":"Shipments handed to carriers","packages":"Packed cartons","package_items":"Items inside each carton","tasks":"Warehouse task queue (putaway, pick, move, replenish, count)","users":"User accounts","roles":"Roles","permissions":"Fine-grained permissions","role_permissions":"Role to permission mapping","user_roles":"User to role mapping","user_warehouses":"Warehouses a user may operate in","settings":"System settings with optional per-warehouse override","document_sequences":"Document number counters per prefix and day","audit_logs":"User action audit log","api_clients":"External systems calling the integration API with an API key","webhooks":"Event endpoints of an API client, HMAC-signed","webhook_deliveries":"Webhook outbox with retries","notifications":"Per-user notifications (bell), pushed over WebSocket","refresh_tokens":"Refresh tokens per login session (hash only, rotated on use)","scheduled_locks":"Locks so each clock-driven job runs on one backend only"};
+const EN={"categories":"Product categories (tree)","uoms":"Units of measure","owners":"Clients (stock owners) of a 3PL warehouse","products":"Products (SKU) and tracking flags","product_uoms":"Unit conversions per product","partners":"Suppliers, customers and carriers","warehouses":"Physical warehouses","zones":"Zones inside a warehouse","locations":"Storage locations (bins)","lots":"Lots with manufacturing and expiry dates","inventory_balances":"Current stock per location, product, lot and status (hot table)","inventory_transactions":"Append-only stock ledger","product_abc":"ABC classification per warehouse by pick velocity","pick_faces":"Fixed pick locations per product with min / max","putaway_rules":"Putaway strategy rules evaluated in sequence","cycle_counts":"Stock count headers","cycle_count_lines":"Stock count lines","stock_adjustments":"Stock adjustment headers (require approval)","stock_adjustment_lines":"Stock adjustment lines","transfer_orders":"Warehouse transfers between two warehouses","transfer_order_lines":"Warehouse transfer lines","inbound_orders":"Expected receipts (ASN / PO)","inbound_order_lines":"Expected receipt lines","receipts":"Physical receiving sessions","receipt_lines":"Scanned received goods with QC result","return_orders":"Customer returns (RMA)","return_order_lines":"Customer return lines (requested and received)","return_line_results":"Inspection result and disposition per part of a return line","waves":"Pick waves","outbound_orders":"Outbound orders (SO)","outbound_order_lines":"Outbound order lines","reservations":"Stock reserved for outbound order lines","allocation_rules":"Allocation strategy rules per customer / product / order type","shipments":"Shipments handed to carriers","packages":"Packed cartons","package_items":"Items inside each carton","tasks":"Warehouse task queue (putaway, pick, move, replenish, count)","users":"User accounts","roles":"Roles","permissions":"Fine-grained permissions","role_permissions":"Role to permission mapping","user_roles":"User to role mapping","user_warehouses":"Warehouses a user may operate in","settings":"System settings with optional per-warehouse override","document_sequences":"Document number counters per prefix and day","audit_logs":"User action audit log","api_clients":"External systems calling the integration API with an API key","webhooks":"Event endpoints of an API client, HMAC-signed","webhook_deliveries":"Webhook outbox with retries","notifications":"Per-user notifications (bell), pushed over WebSocket","refresh_tokens":"Refresh tokens per login session (hash only, rotated on use)","scheduled_locks":"Locks so each clock-driven job runs on one backend only"};
 
 /* ---------- derived ---------- */
 const by=Object.fromEntries(T.map(x=>[x.n,x]));

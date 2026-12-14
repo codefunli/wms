@@ -298,8 +298,8 @@ class InboundFlowApiTest {
 
     long product(String sku, long uom, boolean trackLot, boolean trackExpiry, boolean requiresQc, Integer shelfLife, String barcode) {
         return jdbc.queryForObject("""
-                insert into products (sku, name, base_uom_id, track_lot, track_expiry, requires_qc, shelf_life_days, barcode)
-                values (?, ?, ?, ?, ?, ?, ?, ?) returning id""", Long.class,
+                insert into products (owner_id, sku, name, base_uom_id, track_lot, track_expiry, requires_qc, shelf_life_days, barcode)
+                values ((select id from owners where code = 'DEFAULT'), ?, ?, ?, ?, ?, ?, ?, ?) returning id""", Long.class,
                 sku + "-" + n, "Hàng " + sku, uom, trackLot, trackExpiry, requiresQc, shelfLife, barcode);
     }
 

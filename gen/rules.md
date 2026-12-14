@@ -1068,3 +1068,40 @@ flowchart LR
 **Khi đưa ra môi trường thật:** đặt HTTPS trước nginx (hoặc thêm chứng chỉ vào nginx). Cookie refresh token có cờ `Secure` và Web Push cần HTTPS; trình duyệt chỉ miễn cho `localhost`. Đặt `WMS_PUBLIC_URL` là địa chỉ người dùng mở. Sao lưu volume `pgdata` (hoặc `pg_dump`); Redis chỉ giữ dữ liệu tạm (khóa chống gửi trùng, tin realtime) nên không cần sao lưu.
 
 **Đã thử:** dựng cả cụm từ đầu trên cơ sở dữ liệu trống (22 migration, tạo tài khoản admin); nạp dữ liệu mẫu và chạy đủ 15 bước nghiệp vụ (nhập, cất, xuất, soạn, đóng gói, giao, trả hàng, kiểm kê, điều chỉnh, pallet, đợt soạn gộp, báo cáo) qua `http://localhost:8000`; yêu cầu chia đều cho hai backend (77/74); WebSocket nối vào backend này nhận tin khi thao tác đi qua backend kia, bảng tác vụ trên trình duyệt tự cập nhật; dừng một backend thì mọi yêu cầu vẫn thành công (vài yêu cầu đầu chậm tối đa 2 giây), bật lại thì backend đó nhận việc trở lại; nhật ký ghi đúng địa chỉ máy khách.
+
+### 8.32. Nhiều chủ hàng trong một kho (3PL)
+
+Từ bản 0.40, một kho phục vụ nhiều chủ hàng (khách thuê kho). Mỗi chủ hàng có sản phẩm, nhà cung cấp, khách hàng, chứng từ và thiết lập riêng; nhân viên kho làm việc cho mọi chủ hàng trên cùng màn hình. Kho chỉ có một chủ hàng thì mọi thứ chạy như trước: không có ô chọn chủ hàng, máy chủ tự điền.
+
+```mermaid
+flowchart LR
+  O["owners<br/>chủ hàng"] --> P["products<br/>SKU, barcode riêng"]
+  O --> PT["partners<br/>NCC, khách riêng"]
+  C["partners CARRIER<br/>dùng chung"] -.-> D
+  O --> D["inbound / outbound / return /<br/>adjustment / transfer orders"]
+  O --> S["settings<br/>riêng theo chủ hàng"]
+  O --> A["api_clients<br/>gắn một chủ hàng"]
+  P --> B["inventory_balances<br/>một vị trí có thể chứa hàng nhiều chủ"]
+```
+
+| Quy tắc | Cách làm |
+|---|---|
+| Mã | SKU, mã vạch (cả mã vạch đơn vị quy đổi) và mã đối tác chỉ cần không trùng trong một chủ hàng. Hai chủ hàng có thể cùng SKU, cùng mã vạch: đó là hai sản phẩm. Mã chủ hàng không đổi được sau khi tạo; chủ hàng của sản phẩm cũng vậy |
+| Đối tác | Nhà cung cấp và khách hàng thuộc một chủ hàng; đơn vị vận chuyển dùng chung (không có chủ hàng). Danh sách đối tác lọc theo chủ hàng trả về cả đối tác dùng chung |
+| Chứng từ | Phiếu nhập, đơn xuất, phiếu trả, phiếu điều chỉnh, phiếu chuyển kho thuộc đúng một chủ hàng. Không gửi `ownerId` thì lấy theo sản phẩm trên dòng (hoặc chủ hàng duy nhất). Hàng hai chủ hàng trên một chứng từ, hay nhà cung cấp / khách hàng của chủ hàng khác, bị từ chối. Phiếu trả theo đơn xuất lấy chủ hàng của đơn |
+| Vị trí, đợt soạn, chuyến giao | Một vị trí được chứa hàng nhiều chủ hàng. Đợt soạn và chuyến giao được gộp đơn của nhiều chủ hàng |
+| Kiểm kê | Phiếu kiểm kê có thể lọc theo chủ hàng (chọn vị trí có hàng của chủ hàng đó) nhưng vẫn đếm cả vị trí. Chênh lệch được tách thành một phiếu điều chỉnh cho mỗi chủ hàng |
+| Quét mã | Mã trùng giữa các chủ hàng được hiểu theo việc đang làm: nhận hàng và đóng gói lấy sản phẩm của chủ hàng trên chứng từ, soạn và bổ sung hàng lấy sản phẩm của tác vụ, phân loại lấy sản phẩm của chủ hàng có đơn trong đợt. Không phân biệt được thì báo `BARCODE_AMBIGUOUS` (409) kèm các mã chủ hàng; tra mã `/barcodes/resolve` nhận `ownerId` |
+| Thiết lập | Thứ tự ưu tiên: chủ hàng > kho > chung. Đặt riêng được: dung sai nhập thừa, hạn dùng tối thiểu khi nhận, chiến lược xuất mặc định, hạn dùng còn lại tối thiểu khi xuất, cho đổi lô khi soạn, cho giao thiếu (mỗi đơn trong chuyến giao theo chủ hàng của đơn) |
+| Báo cáo | Xuất nhập tồn, ABC, sắp hết hạn, chậm luân chuyển, giao đúng hạn nhận `ownerId`; tiêu đề ghi chủ hàng. Độ chính xác kiểm kê và năng suất vẫn tính cho cả kho |
+| Chứng từ in | Khi kho có từ hai chủ hàng, nhãn vận chuyển và phiếu giao hàng ghi người gửi là "Tên chủ hàng · Tên kho" |
+| API tích hợp | Khách API có thể gắn một chủ hàng: đẩy đơn theo SKU của chủ hàng đó, chỉ thấy chứng từ và tồn kho của chủ hàng đó; gửi mã chủ hàng khác thì nhận `CODE_NOT_FOUND`. Khách không gắn chủ hàng (hệ thống của chính kho) gửi `ownerCode` khi kho có nhiều chủ hàng |
+| Xóa | Chủ hàng đã có sản phẩm, đối tác, chứng từ hay khách API thì không xóa được, chỉ ngừng hoạt động. Chủ hàng ngừng hoạt động không nhận dữ liệu mới |
+
+**API:** `GET/POST /owners`, `GET/PUT/DELETE /owners/{id}` (xem: `MASTER_VIEW`, sửa: `MASTER_EDIT`). Các danh sách sản phẩm, đối tác, phiếu nhập, đơn xuất, phiếu trả, điều chỉnh, chuyển kho, kiểm kê nhận thêm `ownerId`; các phản hồi chứng từ có `ownerId`, `ownerCode`. `GET/PUT /settings` nhận `ownerId` (không đi cùng `warehouseId`).
+
+**Giao diện:** màn hình Dữ liệu gốc → Chủ hàng. Khi có từ hai chủ hàng, thanh tiêu đề có ô chọn chủ hàng ("Tất cả chủ hàng" hoặc một chủ hàng): mọi danh sách lọc theo chủ hàng đã chọn và thêm cột Chủ hàng; form tạo chứng từ, sản phẩm, đối tác chọn sẵn chủ hàng đó, ô chọn sản phẩm chỉ gợi ý sản phẩm của chủ hàng; báo cáo theo hàng hóa lọc theo chủ hàng; trang thiết lập có phạm vi "Chủ hàng …"; khách API có ô chủ hàng.
+
+**Chuyển dữ liệu cũ (V23):** tạo chủ hàng `DEFAULT` và gán cho mọi sản phẩm, nhà cung cấp, khách hàng và chứng từ đã có; ràng buộc duy nhất của SKU, mã vạch, mã đối tác, thiết lập đổi sang theo chủ hàng.
+
+**Đã thử:** test tự động cho hai chủ hàng cùng SKU và mã vạch, chứng từ trộn chủ hàng, đối tác của chủ hàng khác, nhận hàng quét mã trùng, tra mã không rõ chủ hàng, thiết lập riêng (nhập thừa 10 % qua với chủ hàng cho 20 %, bị chặn với chủ hàng theo mức kho 5 %), khách API gắn chủ hàng, tách phiếu điều chỉnh khi kiểm kê vị trí chung. Trên dữ liệu dev: migration giữ nguyên dữ liệu cũ dưới chủ hàng `DEFAULT`; tạo chủ hàng thứ hai và sản phẩm trùng SKU, mã vạch qua giao diện; lọc theo chủ hàng trên thanh tiêu đề.

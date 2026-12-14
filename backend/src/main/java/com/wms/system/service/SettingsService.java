@@ -60,26 +60,41 @@ public class SettingsService {
     }
 
     public BigDecimal number(String key, Long warehouseId, BigDecimal defaultValue) {
-        JsonNode v = raw(key, warehouseId);
+        return number(key, warehouseId, null, defaultValue);
+    }
+
+    /** With an owner: the owner's own value wins over the warehouse's and the global one (design doc 8.32). */
+    public BigDecimal number(String key, Long warehouseId, Long ownerId, BigDecimal defaultValue) {
+        JsonNode v = raw(key, warehouseId, ownerId);
         return v != null && v.isNumber() ? v.decimalValue() : defaultValue;
     }
 
     public boolean flag(String key, Long warehouseId, boolean defaultValue) {
-        JsonNode v = raw(key, warehouseId);
+        return flag(key, warehouseId, null, defaultValue);
+    }
+
+    public boolean flag(String key, Long warehouseId, Long ownerId, boolean defaultValue) {
+        JsonNode v = raw(key, warehouseId, ownerId);
         return v != null && v.isBoolean() ? v.booleanValue() : defaultValue;
     }
 
     public String text(String key, Long warehouseId, String defaultValue) {
-        JsonNode v = raw(key, warehouseId);
+        return text(key, warehouseId, null, defaultValue);
+    }
+
+    public String text(String key, Long warehouseId, Long ownerId, String defaultValue) {
+        JsonNode v = raw(key, warehouseId, ownerId);
         return v != null && v.isTextual() ? v.textValue() : defaultValue;
     }
 
-    private JsonNode raw(String key, Long warehouseId) {
+    private JsonNode raw(String key, Long warehouseId, Long ownerId) {
+        // Owner rows carry no warehouse; warehouse and global rows carry no owner
         List<String> values = jdbc.queryForList("""
                 select value::text from settings
-                where setting_key = ? and (warehouse_id = ? or warehouse_id is null)
-                order by warehouse_id nulls last limit 1
-                """, String.class, key, warehouseId);
+                where setting_key = ?
+                  and ((owner_id is null and (warehouse_id = ? or warehouse_id is null)) or (owner_id = ? and warehouse_id is null))
+                order by owner_id nulls last, warehouse_id nulls last limit 1
+                """, String.class, key, warehouseId, ownerId);
         if (values.isEmpty()) {
             return null;
         }

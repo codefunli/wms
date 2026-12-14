@@ -21,6 +21,9 @@ public class StockAdjustment extends BaseEntity {
     @Column(name = "warehouse_id", nullable = false)
     private Long warehouseId;
 
+    @Column(name = "owner_id", nullable = false)
+    private Long ownerId;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "reason_code", nullable = false, length = 30)
     private AdjustmentReason reasonCode;
@@ -62,6 +65,14 @@ public class StockAdjustment extends BaseEntity {
 
     public void setWarehouseId(Long warehouseId) {
         this.warehouseId = warehouseId;
+    }
+
+    public Long getOwnerId() {
+        return ownerId;
+    }
+
+    public void setOwnerId(Long ownerId) {
+        this.ownerId = ownerId;
     }
 
     public AdjustmentReason getReasonCode() {

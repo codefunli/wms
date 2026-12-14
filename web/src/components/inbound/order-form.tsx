@@ -8,9 +8,11 @@ import { Button, Card, ErrorText, Field, inputClass } from "@/components/ui";
 import { api, ApiError, errorText, type PageResponse } from "@/lib/api";
 import { useEnumLabel } from "@/lib/enums";
 import type { InboundOrder } from "@/lib/types";
+import { OwnerField, useOwnerCode } from "@/components/owner-select";
+import { useOwnerMode, withOwner } from "@/lib/owner";
 import { useWarehouseId } from "@/lib/warehouse";
 
-export type Product = { id: number; sku: string; name: string; baseUomId: number; barcode?: string; trackLot: boolean; trackExpiry: boolean };
+export type Product = { id: number; ownerId?: number; sku: string; name: string; baseUomId: number; barcode?: string; trackLot: boolean; trackExpiry: boolean };
 export type Uom = { id: number; code: string; name: string };
 type ProductUom = { uomId: number; conversionFactor: number };
 export type Partner = { id: number; code: string; name: string };
@@ -19,15 +21,23 @@ type Line = { key: number; product?: Product; uomId?: number; expectedQty: strin
 let seq = 0;
 const emptyLine = (): Line => ({ key: ++seq, expectedQty: "", lotNo: "", expiryDate: "" });
 
-/** Product picker: type a SKU, name or scan a barcode; picks the first match on Enter. */
-export function ProductPicker({ value, onChange, placeholder }: { value?: Product; onChange: (p: Product) => void; placeholder: string }) {
+/**
+ * Product picker: type a SKU, name or scan a barcode; picks the first match on Enter. With several owners it lists
+ * the given owner's products (by default the owner chosen in the top bar) and shows each product's owner.
+ */
+export function ProductPicker({ value, onChange, placeholder, ownerId }: {
+  value?: Product; onChange: (p: Product) => void; placeholder: string; ownerId?: number | null;
+}) {
+  const { multi, ownerId: selected } = useOwnerMode();
+  const owner = ownerId === undefined ? selected : ownerId;
+  const ownerCode = useOwnerCode();
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const { data } = useQuery({
-    queryKey: ["products", "pick", q],
+    queryKey: ["products", "pick", q, owner],
     enabled: open && q.length > 0,
-    queryFn: () => api<PageResponse<Product>>(`/products?${new URLSearchParams({ q, size: "8" })}`),
+    queryFn: () => api<PageResponse<Product>>(`/products?${new URLSearchParams(withOwner({ q, size: "8", isActive: "true" }, owner))}`),
   });
   useEffect(() => {
     const close = (e: MouseEvent) => { if (box.current && !box.current.contains(e.target as Node)) setOpen(false); };
@@ -54,6 +64,7 @@ export function ProductPicker({ value, onChange, placeholder }: { value?: Produc
           {data.content.map((p) => (
             <li key={p.id}>
               <button type="button" className="block w-full px-3 py-2 text-left text-sm hover:bg-slate-50" onClick={() => { onChange(p); setOpen(false); }}>
+                {multi && !owner && <span className="mr-1 rounded bg-slate-100 px-1 font-mono text-xs text-slate-500">{ownerCode(p.ownerId)}</span>}
                 <span className="font-mono">{p.sku}</span> · {p.name}
               </button>
             </li>
@@ -92,6 +103,8 @@ export function OrderForm({ order }: { order?: InboundOrder }) {
   const router = useRouter();
   const qc = useQueryClient();
   const currentWarehouse = useWarehouseId();
+  const { ownerId: selectedOwner } = useOwnerMode();
+  const [ownerId, setOwnerId] = useState<number | null>(order?.ownerId ?? selectedOwner);
   const [supplierId, setSupplierId] = useState<string>(order?.supplierId ? String(order.supplierId) : "");
   const [orderType, setOrderType] = useState(order?.orderType ?? "PURCHASE");
   const [externalRef, setExternalRef] = useState(order?.externalRef ?? "");
@@ -111,8 +124,8 @@ export function OrderForm({ order }: { order?: InboundOrder }) {
   const [saving, setSaving] = useState(false);
 
   const { data: suppliers } = useQuery({
-    queryKey: ["partners", "SUPPLIER"],
-    queryFn: () => api<PageResponse<Partner>>("/partners?type=SUPPLIER&isActive=true&size=200"),
+    queryKey: ["partners", "SUPPLIER", ownerId],
+    queryFn: () => api<PageResponse<Partner>>(`/partners?${new URLSearchParams(withOwner({ type: "SUPPLIER", isActive: "true", size: "200" }, ownerId))}`),
   });
   const { data: uomList } = useQuery({ queryKey: ["uoms"], queryFn: () => api<PageResponse<Uom> | Uom[]>("/uoms?size=200") });
   const uoms = new Map<number, Uom>((Array.isArray(uomList) ? uomList : (uomList?.content ?? [])).map((u) => [u.id, u]));
@@ -135,6 +148,7 @@ export function OrderForm({ order }: { order?: InboundOrder }) {
     const warehouseId = order?.warehouseId ?? currentWarehouse;
     const body = {
       warehouseId,
+      ownerId,
       supplierId: supplierId ? Number(supplierId) : null,
       orderType,
       externalRef: externalRef || null,
@@ -170,6 +184,7 @@ export function OrderForm({ order }: { order?: InboundOrder }) {
     <div className="space-y-4">
       <ErrorText>{error}</ErrorText>
       <Card className="grid grid-cols-1 gap-4 p-4 md:grid-cols-3">
+        <OwnerField value={ownerId} disabled={!!order} onChange={(id) => { setOwnerId(id); setSupplierId(""); }} />
         <Field label={t("supplier")}>
           <select className={inputClass} value={supplierId} onChange={(e) => setSupplierId(e.target.value)}>
             <option value="">—</option>
@@ -210,7 +225,7 @@ export function OrderForm({ order }: { order?: InboundOrder }) {
               <tr key={l.key} className="border-t border-slate-100 align-top">
                 <td className="px-3 py-2 text-slate-400">{i + 1}</td>
                 <td className="px-3 py-2">
-                  <ProductPicker value={l.product} placeholder={t("productPlaceholder")} onChange={(p) => update(l.key, { product: p, uomId: p.baseUomId })} />
+                  <ProductPicker ownerId={ownerId} value={l.product} placeholder={t("productPlaceholder")} onChange={(p) => update(l.key, { product: p, uomId: p.baseUomId })} />
                   {fieldErrors[`lines[${i}].productId`] && <p className="mt-1 text-xs text-red-600">{fieldErrors[`lines[${i}].productId`]}</p>}
                 </td>
                 <td className="px-3 py-2"><UomSelect product={l.product} value={l.uomId} uoms={uoms} onChange={(id) => update(l.key, { uomId: id })} /></td>

@@ -9,6 +9,7 @@ import { NotificationBell } from "@/components/notification-bell";
 import { RealtimeProvider } from "@/components/realtime";
 import { ensureSession, isLocked, logout, type Me } from "@/lib/session";
 import { setWarehouseId, useWarehouseId } from "@/lib/warehouse";
+import { setOwnerId, useOwnerMode } from "@/lib/owner";
 
 type Item = { key: string; href: string; perm?: string; ready?: boolean };
 type Group = { key: string; items: Item[] };
@@ -44,6 +45,7 @@ const MENU: Group[] = [
     { key: "products", href: "/master/products", perm: "MASTER_VIEW", ready: true },
     { key: "catalogs", href: "/master/catalogs", perm: "MASTER_VIEW", ready: true },
     { key: "lots", href: "/master/lots", perm: "MASTER_VIEW", ready: true },
+    { key: "owners", href: "/master/owners", perm: "MASTER_VIEW", ready: true },
     { key: "partners", href: "/master/partners", perm: "MASTER_VIEW", ready: true },
     { key: "warehouses", href: "/master/warehouses", perm: "WAREHOUSE_MANAGE", ready: true },
     { key: "locations", href: "/master/locations", perm: "MASTER_VIEW", ready: true },
@@ -129,6 +131,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 ))}
               </select>
             )}
+            <OwnerPicker />
           </div>
           <div className="flex items-center gap-4">
             <Link href="/pda" className="rounded border border-slate-600 px-2 py-1 text-xs text-slate-200 hover:bg-slate-800">{t("nav.pda")}</Link>
@@ -150,5 +153,25 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </div>
     </div>
     </RealtimeProvider>
+  );
+}
+
+/** Top-bar client filter of a 3PL warehouse; hidden while the warehouse serves a single owner. */
+function OwnerPicker() {
+  const t = useTranslations();
+  const { multi, owners, ownerId } = useOwnerMode();
+  if (!multi) return null;
+  return (
+    <select
+      aria-label={t("nav.owner")}
+      value={ownerId ?? ""}
+      onChange={(e) => setOwnerId(Number(e.target.value) || null)}
+      className="rounded bg-slate-800 px-2 py-1 text-sm text-white"
+    >
+      <option value="">{t("nav.allOwners")}</option>
+      {owners.filter((o) => o.isActive || o.id === ownerId).map((o) => (
+        <option key={o.id} value={o.id}>{o.code} · {o.name}</option>
+      ))}
+    </select>
   );
 }

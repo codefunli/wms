@@ -12,6 +12,8 @@ import { useEnumLabel } from "@/lib/enums";
 import { getUser } from "@/lib/session";
 import type { AdjustmentSummary } from "@/lib/types";
 import { useWarehouseId } from "@/lib/warehouse";
+import { OwnerTd, OwnerTh } from "@/components/owner-select";
+import { useOwnerMode, withOwner } from "@/lib/owner";
 
 const STATUSES = ["", "DRAFT", "PENDING_APPROVAL", "APPROVED", "REJECTED"];
 
@@ -22,14 +24,15 @@ export default function AdjustmentsPage() {
   const format = useFormatter();
   const label = useEnumLabel();
   const warehouseId = useWarehouseId();
+  const { ownerId } = useOwnerMode();
   const canEdit = getUser()?.permissions.includes("INVENTORY_ADJUST");
   const [status, setStatus] = useState("");
   const [page, setPage] = useState(0);
   const [creating, setCreating] = useState(false);
   const { data } = useQuery({
-    queryKey: ["adjustments", warehouseId, status, page],
+    queryKey: ["adjustments", ownerId, warehouseId, status, page],
     enabled: warehouseId != null,
-    queryFn: () => api<PageResponse<AdjustmentSummary>>(`/stock-adjustments?${new URLSearchParams({ warehouseId: String(warehouseId), status, page: String(page), size: "30" })}`),
+    queryFn: () => api<PageResponse<AdjustmentSummary>>(`/stock-adjustments?${new URLSearchParams(withOwner({ warehouseId: String(warehouseId), status, page: String(page), size: "30" }, ownerId))}`),
   });
 
   return (
@@ -49,13 +52,13 @@ export default function AdjustmentsPage() {
       <Card className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="bg-slate-50 text-slate-500">
-            <tr><Th>{t("adjNo")}</Th><Th>{t("reasonCode")}</Th><Th>{t("fromCount")}</Th><Th>{t("status")}</Th><Th right>{t("lines")}</Th><Th right>{t("qtyIn")}</Th><Th right>{t("qtyOut")}</Th><Th>{t("createdBy")}</Th><Th>{t("createdAt")}</Th></tr>
+            <tr><Th>{t("adjNo")}</Th><OwnerTh /><Th>{t("reasonCode")}</Th><Th>{t("fromCount")}</Th><Th>{t("status")}</Th><Th right>{t("lines")}</Th><Th right>{t("qtyIn")}</Th><Th right>{t("qtyOut")}</Th><Th>{t("createdBy")}</Th><Th>{t("createdAt")}</Th></tr>
           </thead>
           <tbody>
             {data?.content.length === 0 && <tr><td colSpan={9} className="px-4 py-6 text-center text-slate-400">{t("empty")}</td></tr>}
             {data?.content.map((a) => (
               <tr key={a.id} className="border-t border-slate-100">
-                <Td><Link href={`/inventory/adjustments/${a.id}`} className="font-mono text-sky-700 hover:underline">{a.adjNo}</Link></Td>
+                <Td><Link href={`/inventory/adjustments/${a.id}`} className="font-mono text-sky-700 hover:underline">{a.adjNo}</Link></Td><OwnerTd id={a.ownerId} />
                 <Td>{label(a.reasonCode)}</Td>
                 <Td>{a.countNo ? <Link href={`/inventory/counts/${a.cycleCountId}`} className="font-mono text-sky-700 hover:underline">{a.countNo}</Link> : "—"}</Td>
                 <Td><StatusBadge value={a.status} /></Td>

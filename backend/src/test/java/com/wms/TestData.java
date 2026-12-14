@@ -42,7 +42,7 @@ public final class TestData {
     }
 
     public long product(boolean trackLot) {
-        return id("insert into products (sku, name, base_uom_id, track_lot) values (?, ?, ?, ?) returning id",
+        return id("insert into products (owner_id, sku, name, base_uom_id, track_lot) values ((select id from owners where code = 'DEFAULT'), ?, ?, ?, ?) returning id",
                 "SKU" + tag + "_" + SEQ.incrementAndGet(), "Sản phẩm " + tag, uom(), trackLot);
     }
 

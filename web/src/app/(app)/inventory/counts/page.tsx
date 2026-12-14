@@ -13,6 +13,8 @@ import { useEnumLabel } from "@/lib/enums";
 import { getUser } from "@/lib/session";
 import type { CountSummary, CountView } from "@/lib/types";
 import { useWarehouseId } from "@/lib/warehouse";
+import { OwnerField, OwnerTd, OwnerTh } from "@/components/owner-select";
+import { useOwnerMode, withOwner } from "@/lib/owner";
 
 const STATUSES = ["", "DRAFT", "IN_PROGRESS", "REVIEW", "COMPLETED", "CANCELLED"];
 type Zone = { id: number; code: string; zoneType: string };
@@ -24,14 +26,15 @@ export default function CountsPage() {
   const format = useFormatter();
   const label = useEnumLabel();
   const warehouseId = useWarehouseId();
+  const { ownerId } = useOwnerMode();
   const canManage = getUser()?.permissions.includes("COUNT_MANAGE");
   const [status, setStatus] = useState("");
   const [page, setPage] = useState(0);
   const [creating, setCreating] = useState(false);
   const { data } = useQuery({
-    queryKey: ["counts", warehouseId, status, page],
+    queryKey: ["counts", ownerId, warehouseId, status, page],
     enabled: warehouseId != null,
-    queryFn: () => api<PageResponse<CountSummary>>(`/cycle-counts?${new URLSearchParams({ warehouseId: String(warehouseId), status, page: String(page), size: "30" })}`),
+    queryFn: () => api<PageResponse<CountSummary>>(`/cycle-counts?${new URLSearchParams(withOwner({ warehouseId: String(warehouseId), status, page: String(page), size: "30" }, ownerId))}`),
   });
 
   return (
@@ -51,13 +54,13 @@ export default function CountsPage() {
       <Card className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="bg-slate-50 text-slate-500">
-            <tr><Th>{t("countNo")}</Th><Th>{t("countType")}</Th><Th>{t("scope")}</Th><Th>{t("status")}</Th><Th>{t("progress")}</Th><Th right>{t("diffLines")}</Th><Th>{t("createdAt")}</Th></tr>
+            <tr><Th>{t("countNo")}</Th><OwnerTh /><Th>{t("countType")}</Th><Th>{t("scope")}</Th><Th>{t("status")}</Th><Th>{t("progress")}</Th><Th right>{t("diffLines")}</Th><Th>{t("createdAt")}</Th></tr>
           </thead>
           <tbody>
             {data?.content.length === 0 && <tr><td colSpan={7} className="px-4 py-6 text-center text-slate-400">{t("empty")}</td></tr>}
             {data?.content.map((c) => (
               <tr key={c.id} className="border-t border-slate-100">
-                <Td><Link href={`/inventory/counts/${c.id}`} className="font-mono text-sky-700 hover:underline">{c.countNo}</Link></Td>
+                <Td><Link href={`/inventory/counts/${c.id}`} className="font-mono text-sky-700 hover:underline">{c.countNo}</Link></Td><OwnerTd id={c.ownerId} />
                 <Td>{label(c.countType)}{c.blind && <span className="ml-1 text-xs text-slate-400">({t("blind")})</span>}</Td>
                 <Td>{c.scope || t("wholeWarehouse")}</Td>
                 <Td><StatusBadge value={c.status} /></Td>
@@ -93,6 +96,8 @@ function CreateCount({ onClose }: { onClose: () => void }) {
   const [zoneId, setZoneId] = useState("");
   const [locationCode, setLocationCode] = useState("");
   const [product, setProduct] = useState<Product | undefined>();
+  const { ownerId: selectedOwner } = useOwnerMode();
+  const [countOwner, setCountOwner] = useState<number | null>(selectedOwner);
   const [abcClass, setAbcClass] = useState("");
   const [maxLocations, setMaxLocations] = useState("");
   const [scheduledDate, setScheduledDate] = useState("");
@@ -116,7 +121,7 @@ function CreateCount({ onClose }: { onClose: () => void }) {
       const c = await api<CountView>("/cycle-counts", {
         method: "POST",
         body: JSON.stringify({
-          warehouseId, countType, blind, zoneId: zoneId ? Number(zoneId) : null, locationId, productId: product?.id ?? null,
+          warehouseId, ownerId: countOwner, countType, blind, zoneId: zoneId ? Number(zoneId) : null, locationId, productId: product?.id ?? null,
           abcClass: abcClass || null, maxLocations: maxLocations ? Number(maxLocations) : null, scheduledDate: scheduledDate || null, note: note || null,
         }),
       });
@@ -143,10 +148,11 @@ function CreateCount({ onClose }: { onClose: () => void }) {
             {zones?.filter((z) => !["RECEIVING", "STAGING", "SHIPPING"].includes(z.zoneType)).map((z) => <option key={z.id} value={z.id}>{z.code} ({z.zoneType})</option>)}
           </select>
         </Field>
+        <OwnerField value={countOwner} onChange={setCountOwner} emptyLabel={t("all")} />
         <Field label={t("location")}><input className={`${inputClass} font-mono`} value={locationCode} onChange={(e) => setLocationCode(e.target.value.toUpperCase())} /></Field>
         <Field label={t("product")}>
           <div className="flex gap-1">
-            <div className="flex-1"><ProductPicker value={product} placeholder={t("all")} onChange={setProduct} /></div>
+            <div className="flex-1"><ProductPicker ownerId={countOwner} value={product} placeholder={t("all")} onChange={setProduct} /></div>
             {product && <Button onClick={() => setProduct(undefined)}>✕</Button>}
           </div>
         </Field>

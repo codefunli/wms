@@ -122,7 +122,7 @@ public class PackingService {
     public ShippingPackage scan(Long packageId, PackScanRequest req) {
         ShippingPackage p = openPackage(packageId);
         OutboundOrder o = orders.lock(p.getOutboundOrderId());
-        UomConversionService.ScanMatch m = conversion.resolveScan(req.barcode().trim());
+        UomConversionService.ScanMatch m = conversion.resolveScan(req.barcode().trim(), x -> x.getOwnerId().equals(o.getOwnerId()));
         Product product = m.scanned().product();
         BigDecimal units = req.qty() != null ? req.qty()
                 : m.gs1() != null && m.gs1().count() != null ? BigDecimal.valueOf(m.gs1().count()) : BigDecimal.ONE;

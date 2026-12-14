@@ -44,7 +44,8 @@ public class ReportService {
     public static final List<String> CODES = List.of("stock-movement", "abc", "expiring", "slow-moving",
             "inventory-accuracy", "on-time-shipping", "productivity");
 
-    public record Params(Long warehouseId, LocalDate fromDate, LocalDate toDate, String groupBy, Integer days) {
+    /** ownerId: only that owner's goods and orders (stock movement, ABC, expiring, slow moving, on-time shipping). */
+    public record Params(Long warehouseId, LocalDate fromDate, LocalDate toDate, String groupBy, Integer days, Long ownerId) {
     }
 
     private final JdbcTemplate jdbc;
@@ -66,7 +67,7 @@ public class ReportService {
         if (from.isAfter(to)) {
             throw new ApiException(ErrorCode.INVALID_STATE, messages.get("report.badPeriod"));
         }
-        Params p = new Params(in.warehouseId(), from, to, in.groupBy(), in.days());
+        Params p = new Params(in.warehouseId(), from, to, in.groupBy(), in.days(), in.ownerId());
         return switch (code) {
             case "stock-movement" -> "category".equals(p.groupBy()) ? movementByCategory(p) : movementByProduct(p);
             case "abc" -> abc(p);
@@ -120,8 +121,8 @@ public class ReportService {
                 from m join products p on p.id = m.product_id
                 left join categories c on c.id = p.category_id
                 left join uoms u on u.id = p.base_uom_id
-                where m.opening <> 0 or m.closing <> 0 or m.moves > 0
-                order by p.sku""", (rs, i) -> row(rs, 11), movementArgs(p));
+                where (m.opening <> 0 or m.closing <> 0 or m.moves > 0) and (?::bigint is null or p.owner_id = ?)
+                order by p.sku""", (rs, i) -> row(rs, 11), concat(movementArgs(p), p.ownerId(), p.ownerId()));
         return result("stock-movement", p, true, cols, rows, movementSummary(rows, 4));
     }
 
@@ -134,8 +135,8 @@ public class ReportService {
                        sum(m.shipped), sum(m.adjusted_out), sum(m.closing)
                 from m join products p on p.id = m.product_id
                 left join categories c on c.id = p.category_id
-                where m.opening <> 0 or m.closing <> 0 or m.moves > 0
-                group by c.name order by c.name nulls last""", (rs, i) -> row(rs, 9), concat(movementArgs(p), none));
+                where (m.opening <> 0 or m.closing <> 0 or m.moves > 0) and (?::bigint is null or p.owner_id = ?)
+                group by c.name order by c.name nulls last""", (rs, i) -> row(rs, 9), concat(movementArgs(p), none, p.ownerId(), p.ownerId()));
         return result("stock-movement", p, true, cols, rows, movementSummary(rows, 2));
     }
 
@@ -160,7 +161,8 @@ public class ReportService {
                 select p.sku, p.name, a.pick_lines, a.pick_qty, a.cumulative_percent, a.abc_class, a.override_class,
                        coalesce(a.override_class, a.abc_class)
                 from product_abc a join products p on p.id = a.product_id
-                where a.warehouse_id = ? order by a.pick_lines desc, p.sku""", (rs, i) -> row(rs, 8), p.warehouseId());
+                where a.warehouse_id = ? and (?::bigint is null or p.owner_id = ?)
+                order by a.pick_lines desc, p.sku""", (rs, i) -> row(rs, 8), p.warehouseId(), p.ownerId(), p.ownerId());
         List<SummaryItem> summary = new ArrayList<>();
         for (String c : List.of("A", "B", "C")) {
             long n = rows.stream().filter(r -> c.equals(String.valueOf(r.get(7)).trim())).count();
@@ -172,7 +174,7 @@ public class ReportService {
     private ReportResult expiring(Params p) {
         int days = p.days() != null ? p.days() : alerts.expiringDays(p.warehouseId());
         List<Column> cols = columns("sku:CODE", "productName:TEXT", "lotNo:CODE", "expiryDate:DATE", "daysLeft:INT", "qty:QTY");
-        List<List<Object>> rows = alerts.alerts(p.warehouseId(), AlertType.EXPIRING, days).stream()
+        List<List<Object>> rows = owned(p, alerts.alerts(p.warehouseId(), AlertType.EXPIRING, days)).stream()
                 .map(a -> Arrays.<Object>asList(a.sku(), a.productName(), a.lotNo(), a.expiryDate(), a.daysLeft(), a.qty())).toList();
         long expired = rows.stream().filter(r -> r.get(4) != null && (Integer) r.get(4) < 0).count();
         return result("expiring", p, false, cols, rows, List.of(
@@ -185,7 +187,7 @@ public class ReportService {
         int days = p.days() != null ? p.days() : alerts.slowMovingDays(p.warehouseId());
         LocalDate today = LocalDate.now(BUSINESS_ZONE);
         List<Column> cols = columns("sku:CODE", "productName:TEXT", "qty:QTY", "lastPickAt:DATE", "daysIdle:INT");
-        List<StockAlert> list = alerts.alerts(p.warehouseId(), AlertType.SLOW_MOVING, days);
+        List<StockAlert> list = owned(p, alerts.alerts(p.warehouseId(), AlertType.SLOW_MOVING, days));
         List<List<Object>> rows = list.stream().map(a -> {
             LocalDate last = a.lastPickAt() == null ? null : a.lastPickAt().atZone(BUSINESS_ZONE).toLocalDate();
             Object idle = last == null ? null : (int) java.time.temporal.ChronoUnit.DAYS.between(last, today);
@@ -251,6 +253,7 @@ public class ReportService {
                           where l.outbound_order_id = o.id) ordered,
                          (select coalesce(sum(shipped_qty), 0) from outbound_order_lines where outbound_order_id = o.id) shipped
                   from outbound_orders o where o.warehouse_id = ? and o.status = 'SHIPPED'
+                    and (?::bigint is null or o.owner_id = ?)
                 )
                 select coalesce(c.name, ?), count(*), count(*) filter (where o.required_date is not null),
                        count(*) filter (where o.required_date is not null
@@ -270,7 +273,7 @@ public class ReportService {
             return Arrays.<Object>asList(rs.getString(1), orders, due, onTime, due - onTime,
                     pct(BigDecimal.valueOf(onTime), BigDecimal.valueOf(due)), rs.getBigDecimal(5), rs.getBigDecimal(6),
                     pct(rs.getBigDecimal(6), rs.getBigDecimal(5)));
-        }, p.warehouseId(), none, start(p.fromDate()), start(p.toDate().plusDays(1)));
+        }, p.warehouseId(), p.ownerId(), p.ownerId(), none, start(p.fromDate()), start(p.toDate().plusDays(1)));
         return result("on-time-shipping", p, true, cols, rows, List.of(
                 new SummaryItem("orders", col("orders"), t[0], ColumnType.INT),
                 new SummaryItem("onTimePercent", col("onTimePercent"), pct(BigDecimal.valueOf(t[2]), BigDecimal.valueOf(t[1])), ColumnType.PERCENT),
@@ -310,9 +313,21 @@ public class ReportService {
                                 List<SummaryItem> summary) {
         Warehouse w = warehouses.findById(p.warehouseId()).orElseThrow(() -> ApiException.notFound("warehouse", p.warehouseId()));
         DateTimeFormatter d = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+        List<String> owner = p.ownerId() == null ? List.of()
+                : jdbc.queryForList("select code || ' · ' || name from owners where id = ?", String.class, p.ownerId());
         String sub = w.getCode() + " · " + w.getName()
+                + (owner.isEmpty() ? "" : " · " + messages.get("report.owner", owner.get(0)))
                 + (period ? " · " + messages.get("report.period", d.format(p.fromDate()), d.format(p.toDate())) : "");
         return new ReportResult(code, messages.get("report." + code), sub, cols, rows, summary);
+    }
+
+    /** Alerts of the owner's products only, when the report is for one owner. */
+    private List<StockAlert> owned(Params p, List<StockAlert> list) {
+        if (p.ownerId() == null || list.isEmpty()) {
+            return list;
+        }
+        java.util.Set<Long> mine = new java.util.HashSet<>(jdbc.queryForList("select id from products where owner_id = ?", Long.class, p.ownerId()));
+        return list.stream().filter(a -> mine.contains(a.productId())).toList();
     }
 
     private List<Column> columns(String... specs) {
@@ -358,9 +373,9 @@ public class ReportService {
         return v == null ? null : v.setScale(digits, RoundingMode.HALF_UP);
     }
 
-    private static Object[] concat(Object[] a, Object b) {
-        Object[] out = Arrays.copyOf(a, a.length + 1);
-        out[a.length] = b;
+    private static Object[] concat(Object[] a, Object... b) {
+        Object[] out = Arrays.copyOf(a, a.length + b.length);
+        System.arraycopy(b, 0, out, a.length, b.length);
         return out;
     }
 

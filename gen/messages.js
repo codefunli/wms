@@ -17,6 +17,7 @@ const errors = {
   UNSUPPORTED_LOCALE: ['Ngôn ngữ không hỗ trợ', 'Ngôn ngữ {0} chưa được hỗ trợ (chỉ có vi, en).', 'Unsupported language', 'Language {0} is not supported (only vi, en).'],
   WAREHOUSE_FORBIDDEN: ['Không được thao tác ở kho này', 'Bạn chưa được gán vào kho có id {0}.', 'Warehouse not allowed', 'You are not assigned to warehouse {0}.'],
   BARCODE_NOT_FOUND: ['Không tìm thấy mã', 'Mã {0} không khớp với dữ liệu nào.', 'Code not found', 'Code {0} does not match any record.'],
+  BARCODE_AMBIGUOUS: ['Mã thuộc nhiều chủ hàng', 'Mã {0} là sản phẩm của nhiều chủ hàng ({1}): hãy chọn chủ hàng hoặc quét từ chứng từ.', 'Code used by several clients', 'Code {0} is a product of several clients ({1}): choose the client or scan from a document.'],
   INVALID_STATE: ['Trạng thái không phù hợp', '{0}', 'Invalid state', '{0}'],
   RATE_LIMITED: ['Gọi quá nhanh', 'Đã vượt {0} lần gọi mỗi phút; thử lại sau {1} giây.', 'Too many requests', 'More than {0} calls per minute; retry in {1} s.'],
   CODE_NOT_FOUND: ['Không tìm thấy mã', 'Không tìm thấy {0} có mã {1}.', 'Code not found', '{0} with code {1} was not found.'],
@@ -62,7 +63,7 @@ const errors = {
 };
 // Entity names used in NOT_FOUND details
 const entities = {
-  product: ['sản phẩm', 'Product'], user: ['người dùng', 'User'], role: ['vai trò', 'Role'], uom: ['đơn vị tính', 'Unit of measure'], category: ['danh mục', 'Category'],
+  owner: ['chủ hàng', 'Client'], product: ['sản phẩm', 'Product'], user: ['người dùng', 'User'], role: ['vai trò', 'Role'], uom: ['đơn vị tính', 'Unit of measure'], category: ['danh mục', 'Category'],
   partner: ['đối tác', 'Partner'], warehouse: ['kho', 'Warehouse'], zone: ['khu', 'Zone'], location: ['vị trí', 'Location'],
   lot: ['lô', 'Lot'], serial: ['serial', 'Serial'], lpn: ['LPN', 'LPN'], balance: ['dòng tồn', 'Stock row'],
   inboundOrder: ['phiếu nhập', 'Inbound order'], transfer: ['phiếu chuyển kho', 'Transfer'], apiClient: ['API client', 'API client'], webhook: ['webhook', 'Webhook'], webhookDelivery: ['lần gửi webhook', 'Webhook delivery'], receipt: ['lần nhận', 'Receipt'], receiptLine: ['dòng nhận', 'Receipt line'],
@@ -298,6 +299,15 @@ const states = {
   'setting.wave.clusterMaxOrders': ['Số ngăn trên xe soạn theo cụm', 'Slots per cluster picking cart'],
   'setting.wave.clusterMaxOrders.help': ['Số đơn tối đa của một đợt soạn theo cụm (mỗi đơn một ngăn xe).', 'Most orders in a cluster wave (one cart slot per order).'],
   'state.waveNoSlots': ['Đợt {0} chưa có ngăn xe (chỉ đợt soạn gộp hoặc theo cụm đã phát lệnh mới có)', 'Wave {0} has no cart slots (only released batch or cluster waves have them)'],
+  'state.ownerRequired': ['Kho có nhiều chủ hàng: hãy chọn chủ hàng', 'This warehouse has several clients: choose the client'],
+  'state.ownerInactive': ['Chủ hàng {0} đã ngừng hoạt động', 'Client {0} is inactive'],
+  'state.ownerMismatch': ['Sản phẩm của chủ hàng {0} không thể nằm trên chứng từ của chủ hàng {1}', 'Products of client {0} cannot be on a document of client {1}'],
+  'state.ownerCodeFixed': ['Không đổi được mã chủ hàng {0}', 'The code of client {0} cannot be changed'],
+  'state.partnerOtherOwner': ['Đối tác {0} không thuộc chủ hàng {1}', 'Partner {0} does not belong to client {1}'],
+  'state.settingNotPerOwner': ['Thiết lập "{0}" không đặt riêng theo chủ hàng', 'Setting "{0}" cannot be set per client'],
+  'report.owner': ['Chủ hàng {0}', 'Client {0}'],
+  'state.ownerFixed': ['Không đổi được chủ hàng của sản phẩm {0}', 'The client of product {0} cannot be changed'],
+  'state.ownerInUse': ['Chủ hàng {0} đã có sản phẩm, đối tác hoặc chứng từ; hãy ngừng hoạt động thay vì xóa', 'Client {0} already has products, partners or documents; deactivate it instead of deleting'],
   'state.cartTooSmall': ['Đợt có {0} đơn nhưng xe chỉ có {1} ngăn', 'The wave has {0} orders but the cart has only {1} slots'],
   'label.cartSlot': ['Ngăn xe', 'Cart slot'], 'label.slot': ['Ngăn', 'Slot'],
   'setting.wave.maxOrders': ['Số đơn tối đa mỗi đợt', 'Maximum orders per wave'],
