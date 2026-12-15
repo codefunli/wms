@@ -5158,7 +5158,7 @@ RETURNING last_value;</code></pre>
 </tr>
 <tr>
 <td>Báo cáo</td>
-<td>Xuất nhập tồn, ABC, sắp hết hạn, chậm luân chuyển, giao đúng hạn nhận <code>ownerId</code>; tiêu đề ghi chủ hàng. Độ chính xác kiểm kê và năng suất vẫn tính cho cả kho</td>
+<td>Xuất nhập tồn, ABC, sắp hết hạn, chậm luân chuyển, giao đúng hạn nhận <code>ownerId</code>; tiêu đề ghi chủ hàng. Không lọc mà kho có nhiều chủ hàng thì năm báo cáo này thêm cột đầu <em>Chủ hàng</em> (hai chủ hàng có thể trùng SKU hoặc tên khách hàng; giao đúng hạn tách khách theo chủ hàng). Độ chính xác kiểm kê và năng suất vẫn tính cho cả kho</td>
 </tr>
 <tr>
 <td>Chứng từ in</td>
@@ -6067,7 +6067,7 @@ RETURNING last_value;</code></pre>
 <tr>
 <td>0.42</td>
 <td>15/12/2026</td>
-<td>Kiểm thử lại toàn hệ thống với hai chủ hàng dùng chung SKU và mã vạch. Sửa: chia ô đợt BATCH gộp đơn hai chủ hàng báo <code>BARCODE_AMBIGUOUS</code> dù chỉ một bên còn hàng chờ chia; nay mã được hiểu theo hàng còn chờ chia, cả hai cùng chờ thì màn chia ô hỏi chủ hàng. Sai đường dẫn / phương thức / kiểu nội dung trả <code>404 ENDPOINT_NOT_FOUND</code> / <code>405 METHOD_NOT_ALLOWED</code> / <code>415 UNSUPPORTED_MEDIA_TYPE</code> thay vì 500 (mục 7.2, 8.32)</td>
+<td>Kiểm thử lại toàn hệ thống với hai chủ hàng dùng chung SKU và mã vạch. Sửa: chia ô đợt BATCH gộp đơn hai chủ hàng báo <code>BARCODE_AMBIGUOUS</code> dù chỉ một bên còn hàng chờ chia; nay mã được hiểu theo hàng còn chờ chia, cả hai cùng chờ thì màn chia ô hỏi chủ hàng. Sai đường dẫn / phương thức / kiểu nội dung trả <code>404 ENDPOINT_NOT_FOUND</code> / <code>405 METHOD_NOT_ALLOWED</code> / <code>415 UNSUPPORTED_MEDIA_TYPE</code> thay vì 500. Báo cáo cả kho khi có nhiều chủ hàng thêm cột <em>Chủ hàng</em> (mục 7.2, 8.32)</td>
 </tr>
 <tr>
 <td>0.41</td>

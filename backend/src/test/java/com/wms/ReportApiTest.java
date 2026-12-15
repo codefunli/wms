@@ -16,6 +16,8 @@ import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.apache.poi.ss.usermodel.Row;
@@ -130,6 +132,38 @@ class ReportApiTest {
         call(get("/api/v1/reports/stock-movement?warehouseId=" + wh + "&fromDate=" + today + "&toDate=" + today.minusDays(1)))
                 .andExpect(status().isConflict());
         call(get("/api/v1/reports/nope?warehouseId=" + wh)).andExpect(status().isNotFound());
+    }
+
+    /** Two clients may share a SKU: the warehouse-wide report says whose each row is; one client's report does not need to. */
+    @Test
+    void reportOfEveryOwnerShowsTheOwnerColumn() throws Exception {
+        long other = jdbc.queryForObject("insert into owners (code, name) values (?, ?) returning id", Long.class, "RO" + n, "Chủ hàng " + n);
+        try {
+            long a2 = jdbc.queryForObject("insert into products (owner_id, sku, name, base_uom_id) values (?, ?, 'Hàng A', ?) returning id",
+                    Long.class, other, "A-" + n, ea);
+            txn("RECEIPT", a, null, bin, 10, -2);
+            txn("RECEIPT", a2, null, bin, 4, -2);
+            JsonNode all = body(call(get("/api/v1/reports/stock-movement?warehouseId=" + wh)).andExpect(status().isOk()));
+            assertThat(all.at("/columns/0/key").asText()).isEqualTo("owner");
+            assertThat(all.at("/columns/0/label").asText()).isEqualTo("Chủ hàng");
+            List<String> mine = new ArrayList<>();
+            all.get("rows").forEach(r -> {
+                if (r.get(1).asText().equals("A-" + n)) {
+                    mine.add(r.get(0).asText() + "=" + r.get(11).asDouble());
+                }
+            });
+            assertThat(mine).containsExactly("DEFAULT=10.0", "RO" + n + "=4.0");
+
+            JsonNode one = body(call(get("/api/v1/reports/stock-movement?warehouseId=" + wh + "&ownerId=" + other)));
+            assertThat(one.at("/columns/0/key").asText()).isEqualTo("sku");
+            assertThat(one.get("rows")).hasSize(1);
+            assertThat(one.at("/rows/0").size()).isEqualTo(11);
+            byte[] pdf = call(get("/api/v1/reports/stock-movement?format=pdf&warehouseId=" + wh)).andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsByteArray();
+            assertThat(new PdfTextExtractor(new PdfReader(pdf)).getTextFromPage(1)).contains("Chủ hàng");
+        } finally {
+            jdbc.update("update owners set is_active = false where id = ?", other);
+        }
     }
 
     @Test

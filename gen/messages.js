@@ -184,6 +184,7 @@ const states = {
   'report.noCategory': ['(Chưa phân loại)','(No category)'],
   'report.noCustomer': ['(Không có khách hàng)','(No customer)'],
   'report.noUser': ['(Chưa giao người)','(Unassigned)'],
+  'report.col.owner': ['Chủ hàng','Client'],
   'report.col.sku': ['SKU','SKU'],
   'report.col.productName': ['Tên sản phẩm','Product name'],
   'report.col.category': ['Danh mục','Category'],
