@@ -82,8 +82,9 @@ public class WaveController {
     /** One scan at the sort wall: says which slot (order) the item goes to. */
     @PostMapping("/{id}/sort")
     @PreAuthorize("hasAuthority('OUTBOUND_PACK')")
-    public SortService.SortResult sort(@PathVariable Long id, @Valid @RequestBody PackScanRequest body) {
-        return tx.run(() -> sorting.sort(id, body));
+    public SortService.SortResult sort(@PathVariable Long id, @Valid @RequestBody PackScanRequest body,
+                                       @RequestParam(required = false) Long ownerId) {
+        return tx.run(() -> sorting.sort(id, body, ownerId));
     }
 
     /** Takes goods back out of an order's slot; they wait to be sorted again (design doc 8.24). */

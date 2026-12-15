@@ -124,6 +124,26 @@ public class GlobalExceptionHandler {
         return problem(ErrorCode.FORBIDDEN);
     }
 
+    /** A path no API serves: the client's mistake, not a server failure. */
+    @ExceptionHandler({org.springframework.web.servlet.resource.NoResourceFoundException.class,
+            org.springframework.web.servlet.NoHandlerFoundException.class})
+    public ProblemDetail handleNoEndpoint(Exception ex, jakarta.servlet.http.HttpServletRequest request) {
+        return problem(ErrorCode.ENDPOINT_NOT_FOUND, request.getMethod(), request.getRequestURI());
+    }
+
+    @ExceptionHandler(org.springframework.web.HttpRequestMethodNotSupportedException.class)
+    public ProblemDetail handleMethod(org.springframework.web.HttpRequestMethodNotSupportedException ex) {
+        java.util.Set<org.springframework.http.HttpMethod> allowed = ex.getSupportedHttpMethods();
+        return problem(ErrorCode.METHOD_NOT_ALLOWED, ex.getMethod(),
+                allowed == null ? "" : allowed.stream().map(org.springframework.http.HttpMethod::name).sorted()
+                        .collect(java.util.stream.Collectors.joining(", ")));
+    }
+
+    @ExceptionHandler(org.springframework.web.HttpMediaTypeNotSupportedException.class)
+    public ProblemDetail handleMediaType(org.springframework.web.HttpMediaTypeNotSupportedException ex) {
+        return problem(ErrorCode.UNSUPPORTED_MEDIA_TYPE, String.valueOf(ex.getContentType()));
+    }
+
     @ExceptionHandler(Exception.class)
     public ProblemDetail handleUnexpected(Exception ex) {
         log.error("Unhandled error", ex);

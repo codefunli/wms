@@ -125,7 +125,7 @@ export type SortPlacement = {
 export type SortResult = { productId: number; sku: string; productName: string; qty: number; placements: SortPlacement[]; waveLeft: number };
 export type SortSlot = {
   slot?: number | null; orderId: number; orderNo: string; status: string; ordered: number; picked: number; sorted: number;
-  picking: boolean; complete: boolean;
+  picking: boolean; complete: boolean; ownerId?: number | null; ownerCode?: string | null;
 };
 export type SortView = { waveId: number; waveNo: string; status: string; pickMethod: string; toSort: number; slots: SortSlot[] };
 

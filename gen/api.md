@@ -37,6 +37,9 @@ API REST, tài liệu hóa bằng OpenAPI 3 (springdoc-openapi). Swagger UI tạ
 | 403 | `FORBIDDEN` / `WAREHOUSE_FORBIDDEN` | Thiếu quyền / không được thao tác ở kho này |
 | 404 | `NOT_FOUND` | Không có bản ghi |
 | 404 | `BARCODE_NOT_FOUND` | Mã quét không khớp sản phẩm hoặc vị trí nào |
+| 404 | `ENDPOINT_NOT_FOUND` | Không có API ở đường dẫn này |
+| 405 | `METHOD_NOT_ALLOWED` | API có nhưng không nhận phương thức này; `detail` nêu phương thức được nhận |
+| 415 | `UNSUPPORTED_MEDIA_TYPE` | Body không phải `application/json` |
 | 409 | `VERSION_CONFLICT` | Bản ghi đã bị người khác sửa |
 | 409 | `DUPLICATE_CODE` | Trùng mã (SKU, mã vị trí, số chứng từ…) |
 | 409 | `IN_USE` | Xóa bản ghi còn được dữ liệu khác tham chiếu; nên ngừng dùng (`isActive=false`) thay vì xóa |

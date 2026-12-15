@@ -8,7 +8,7 @@ import { use, useState } from "react";
 import { feedback, ScanInput } from "@/components/scan-input";
 import { StatusBadge } from "@/components/status-badge";
 import { Card, ErrorText, Progress } from "@/components/ui";
-import { api, errorText, newIdempotencyKey } from "@/lib/api";
+import { ApiError, api, errorText, newIdempotencyKey } from "@/lib/api";
 import type { SortResult, SortView } from "@/lib/types";
 
 type Slot = SortView["slots"][number];
@@ -31,17 +31,20 @@ export default function SortStationPage({ params }: { params: Promise<{ id: stri
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [takeOut, setTakeOut] = useState<Slot | null>(null);
+  // A code several clients use, while goods of more than one of them wait: the sorter says whose item it is
+  const [ambiguous, setAmbiguous] = useState<string | null>(null);
 
   const { data: wall, error: loadError } = useQuery({
     queryKey: ["wave", Number(id), "sort"], refetchInterval: poll(10_000),
     queryFn: () => api<SortView>(`/waves/${id}/sort`),
   });
 
-  async function scan(code: string) {
+  async function scan(code: string, ownerId?: number) {
     setBusy(true);
     setError(null);
+    setAmbiguous(null);
     try {
-      const r = await api<SortResult>(takeOut ? `/waves/${id}/sort/${takeOut.orderId}/remove` : `/waves/${id}/sort`, {
+      const r = await api<SortResult>(takeOut ? `/waves/${id}/sort/${takeOut.orderId}/remove` : `/waves/${id}/sort${ownerId ? `?ownerId=${ownerId}` : ""}`, {
         method: "POST",
         idempotencyKey: newIdempotencyKey(),
         body: JSON.stringify({ barcode: code, qty: Number(qty) > 0 ? Number(qty) : null }),
@@ -55,6 +58,7 @@ export default function SortStationPage({ params }: { params: Promise<{ id: stri
       feedback(false);
       setLast(null);
       setError(errorText(e, tc("error")));
+      if (!takeOut && e instanceof ApiError && e.problem.code === "BARCODE_AMBIGUOUS") setAmbiguous(code);
     } finally {
       setBusy(false);
     }
@@ -91,6 +95,18 @@ export default function SortStationPage({ params }: { params: Promise<{ id: stri
           </label>
           <ScanInput onScan={scan} disabled={busy} placeholder={`▮▮▮  ${takeOut ? t("scanTakeOut") : t("scanItem")}`} state={error ? "error" : last ? "ok" : "idle"} />
           <ErrorText>{error}</ErrorText>
+          {ambiguous && (
+            <div className="space-y-2">
+              <p className="text-sm text-slate-600">{t("sortChooseOwner")}</p>
+              <div className="flex flex-wrap gap-2">
+                {[...new Map((wall?.slots ?? []).filter((s) => s.ownerId != null).map((s) => [s.ownerId, s.ownerCode])).entries()].map(([ownerId, code]) => (
+                  <button key={ownerId} type="button" disabled={busy}
+                          className="rounded-md border border-slate-300 px-3 py-2 font-mono text-sm hover:bg-slate-50"
+                          onClick={() => scan(ambiguous, ownerId!)}>{code}</button>
+                ))}
+              </div>
+            </div>
+          )}
         </Card>
         <Card className="flex min-h-40 items-center justify-center p-4 lg:col-span-2">
           {last ? (

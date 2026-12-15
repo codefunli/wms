@@ -339,6 +339,52 @@ class OutboundFlowApiTest {
         assertThat(new PdfTextExtractor(new PdfReader(pickList)).getTextFromPage(1)).contains("× 3");
     }
 
+    /**
+     * Two clients' identical items with one barcode in one batch wave (design doc 8.32): picking reads the code as the
+     * task's product; sorting as the product still waiting, and asks whose item it is while both wait.
+     */
+    @Test
+    void batchWaveOfTwoOwnersSortsASharedBarcode() throws Exception {
+        long other = jdbc.queryForObject("insert into owners (code, name) values (?, ?) returning id", Long.class, "SO" + n, "Chủ hàng " + n);
+        try {
+            String ean = ean13("8930103" + String.format("%05d", Math.abs(n.hashCode()) % 100000));
+            long a = product("SA", false, false, ean);
+            long b = jdbc.queryForObject("""
+                    insert into products (owner_id, sku, name, base_uom_id, barcode) values (?, ?, ?, ?, ?) returning id""",
+                    Long.class, other, "SA-" + n, "Hàng " + n, ea, ean);
+            stock(pickBin, a, null, 5);
+            stock(storageBin, b, null, 5);
+            long o1 = allocated(Map.of(a, 3));
+            long o2 = allocated(Map.of(b, 2));
+            assertThat(jdbc.queryForObject("select owner_id from outbound_orders where id = ?", Long.class, o2)).isEqualTo(other);
+            long wave = batchWave(o1, o2);
+            call(post("/api/v1/waves/" + wave + "/release"), null).andExpect(status().isOk());
+            for (Object[] t : jdbc.query("select id, product_id from tasks where task_type = 'PICK' and ref_type = 'OUTBOUND_ORDER' and ref_id in (?, ?)",
+                    (rs, i) -> new Object[] {rs.getLong(1), rs.getLong(2)}, o1, o2)) {
+                boolean mine = ((Long) t[1]) == a;
+                confirm((Long) t[0], mine ? "P-" + n : "S-" + n, ean, null, mine ? 3 : 2).andExpect(status().isOk());
+            }
+            assertThat(orderStatus(o1)).isEqualTo("PICKED");
+            assertThat(orderStatus(o2)).isEqualTo("PICKED");
+
+            // Both clients' goods wait: the sorter must say whose item it is
+            String sort = "/api/v1/waves/" + wave + "/sort";
+            call(post(sort), Map.of("barcode", ean, "qty", 1)).andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("BARCODE_AMBIGUOUS"));
+            JsonNode wall = body(call(get(sort), null));
+            assertThat(wall.get("slots").findValuesAsText("ownerCode")).contains("SO" + n);
+            JsonNode s1 = body(call(post(sort + "?ownerId=" + other), Map.of("barcode", ean, "qty", 2)).andExpect(status().isOk()));
+            assertThat(s1.at("/placements/0/orderId").asLong()).isEqualTo(o2);
+            // Only the first client's goods wait now: no question asked
+            JsonNode s2 = body(call(post(sort), Map.of("barcode", ean, "qty", 3)).andExpect(status().isOk()));
+            assertThat(s2.at("/placements/0/orderId").asLong()).isEqualTo(o1);
+            // Taking an item out of a slot reads the code as that order's client
+            call(post(sort + "/" + o2 + "/remove"), Map.of("barcode", ean, "qty", 1)).andExpect(status().isOk());
+        } finally {
+            jdbc.update("update owners set is_active = false where id = ?", other);
+        }
+    }
+
     @Test
     void clusterWaveIsPickedOnOneCartIntoOrderSlots() throws Exception {
         String eanA = ean13("8930103" + String.format("%05d", Math.abs(n.hashCode()) % 100000));

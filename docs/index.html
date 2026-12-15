@@ -104,7 +104,7 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 </tr>
 </thead><tbody><tr>
 <td><strong>Phiên bản</strong></td>
-<td>0.41</td>
+<td>0.42</td>
 </tr>
 <tr>
 <td><strong>Cập nhật</strong></td>
@@ -1061,6 +1061,21 @@ pre.mermaid svg{display:inline-block}pre.mermaid foreignObject{overflow:visible}
 <td>404</td>
 <td><code>BARCODE_NOT_FOUND</code></td>
 <td>Mã quét không khớp sản phẩm hoặc vị trí nào</td>
+</tr>
+<tr>
+<td>404</td>
+<td><code>ENDPOINT_NOT_FOUND</code></td>
+<td>Không có API ở đường dẫn này</td>
+</tr>
+<tr>
+<td>405</td>
+<td><code>METHOD_NOT_ALLOWED</code></td>
+<td>API có nhưng không nhận phương thức này; <code>detail</code> nêu phương thức được nhận</td>
+</tr>
+<tr>
+<td>415</td>
+<td><code>UNSUPPORTED_MEDIA_TYPE</code></td>
+<td>Body không phải <code>application/json</code></td>
 </tr>
 <tr>
 <td>409</td>
@@ -5135,7 +5150,7 @@ RETURNING last_value;</code></pre>
 </tr>
 <tr>
 <td>Quét mã</td>
-<td>Mã trùng giữa các chủ hàng được hiểu theo việc đang làm: nhận hàng và đóng gói lấy sản phẩm của chủ hàng trên chứng từ, soạn và bổ sung hàng lấy sản phẩm của tác vụ, phân loại lấy sản phẩm của chủ hàng có đơn trong đợt. Không phân biệt được thì báo <code>BARCODE_AMBIGUOUS</code> (409) kèm các mã chủ hàng; tra mã <code>/barcodes/resolve</code> nhận <code>ownerId</code></td>
+<td>Mã trùng giữa các chủ hàng được hiểu theo việc đang làm: nhận hàng và đóng gói lấy sản phẩm của chủ hàng trên chứng từ, soạn và bổ sung hàng lấy sản phẩm của tác vụ, phân loại lấy sản phẩm còn chờ chia trong đợt; khi hàng của hai chủ hàng cùng mã đều đang chờ chia (hàng giống hệt nhau), màn chia ô hỏi chủ hàng của món vừa quét (API nhận <code>ownerId</code>), còn lấy hàng ra khỏi ô thì theo chủ hàng của đơn ở ô đó. Không phân biệt được thì báo <code>BARCODE_AMBIGUOUS</code> (409) kèm các mã chủ hàng; tra mã <code>/barcodes/resolve</code> nhận <code>ownerId</code></td>
 </tr>
 <tr>
 <td>Thiết lập</td>
@@ -6050,6 +6065,11 @@ RETURNING last_value;</code></pre>
 <td>Chuyển kho (INV-04): bảng <code>transfer_orders</code>, <code>transfer_order_lines</code>; xác nhận sinh đơn xuất <code>TRANSFER</code>, giao sinh phiếu nhập <code>TRANSFER</code> theo lô thực xuất; trạng thái đang vận chuyển, hao hụt khi đóng phiếu nhập thiếu; hủy theo đơn xuất; phiếu nhập chuyển kho không hủy được; nhận hàng tự lấy lô khi phiếu nhập chỉ báo một lô. Tiền tố <code>CK</code> (mục 8.14, 8.21, 7.4.4, 9.2)</td>
 </tr>
 <tr>
+<td>0.42</td>
+<td>15/12/2026</td>
+<td>Kiểm thử lại toàn hệ thống với hai chủ hàng dùng chung SKU và mã vạch. Sửa: chia ô đợt BATCH gộp đơn hai chủ hàng báo <code>BARCODE_AMBIGUOUS</code> dù chỉ một bên còn hàng chờ chia; nay mã được hiểu theo hàng còn chờ chia, cả hai cùng chờ thì màn chia ô hỏi chủ hàng. Sai đường dẫn / phương thức / kiểu nội dung trả <code>404 ENDPOINT_NOT_FOUND</code> / <code>405 METHOD_NOT_ALLOWED</code> / <code>415 UNSUPPORTED_MEDIA_TYPE</code> thay vì 500 (mục 7.2, 8.32)</td>
+</tr>
+<tr>
 <td>0.41</td>
 <td>15/12/2026</td>
 <td>Cổng chủ hàng: tài khoản gắn với chủ hàng (<code>users.owner_id</code>), vai trò <code>CLIENT</code> với quyền <code>PORTAL_VIEW</code>, <code>PORTAL_ORDER</code>; API <code>/api/v1/portal</code> và màn hình <code>/portal</code>: tồn kho theo lô, gửi và hủy đơn xuất, báo hàng sắp nhập, báo cáo của chủ hàng; kho nhận thông báo khi chủ hàng gửi hoặc hủy đơn. Flyway V24 (mục 8.33)</td>
@@ -6774,7 +6794,7 @@ for(const x of T)for(const c of x.c){const d=fkOf(c);if(!d||d===x.n)continue;con
 const nFk=T.reduce((a,x)=>a+x.c.filter(c=>fkOf(c)).length,0);
 const esc=s=>String(s).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const aid=n=>'t-'+n.replace(/_/g,'-');
-document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.41</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>196</b>dòng endpoint</span>`;
+document.getElementById('stats').innerHTML=`<span>Phiên bản <b>0.42</b></span><span><b>48</b>chức năng</span><span><b>${T.length}</b>bảng</span><span><b>${nFk}</b>khóa ngoại</span><span><b>196</b>dòng endpoint</span>`;
 
 /* ---------- diagram ---------- */
 const CW=240,BW=190,BH=30,GAP=12,X0=20,Y0=58;const pos={};

@@ -41,7 +41,7 @@ public class SortService {
     }
 
     public record SlotView(Integer slot, Long orderId, String orderNo, OutboundOrderStatus status, BigDecimal ordered,
-                           BigDecimal picked, BigDecimal sorted, boolean picking, boolean complete) {
+                           BigDecimal picked, BigDecimal sorted, boolean picking, boolean complete, Long ownerId, String ownerCode) {
     }
 
     public record SortView(Long waveId, String waveNo, WaveStatus status, PickMethod pickMethod, BigDecimal toSort,
@@ -54,10 +54,13 @@ public class SortService {
     private final UomConversionService conversion;
     private final Messages messages;
     private final com.wms.system.service.AuditService audit;
+    private final com.wms.masterdata.service.OwnerService owners;
 
     public SortService(WaveService waves, OutboundOrderRepository orderRepo, OutboundOrderService orders,
-                       UomConversionService conversion, Messages messages, com.wms.system.service.AuditService audit) {
+                       UomConversionService conversion, Messages messages, com.wms.system.service.AuditService audit,
+                       com.wms.masterdata.service.OwnerService owners) {
         this.audit = audit;
+        this.owners = owners;
         this.waves = waves;
         this.orderRepo = orderRepo;
         this.orders = orders;
@@ -68,10 +71,21 @@ public class SortService {
     /**
      * One scan at the sort wall: the quantity (scanned unit, a case counts its factor) goes to the most urgent
      * order still waiting for that product; if it is more than that order needs, the rest spills to the next.
+     * A code that several owners use is read as the product still waiting to be sorted in this wave; when the goods of
+     * two owners wait (identical items), ownerId says whose item was scanned.
      */
-    public SortResult sort(Long waveId, PackScanRequest req) {
+    public SortResult sort(Long waveId, PackScanRequest req, Long ownerId) {
         Wave w = batchWave(waveId);
-        UomConversionService.ScanMatch m = conversion.resolveScan(req.barcode().trim(), waveOwners(w));
+        java.util.Set<Long> waiting = new java.util.HashSet<>();
+        for (OutboundOrder o : ordersOf(w)) {
+            if (o.getStatus() == OutboundOrderStatus.PICKING || o.getStatus() == OutboundOrderStatus.PICKED) {
+                orders.lines(o.getId()).stream().filter(l -> l.getPickedQty().compareTo(l.getSortedQty()) > 0)
+                        .forEach(l -> waiting.add(l.getProductId()));
+            }
+        }
+        java.util.function.Predicate<Product> inWave = waveOwners(w);
+        UomConversionService.ScanMatch m = conversion.resolveScan(req.barcode().trim(),
+                p -> (ownerId == null || ownerId.equals(p.getOwnerId())) && (waiting.isEmpty() ? inWave.test(p) : waiting.contains(p.getId())));
         Product product = m.scanned().product();
         BigDecimal units = req.qty() != null ? req.qty()
                 : m.gs1() != null && m.gs1().count() != null ? BigDecimal.valueOf(m.gs1().count()) : BigDecimal.ONE;
@@ -126,12 +140,14 @@ public class SortService {
      */
     public SortResult unsort(Long waveId, Long orderId, PackScanRequest req) {
         Wave w = batchWave(waveId);
-        UomConversionService.ScanMatch m = conversion.resolveScan(req.barcode().trim(), waveOwners(w));
+        OutboundOrder o = orders.lock(orderId);
+        // Goods in one order's slot are that order owner's
+        UomConversionService.ScanMatch m = conversion.resolveScan(req.barcode().trim(),
+                p -> java.util.Objects.equals(p.getOwnerId(), o.getOwnerId()));
         Product product = m.scanned().product();
         BigDecimal units = req.qty() != null ? req.qty()
                 : m.gs1() != null && m.gs1().count() != null ? BigDecimal.valueOf(m.gs1().count()) : BigDecimal.ONE;
         BigDecimal qty = conversion.toBase(units, m.scanned().factor());
-        OutboundOrder o = orders.lock(orderId);
         if (!w.getId().equals(o.getWaveId())) {
             throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.orderNotInWave", o.getOrderNo(), w.getWaveNo()));
         }
@@ -178,7 +194,8 @@ public class SortService {
                 sorted = sorted.add(l.getSortedQty());
             }
             slots.add(new SlotView(o.getSortSlot(), o.getId(), o.getOrderNo(), o.getStatus(), ordered, picked, sorted,
-                    o.getStatus() == OutboundOrderStatus.ALLOCATED || o.getStatus() == OutboundOrderStatus.PICKING, sorted(o)));
+                    o.getStatus() == OutboundOrderStatus.ALLOCATED || o.getStatus() == OutboundOrderStatus.PICKING, sorted(o),
+                    o.getOwnerId(), owners.code(o.getOwnerId())));
         }
         return new SortView(w.getId(), w.getWaveNo(), w.getStatus(), w.getPickMethod(), toSort(w), slots);
     }

@@ -194,6 +194,20 @@ class WarehouseFeaturesApiTest {
                 .andExpect(jsonPath("$.code").value("MALFORMED_REQUEST"));
     }
 
+    /** A wrong path, method or content type is the caller's mistake: 404 / 405 / 415, not a server error. */
+    @Test
+    void wrongPathMethodOrContentTypeIsNotA500() throws Exception {
+        call(get("/api/v1/no-such-api"), null).andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("ENDPOINT_NOT_FOUND"));
+        call(get("/api/v1/outbound-orders/1/packages"), null).andExpect(status().isMethodNotAllowed())
+                .andExpect(jsonPath("$.code").value("METHOD_NOT_ALLOWED"))
+                .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("POST")));
+        mvc.perform(post("/api/v1/products").header("Authorization", "Bearer " + admin)
+                        .contentType(org.springframework.http.MediaType.TEXT_PLAIN).content("x=1"))
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(jsonPath("$.code").value("UNSUPPORTED_MEDIA_TYPE"));
+    }
+
     // ---- helpers
 
     long topSuggestion(long productId) throws Exception {

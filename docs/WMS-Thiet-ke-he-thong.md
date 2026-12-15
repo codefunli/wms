@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Phiên bản** | 0.41 |
+| **Phiên bản** | 0.42 |
 | **Cập nhật** | 15/12/2026 |
 | **Công nghệ** | Backend Spring Boot 3 (Java 21) · Frontend Next.js 15 · PostgreSQL 15+ |
 | **Trạng thái** | Đang triển khai. Đã xong: thiết kế, khung dự án, dữ liệu gốc, InventoryService, nhập kho (API và giao diện web + PDA), phân loại ABC, in nhãn GS1-128, chống gửi trùng, xuất kho (phân bổ, đợt soạn, soạn hàng, đóng gói, giao hàng; giao diện web + PDA). Tiếp theo: tồn kho, kiểm kê và điều chỉnh |
@@ -1620,6 +1620,9 @@ API REST, tài liệu hóa bằng OpenAPI 3 (springdoc-openapi). Swagger UI tạ
 | 403 | `FORBIDDEN` / `WAREHOUSE_FORBIDDEN` | Thiếu quyền / không được thao tác ở kho này |
 | 404 | `NOT_FOUND` | Không có bản ghi |
 | 404 | `BARCODE_NOT_FOUND` | Mã quét không khớp sản phẩm hoặc vị trí nào |
+| 404 | `ENDPOINT_NOT_FOUND` | Không có API ở đường dẫn này |
+| 405 | `METHOD_NOT_ALLOWED` | API có nhưng không nhận phương thức này; `detail` nêu phương thức được nhận |
+| 415 | `UNSUPPORTED_MEDIA_TYPE` | Body không phải `application/json` |
 | 409 | `VERSION_CONFLICT` | Bản ghi đã bị người khác sửa |
 | 409 | `DUPLICATE_CODE` | Trùng mã (SKU, mã vị trí, số chứng từ…) |
 | 409 | `IN_USE` | Xóa bản ghi còn được dữ liệu khác tham chiếu; nên ngừng dùng (`isActive=false`) thay vì xóa |
@@ -3285,7 +3288,7 @@ flowchart LR
 | Chứng từ | Phiếu nhập, đơn xuất, phiếu trả, phiếu điều chỉnh, phiếu chuyển kho thuộc đúng một chủ hàng. Không gửi `ownerId` thì lấy theo sản phẩm trên dòng (hoặc chủ hàng duy nhất). Hàng hai chủ hàng trên một chứng từ, hay nhà cung cấp / khách hàng của chủ hàng khác, bị từ chối. Phiếu trả theo đơn xuất lấy chủ hàng của đơn |
 | Vị trí, đợt soạn, chuyến giao | Một vị trí được chứa hàng nhiều chủ hàng. Đợt soạn và chuyến giao được gộp đơn của nhiều chủ hàng |
 | Kiểm kê | Phiếu kiểm kê có thể lọc theo chủ hàng (chọn vị trí có hàng của chủ hàng đó) nhưng vẫn đếm cả vị trí. Chênh lệch được tách thành một phiếu điều chỉnh cho mỗi chủ hàng |
-| Quét mã | Mã trùng giữa các chủ hàng được hiểu theo việc đang làm: nhận hàng và đóng gói lấy sản phẩm của chủ hàng trên chứng từ, soạn và bổ sung hàng lấy sản phẩm của tác vụ, phân loại lấy sản phẩm của chủ hàng có đơn trong đợt. Không phân biệt được thì báo `BARCODE_AMBIGUOUS` (409) kèm các mã chủ hàng; tra mã `/barcodes/resolve` nhận `ownerId` |
+| Quét mã | Mã trùng giữa các chủ hàng được hiểu theo việc đang làm: nhận hàng và đóng gói lấy sản phẩm của chủ hàng trên chứng từ, soạn và bổ sung hàng lấy sản phẩm của tác vụ, phân loại lấy sản phẩm còn chờ chia trong đợt; khi hàng của hai chủ hàng cùng mã đều đang chờ chia (hàng giống hệt nhau), màn chia ô hỏi chủ hàng của món vừa quét (API nhận `ownerId`), còn lấy hàng ra khỏi ô thì theo chủ hàng của đơn ở ô đó. Không phân biệt được thì báo `BARCODE_AMBIGUOUS` (409) kèm các mã chủ hàng; tra mã `/barcodes/resolve` nhận `ownerId` |
 | Thiết lập | Thứ tự ưu tiên: chủ hàng > kho > chung. Đặt riêng được: dung sai nhập thừa, hạn dùng tối thiểu khi nhận, chiến lược xuất mặc định, hạn dùng còn lại tối thiểu khi xuất, cho đổi lô khi soạn, cho giao thiếu (mỗi đơn trong chuyến giao theo chủ hàng của đơn) |
 | Báo cáo | Xuất nhập tồn, ABC, sắp hết hạn, chậm luân chuyển, giao đúng hạn nhận `ownerId`; tiêu đề ghi chủ hàng. Độ chính xác kiểm kê và năng suất vẫn tính cho cả kho |
 | Chứng từ in | Khi kho có từ hai chủ hàng, nhãn vận chuyển và phiếu giao hàng ghi người gửi là "Tên chủ hàng · Tên kho" |
@@ -4951,6 +4954,7 @@ create index ix_audit_logs_created_at_desc on audit_logs (created_at desc);
 | 0.18 | 12/12/2026 | Dữ liệu gốc: màn hình danh mục và đơn vị tính, đối tác, kho và khu, vị trí (sinh hàng loạt, khóa, in nhãn), lô hàng (tạm giữ, sửa ngày); sản phẩm thêm kích thước, ảnh, tồn tối đa, đơn vị quy đổi trên cùng hộp sửa; barcode không trùng giữa sản phẩm và đơn vị quy đổi. Nhập sản phẩm và vị trí từ Excel có chạy thử và báo lỗi từng dòng (mục 8.20, 7.4.2, 9.2) |
 | 0.19 | 12/12/2026 | Bổ sung hàng (TSK-04): kiểm tra định kỳ, sau phát hành đợt / đơn, sau mỗi lần soạn từ vị trí cố định và bấm tay; tính cả hàng đang mang tới; làm tròn theo thùng; nguồn FEFO ở khu lưu trữ; giữ hàng nguồn khi sinh tác vụ, trả lại khi hủy; báo thiếu khi kho không đủ; màn hình mức tồn và PDA 4 bước. Khóa cấu hình `replenish.intervalMinutes`, `replenish.roundToCase` (mục 8.11, 8.12, 8.13, 7.4.6, 9.2) |
 | 0.20 | 12/12/2026 | Chuyển kho (INV-04): bảng `transfer_orders`, `transfer_order_lines`; xác nhận sinh đơn xuất `TRANSFER`, giao sinh phiếu nhập `TRANSFER` theo lô thực xuất; trạng thái đang vận chuyển, hao hụt khi đóng phiếu nhập thiếu; hủy theo đơn xuất; phiếu nhập chuyển kho không hủy được; nhận hàng tự lấy lô khi phiếu nhập chỉ báo một lô. Tiền tố `CK` (mục 8.14, 8.21, 7.4.4, 9.2) |
+| 0.42 | 15/12/2026 | Kiểm thử lại toàn hệ thống với hai chủ hàng dùng chung SKU và mã vạch. Sửa: chia ô đợt BATCH gộp đơn hai chủ hàng báo `BARCODE_AMBIGUOUS` dù chỉ một bên còn hàng chờ chia; nay mã được hiểu theo hàng còn chờ chia, cả hai cùng chờ thì màn chia ô hỏi chủ hàng. Sai đường dẫn / phương thức / kiểu nội dung trả `404 ENDPOINT_NOT_FOUND` / `405 METHOD_NOT_ALLOWED` / `415 UNSUPPORTED_MEDIA_TYPE` thay vì 500 (mục 7.2, 8.32) |
 | 0.41 | 15/12/2026 | Cổng chủ hàng: tài khoản gắn với chủ hàng (`users.owner_id`), vai trò `CLIENT` với quyền `PORTAL_VIEW`, `PORTAL_ORDER`; API `/api/v1/portal` và màn hình `/portal`: tồn kho theo lô, gửi và hủy đơn xuất, báo hàng sắp nhập, báo cáo của chủ hàng; kho nhận thông báo khi chủ hàng gửi hoặc hủy đơn. Flyway V24 (mục 8.33) |
 | 0.40 | 14/12/2026 | Nhiều chủ hàng trong một kho (3PL): bảng `owners`; SKU, mã vạch, mã đối tác riêng theo chủ hàng; mỗi chứng từ thuộc một chủ hàng; quét mã trùng theo việc đang làm (lỗi `BARCODE_AMBIGUOUS`); kiểm kê tách điều chỉnh theo chủ hàng; thiết lập, báo cáo, khách API, chứng từ in theo chủ hàng; ô chọn chủ hàng trên thanh tiêu đề. Flyway V23 (mục 8.32) |
 | 0.39 | 13/12/2026 | Đóng gói và triển khai: Dockerfile cho backend và web, `deploy/docker-compose.yml` dựng PostgreSQL, Redis, 2 backend, web và nginx làm load balancer (WebSocket, `X-Forwarded-For`), một lệnh chạy cả hệ thống (mục 8.31) |
