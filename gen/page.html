@@ -604,6 +604,7 @@ tokens_revoked_at|timestamptz||Token cấp trước thời điểm này bị t�
 pin_hash|varchar(255)||BCrypt của mã PIN mở khóa PDA (4–6 số); trống là chưa đặt PIN, PDA để lâu sẽ tự đăng xuất
 pin_set_at|timestamptz||
 is_service|boolean|NN|Tài khoản dịch vụ của một API client: không đăng nhập được, không hiện trong quản trị người dùng|default false
+owner_id|bigint|FK:owners|Tài khoản chủ hàng (mục 8.33): chỉ dùng cổng chủ hàng, chỉ thấy dữ liệu của chủ hàng này; NULL là nhân viên kho
 version|bigint|NN|@Version (optimistic lock)|default 0`);
 t('api_clients','sys','Hệ thống bên ngoài (ERP, sàn TMĐT, đơn vị vận chuyển) gọi API tích hợp bằng API key. Mỗi client có một tài khoản dịch vụ trong users; kho được phép lấy từ user_warehouses của tài khoản đó.',`
 code|varchar(30)|NN UQ|Mã client, ví dụ ERP, SHOPEE

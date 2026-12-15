@@ -3,6 +3,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useFormatter, useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
+import { OwnerLookup, useOwnerCode } from "@/components/owner-select";
 import { StatusBadge } from "@/components/status-badge";
 import { Button, Card, ErrorText, Field, Modal, Pager, Td, Th, inputClass } from "@/components/ui";
 import { api, errorText, type PageResponse } from "@/lib/api";
@@ -13,7 +14,7 @@ import type { RoleView, TemporaryPassword, UserView } from "@/lib/types";
 // Filter fields keep their own width instead of the form-field full width
 const inlineInput = inputClass.replace("w-full ", "");
 
-type Form = { username: string; fullName: string; email: string; phone: string; locale: "vi" | "en"; roleIds: number[]; warehouseIds: number[] };
+type Form = { username: string; fullName: string; email: string; phone: string; locale: "vi" | "en"; roleIds: number[]; warehouseIds: number[]; ownerId: number | null };
 type Confirm = { kind: "lock" | "reset"; user: UserView };
 
 /** User administration (SYS-01, SYS-02): list, create, edit roles and warehouses, lock, unlock, reset password. */
@@ -21,6 +22,7 @@ export default function UsersPage() {
   const t = useTranslations("system");
   const tc = useTranslations("common");
   const format = useFormatter();
+  const ownerCode = useOwnerCode();
   const qc = useQueryClient();
   const enumLabel = useEnumLabel();
   const [q, setQ] = useState("");
@@ -85,7 +87,10 @@ export default function UsersPage() {
                   <div>{u.fullName}</div>
                   {u.email && <div className="text-xs text-slate-500">{u.email}</div>}
                 </Td>
-                <Td>{u.roles.map((r) => r.name).join(", ") || "—"}</Td>
+                <Td>
+                  {u.roles.map((r) => r.name).join(", ") || "—"}
+                  {u.ownerId != null && <span className="ml-2 rounded bg-sky-50 px-1.5 py-0.5 font-mono text-xs text-sky-700">{ownerCode(u.ownerId)}</span>}
+                </Td>
                 <Td>{u.allWarehouses ? <span className="text-slate-500">{t("allWarehouses")}</span> : u.warehouses.map((w) => w.code).join(", ") || "—"}</Td>
                 <Td className="whitespace-nowrap">{u.lastLoginAt ? format.dateTime(new Date(u.lastLoginAt), { dateStyle: "short", timeStyle: "short" }) : <span className="text-slate-400">{t("never")}</span>}</Td>
                 <Td>
@@ -142,6 +147,7 @@ function UserDialog({ user, roles, onClose, onSaved }: {
   const [f, setF] = useState<Form>(() => ({
     username: user?.username ?? "", fullName: user?.fullName ?? "", email: user?.email ?? "", phone: user?.phone ?? "",
     locale: user?.locale ?? "vi", roleIds: user?.roles.map((r) => r.id) ?? [], warehouseIds: user?.warehouses.map((w) => w.id) ?? [],
+    ownerId: user?.ownerId ?? null,
   }));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -183,7 +189,11 @@ function UserDialog({ user, roles, onClose, onSaved }: {
               <option value="en">English</option>
             </select>
           </Field>
+          <Field label={t("clientOwner")}>
+            <OwnerLookup value={f.ownerId} onChange={(ownerId) => setF({ ...f, ownerId })} emptyLabel={t("staff")} />
+          </Field>
         </div>
+        <p className="text-xs text-slate-500">{t("clientOwnerHint")}</p>
         <fieldset>
           <legend className="mb-1 text-sm font-medium text-slate-700">{t("roles")}</legend>
           <div className="grid gap-1 sm:grid-cols-2">

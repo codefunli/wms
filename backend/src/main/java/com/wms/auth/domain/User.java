@@ -76,6 +76,18 @@ public class User extends BaseEntity {
     @Column(name = "warehouse_id")
     private Set<Long> warehouseIds = new HashSet<>();
 
+    /** Set for a client user: signs in to the client portal and sees only this owner's data (design doc 8.33). */
+    @Column(name = "owner_id")
+    private Long ownerId;
+
+    public Long getOwnerId() {
+        return ownerId;
+    }
+
+    public void setOwnerId(Long ownerId) {
+        this.ownerId = ownerId;
+    }
+
     public String getUsername() {
         return username;
     }

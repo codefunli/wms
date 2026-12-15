@@ -6,6 +6,7 @@ import com.wms.auth.domain.UserStatus;
 import com.wms.auth.repository.UserRepository;
 import com.wms.auth.web.AuthDtos.LoginResponse;
 import com.wms.auth.web.AuthDtos.MeResponse;
+import com.wms.auth.web.AuthDtos.OwnerRef;
 import com.wms.auth.web.AuthDtos.WarehouseRef;
 import com.wms.common.error.ApiException;
 import com.wms.common.error.ErrorCode;
@@ -31,6 +32,9 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Service
 public class AuthService {
+
+    /** Permissions of the client portal (PORTAL_VIEW, PORTAL_ORDER): held only by client users. */
+    public static final String PORTAL_PREFIX = "PORTAL_";
 
     private final UserRepository users;
     private final WarehouseRepository warehouses;
@@ -261,7 +265,7 @@ public class AuthService {
     private LoginResponse issue(User user) {
         MeResponse me = toMe(user);
         String token = jwt.issue(user.getId(), user.getUsername(), Set.copyOf(me.permissions()),
-                Set.copyOf(user.getWarehouseIds()), me.roles().contains("ADMIN"));
+                Set.copyOf(user.getWarehouseIds()), me.owner() == null && me.roles().contains("ADMIN"), user.getOwnerId());
         return new LoginResponse(token, jwt.ttlSeconds(), me);
     }
 
@@ -273,13 +277,26 @@ public class AuthService {
         Set<String> roles = user.getRoles().stream().map(r -> r.getCode()).collect(Collectors.toCollection(TreeSet::new));
         Set<String> perms = user.getRoles().stream().flatMap(r -> r.getPermissions().stream())
                 .map(Permission::getCode).collect(Collectors.toCollection(TreeSet::new));
+        OwnerRef owner = null;
+        if (user.getOwnerId() != null) {
+            var o = jdbc.queryForMap("select code, name, is_active from owners where id = ?", user.getOwnerId());
+            if (!Boolean.TRUE.equals(o.get("is_active"))) {
+                // The warehouse no longer serves this client: its people cannot sign in
+                throw new ApiException(ErrorCode.UNAUTHORIZED);
+            }
+            owner = new OwnerRef(user.getOwnerId(), (String) o.get("code"), (String) o.get("name"));
+        }
+        // A client user holds portal rights only, warehouse staff never hold them, whatever their roles say: the
+        // portal API serves only the signed-in client's owner, and staff APIs are closed to client users
+        boolean client = owner != null;
+        perms.removeIf(p -> p.startsWith(PORTAL_PREFIX) != client);
         // ADMIN sees every warehouse; other users only the ones assigned in user_warehouses
-        var whs = roles.contains("ADMIN") ? warehouses.findAll() : warehouses.findAllById(user.getWarehouseIds());
+        var whs = !client && roles.contains("ADMIN") ? warehouses.findAll() : warehouses.findAllById(user.getWarehouseIds());
         return new MeResponse(user.getId(), user.getUsername(), user.getFullName(), user.getLocale(),
                 roles.stream().toList(), perms.stream().toList(),
                 whs.stream().map(w -> new WarehouseRef(w.getId(), w.getCode(), w.getName())).toList(),
                 user.isMustChangePassword(),
                 jdbc.queryForObject("select pin_hash is not null from users where id = ?", Boolean.class, user.getId()),
-                settings.number(SettingsService.AUTH_PDA_LOCK_MINUTES, null, BigDecimal.TEN).intValue());
+                settings.number(SettingsService.AUTH_PDA_LOCK_MINUTES, null, BigDecimal.TEN).intValue(), owner);
     }
 }

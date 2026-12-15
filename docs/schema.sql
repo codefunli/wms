@@ -211,6 +211,7 @@ create table users (
   pin_hash varchar(255),
   pin_set_at timestamptz,
   is_service boolean not null default false,
+  owner_id bigint references owners(id),
   version bigint not null default 0,
   created_at timestamptz not null default now(),
   created_by bigint,

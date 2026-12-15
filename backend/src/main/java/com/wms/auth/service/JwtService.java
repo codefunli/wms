@@ -35,9 +35,15 @@ public class JwtService {
         this.guard = guard;
     }
 
-    public String issue(Long userId, String username, Set<String> permissions, Set<Long> warehouseIds, boolean allWarehouses) {
+    /** ownerId: the owner of a client user, null for warehouse staff. */
+    public String issue(Long userId, String username, Set<String> permissions, Set<Long> warehouseIds, boolean allWarehouses,
+                        Long ownerId) {
         Instant now = Instant.now();
-        return Jwts.builder()
+        var builder = Jwts.builder();
+        if (ownerId != null) {
+            builder.claim("owner", ownerId);
+        }
+        return builder
                 .subject(String.valueOf(userId))
                 .claim("username", username)
                 .claim("permissions", List.copyOf(permissions))
@@ -73,9 +79,11 @@ public class JwtService {
             if (guard != null && !guard.accepts(userId, issued)) {
                 return Optional.empty();
             }
+            Number owner = claims.get("owner", Number.class);
             return Optional.of(new AuthenticatedUser(Long.valueOf(claims.getSubject()),
                     claims.get("username", String.class), new HashSet<>(perms == null ? List.of() : perms),
-                    warehouseIds, Boolean.TRUE.equals(claims.get("allWarehouses", Boolean.class))));
+                    warehouseIds, Boolean.TRUE.equals(claims.get("allWarehouses", Boolean.class)),
+                    owner == null ? null : owner.longValue()));
         } catch (JwtException | IllegalArgumentException e) {
             return Optional.empty();
         }

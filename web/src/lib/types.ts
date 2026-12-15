@@ -274,6 +274,8 @@ export type UserView = {
   id: number; username: string; fullName: string; email?: string; phone?: string; status: "ACTIVE" | "LOCKED";
   locale: "vi" | "en"; lastLoginAt?: string; failedLoginCount: number; mustChangePassword: boolean; passwordChangedAt?: string;
   roles: RoleRef[]; allWarehouses: boolean; warehouses: { id: number; code: string; name: string }[]; createdAt: string; version: number;
+  /** Set for a client portal account. */
+  ownerId?: number | null;
 };
 export type TemporaryPassword = { user: UserView; temporaryPassword: string };
 export type RoleView = { id: number; code: string; name: string; description?: string; system: boolean; userCount: number; permissions: string[]; version: number };

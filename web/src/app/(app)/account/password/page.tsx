@@ -4,7 +4,7 @@ import { useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 import { Button, Card, ErrorText, Field, inputClass } from "@/components/ui";
 import { api, errorText } from "@/lib/api";
-import { getUser, saveSession, type Me } from "@/lib/session";
+import { getUser, homeOf, saveSession, type Me } from "@/lib/session";
 
 /** Own password (SYS-01); also the forced step after logging in with a temporary password. */
 export default function ChangePasswordPage() {
@@ -34,7 +34,7 @@ export default function ChangePasswordPage() {
       setF({ current: "", next: "", repeat: "" });
       setDone(true);
       // Full reload: the app shell still holds the user with the temporary-password flag
-      if (me?.mustChangePassword) window.location.href = "/dashboard";
+      if (me?.mustChangePassword) window.location.href = homeOf(res.user);
     } catch (err) {
       setError(errorText(err, tc("error")));
     } finally {

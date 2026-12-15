@@ -21,7 +21,7 @@ public final class UserDtos {
     public record UserView(Long id, String username, String fullName, String email, String phone, String status,
                            String locale, Instant lastLoginAt, int failedLoginCount, boolean mustChangePassword,
                            Instant passwordChangedAt, List<RoleRef> roles, boolean allWarehouses,
-                           List<WarehouseRef> warehouses, Instant createdAt, long version) {
+                           List<WarehouseRef> warehouses, Instant createdAt, long version, Long ownerId) {
     }
 
     /** Create and edit form; username is only read on create. */
@@ -33,7 +33,9 @@ public final class UserDtos {
             @NotBlank @Pattern(regexp = "vi|en") String locale,
             @NotNull List<Long> roleIds,
             @NotNull List<Long> warehouseIds,
-            Long version) {
+            Long version,
+            /* Owner of a client user (client portal); null for warehouse staff. */
+            Long ownerId) {
     }
 
     /** Answer of create and reset-password: the one-time password is shown once and never stored in plain text. */

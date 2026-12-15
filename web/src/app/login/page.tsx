@@ -6,7 +6,7 @@ import { useState } from "react";
 import { LanguageSwitcher } from "@/components/language-switcher";
 import { setLocaleCookie } from "@/i18n/actions";
 import { api, ApiError } from "@/lib/api";
-import { saveSession, type Me } from "@/lib/session";
+import { homeOf, saveSession, type Me } from "@/lib/session";
 
 function isHandheld() {
   return window.matchMedia("(max-width: 767px)").matches || new URLSearchParams(window.location.search).has("pda");
@@ -32,7 +32,7 @@ export default function LoginPage() {
       saveSession(res.accessToken, res.user);
       // The language saved on the account wins over the browser's
       await setLocaleCookie(res.user.locale);
-      router.replace(res.user.mustChangePassword ? "/account/password" : "/dashboard");
+      router.replace(res.user.mustChangePassword ? (res.user.owner ? "/portal/password" : "/account/password") : homeOf(res.user));
       router.refresh();
     } catch (err) {
       setError(err instanceof ApiError ? (err.problem.detail ?? err.problem.code) : String(err));

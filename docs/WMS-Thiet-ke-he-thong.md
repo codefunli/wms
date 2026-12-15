@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Phiên bản** | 0.40 |
-| **Cập nhật** | 14/12/2026 |
+| **Phiên bản** | 0.41 |
+| **Cập nhật** | 15/12/2026 |
 | **Công nghệ** | Backend Spring Boot 3 (Java 21) · Frontend Next.js 15 · PostgreSQL 15+ |
 | **Trạng thái** | Đang triển khai. Đã xong: thiết kế, khung dự án, dữ liệu gốc, InventoryService, nhập kho (API và giao diện web + PDA), phân loại ABC, in nhãn GS1-128, chống gửi trùng, xuất kho (phân bổ, đợt soạn, soạn hàng, đóng gói, giao hàng; giao diện web + PDA). Tiếp theo: tồn kho, kiểm kê và điều chỉnh |
 
@@ -1348,6 +1348,7 @@ Tài khoản người dùng.
 | `pin_hash` | varchar(255) |  | BCrypt của mã PIN mở khóa PDA (4–6 số); trống là chưa đặt PIN, PDA để lâu sẽ tự đăng xuất |
 | `pin_set_at` | timestamptz |  |  |
 | `is_service` | boolean | NOT NULL; `default false` | Tài khoản dịch vụ của một API client: không đăng nhập được, không hiện trong quản trị người dùng |
+| `owner_id` | bigint | FK → `owners` | Tài khoản chủ hàng (mục 8.33): chỉ dùng cổng chủ hàng, chỉ thấy dữ liệu của chủ hàng này; NULL là nhân viên kho |
 | `version` | bigint | NOT NULL; `default 0` | @Version (optimistic lock) |
 
 #### `api_clients`
@@ -3298,6 +3299,38 @@ flowchart LR
 **Chuyển dữ liệu cũ (V23):** tạo chủ hàng `DEFAULT` và gán cho mọi sản phẩm, nhà cung cấp, khách hàng và chứng từ đã có; ràng buộc duy nhất của SKU, mã vạch, mã đối tác, thiết lập đổi sang theo chủ hàng.
 
 **Đã thử:** test tự động cho hai chủ hàng cùng SKU và mã vạch, chứng từ trộn chủ hàng, đối tác của chủ hàng khác, nhận hàng quét mã trùng, tra mã không rõ chủ hàng, thiết lập riêng (nhập thừa 10 % qua với chủ hàng cho 20 %, bị chặn với chủ hàng theo mức kho 5 %), khách API gắn chủ hàng, tách phiếu điều chỉnh khi kiểm kê vị trí chung. Trên dữ liệu dev: migration giữ nguyên dữ liệu cũ dưới chủ hàng `DEFAULT`; tạo chủ hàng thứ hai và sản phẩm trùng SKU, mã vạch qua giao diện; lọc theo chủ hàng trên thanh tiêu đề.
+
+### 8.33. Cổng chủ hàng
+
+Từ bản 0.41, người của chủ hàng (khách thuê kho) tự đăng nhập để xem tồn kho, theo dõi đơn, gửi đơn xuất và báo hàng sắp nhập, không cần gọi điện hay gửi email cho kho. Cổng dùng chung trang đăng nhập với nhân viên kho; sau khi đăng nhập, tài khoản chủ hàng vào thẳng `/portal`, nhân viên kho vào màn hình vận hành.
+
+```mermaid
+flowchart LR
+  C["Client user<br/>users.owner_id"] -->|"PORTAL_VIEW, PORTAL_ORDER"| P["/api/v1/portal"]
+  P -->|"owner and warehouses<br/>from the token"| D[("stock, orders,<br/>reports of one owner")]
+  P -->|"create + confirm"| O["outbound / inbound order<br/>CONFIRMED"]
+  O -->|"notification"| S["Warehouse staff<br/>OUTBOUND_ALLOCATE / INBOUND_RECEIVE"]
+```
+
+| Quy tắc | Cách làm |
+|---|---|
+| Tài khoản | Người dùng có `owner_id` là tài khoản chủ hàng. Quản trị tạo ở Hệ thống → Người dùng: chọn chủ hàng, vai trò **Chủ hàng** (`CLIENT`) và kho được dùng. Tài khoản chủ hàng chỉ được có vai trò gồm toàn quyền cổng (`PORTAL_*`); quyền cổng chỉ dành cho tài khoản chủ hàng. Đổi chủ hàng, vai trò hay kho thì phiên đăng nhập cũ bị thu hồi |
+| Quyền | `PORTAL_VIEW`: xem tồn kho, đơn, báo cáo. `PORTAL_ORDER`: gửi và hủy đơn. Khi cấp token, tài khoản chủ hàng chỉ giữ quyền `PORTAL_*`, nhân viên kho không bao giờ có quyền `PORTAL_*`, dù vai trò ghi gì: mọi API vận hành kho đóng với chủ hàng, API cổng đóng với nhân viên |
+| Phạm vi dữ liệu | Chủ hàng và kho lấy từ token, không từ yêu cầu. Chứng từ, sản phẩm của chủ hàng khác hoặc ở kho không được gán trả về 404 (không lộ là có tồn tại) |
+| Chủ hàng ngừng hoạt động | Người của chủ hàng đó không đăng nhập được nữa |
+| Gửi đơn xuất | Chọn khách hàng (của chủ hàng) hoặc chỉ ghi người nhận, đơn vị vận chuyển (dùng chung), ngày cần giao, dòng hàng theo SKU và đơn vị quy đổi. Đơn vào kho ở trạng thái `CONFIRMED`, loại `SALES`; người có quyền `OUTBOUND_ALLOCATE` ở kho đó nhận thông báo `CLIENT_OUTBOUND` |
+| Báo hàng sắp nhập | Nhà cung cấp, ngày dự kiến, dòng hàng (có thể ghi lô, hạn dùng). Phiếu nhập `PURCHASE` ở trạng thái `CONFIRMED`; người có quyền `INBOUND_RECEIVE` nhận thông báo `CLIENT_INBOUND` |
+| Hủy | Đơn xuất hủy được khi kho chưa phân bổ (`DRAFT`, `CONFIRMED`); phiếu nhập hủy được khi chưa nhận hàng. Kho nhận thông báo `CLIENT_CANCELLED` |
+| Tồn kho | Mỗi sản phẩm một dòng: tồn thực tế, đã giữ cho đơn, có thể xuất (trạng thái `AVAILABLE` trừ phần đã giữ), tạm giữ / hỏng; mở xem theo lô và hạn dùng (hết hạn sớm trước). Không hiện vị trí trong kho |
+| Báo cáo | Xuất nhập tồn, sắp hết hạn, chậm luân chuyển, giao đúng hạn, luôn lọc theo chủ hàng của tài khoản; xem trên màn hình hoặc tải Excel, PDF |
+
+**API** (`/api/v1/portal`): `GET summary`, `GET stock`, `GET stock/{productId}/lots`, `GET products`, `GET partners?type=`, `GET/POST outbound-orders`, `GET outbound-orders/{id}`, `POST outbound-orders/{id}/cancel`, `GET/POST inbound-orders`, `GET inbound-orders/{id}`, `POST inbound-orders/{id}/cancel`, `GET reports`, `GET reports/{code}` (`format=json|xlsx|pdf`). Mọi yêu cầu đọc cần `warehouseId` của một kho được gán. `GET /auth/me` có thêm `owner` (mã, tên) với tài khoản chủ hàng.
+
+**Giao diện** (`/portal`): thanh trên cùng ghi mã và tên chủ hàng, kho (chọn được khi có nhiều kho), ngôn ngữ, đổi mật khẩu; các trang Tổng quan (số mã đang có tồn, lô hết hạn trong 30 ngày, đơn đang xử lý, hàng sắp nhập, số đơn theo trạng thái), Tồn kho, Đơn xuất, Thông báo nhập, Báo cáo. Lần đăng nhập đầu phải đổi mật khẩu tạm như nhân viên kho.
+
+**Chuyển dữ liệu (V24):** cột `users.owner_id`, quyền `PORTAL_VIEW`, `PORTAL_ORDER`, vai trò `CLIENT`.
+
+**Đã thử:** test tự động cho tài khoản chủ hàng (vai trò sai bị từ chối, token chỉ có quyền cổng, API kho trả 403, API cổng trả 403 với nhân viên), tồn kho chỉ của chủ hàng mình, sản phẩm và chứng từ của chủ hàng khác trả 404, kho không được gán trả 403, gửi đơn xuất vào kho ở trạng thái đã xác nhận kèm thông báo, hàng của chủ hàng khác trên đơn bị từ chối, hủy đơn trước và sau khi phân bổ, gửi và hủy báo hàng sắp nhập, báo cáo được phép và không được phép, tải PDF, chủ hàng ngừng hoạt động không đăng nhập được.
 ---
 
 ## 9. Thiết kế giao diện
@@ -3741,6 +3774,7 @@ erDiagram
   reservations ||--o{ tasks : "reservation_id"
   lpns ||--o{ tasks : "lpn_id"
   users ||--o{ tasks : "assigned_to"
+  owners ||--o{ users : "owner_id"
   users ||--o{ api_clients : "user_id"
   owners ||--o{ api_clients : "owner_id"
   api_clients ||--o{ webhooks : "client_id"
@@ -3981,6 +4015,7 @@ create table users (
   pin_hash varchar(255),
   pin_set_at timestamptz,
   is_service boolean not null default false,
+  owner_id bigint references owners(id),
   version bigint not null default 0,
   created_at timestamptz not null default now(),
   created_by bigint,
@@ -4916,6 +4951,7 @@ create index ix_audit_logs_created_at_desc on audit_logs (created_at desc);
 | 0.18 | 12/12/2026 | Dữ liệu gốc: màn hình danh mục và đơn vị tính, đối tác, kho và khu, vị trí (sinh hàng loạt, khóa, in nhãn), lô hàng (tạm giữ, sửa ngày); sản phẩm thêm kích thước, ảnh, tồn tối đa, đơn vị quy đổi trên cùng hộp sửa; barcode không trùng giữa sản phẩm và đơn vị quy đổi. Nhập sản phẩm và vị trí từ Excel có chạy thử và báo lỗi từng dòng (mục 8.20, 7.4.2, 9.2) |
 | 0.19 | 12/12/2026 | Bổ sung hàng (TSK-04): kiểm tra định kỳ, sau phát hành đợt / đơn, sau mỗi lần soạn từ vị trí cố định và bấm tay; tính cả hàng đang mang tới; làm tròn theo thùng; nguồn FEFO ở khu lưu trữ; giữ hàng nguồn khi sinh tác vụ, trả lại khi hủy; báo thiếu khi kho không đủ; màn hình mức tồn và PDA 4 bước. Khóa cấu hình `replenish.intervalMinutes`, `replenish.roundToCase` (mục 8.11, 8.12, 8.13, 7.4.6, 9.2) |
 | 0.20 | 12/12/2026 | Chuyển kho (INV-04): bảng `transfer_orders`, `transfer_order_lines`; xác nhận sinh đơn xuất `TRANSFER`, giao sinh phiếu nhập `TRANSFER` theo lô thực xuất; trạng thái đang vận chuyển, hao hụt khi đóng phiếu nhập thiếu; hủy theo đơn xuất; phiếu nhập chuyển kho không hủy được; nhận hàng tự lấy lô khi phiếu nhập chỉ báo một lô. Tiền tố `CK` (mục 8.14, 8.21, 7.4.4, 9.2) |
+| 0.41 | 15/12/2026 | Cổng chủ hàng: tài khoản gắn với chủ hàng (`users.owner_id`), vai trò `CLIENT` với quyền `PORTAL_VIEW`, `PORTAL_ORDER`; API `/api/v1/portal` và màn hình `/portal`: tồn kho theo lô, gửi và hủy đơn xuất, báo hàng sắp nhập, báo cáo của chủ hàng; kho nhận thông báo khi chủ hàng gửi hoặc hủy đơn. Flyway V24 (mục 8.33) |
 | 0.40 | 14/12/2026 | Nhiều chủ hàng trong một kho (3PL): bảng `owners`; SKU, mã vạch, mã đối tác riêng theo chủ hàng; mỗi chứng từ thuộc một chủ hàng; quét mã trùng theo việc đang làm (lỗi `BARCODE_AMBIGUOUS`); kiểm kê tách điều chỉnh theo chủ hàng; thiết lập, báo cáo, khách API, chứng từ in theo chủ hàng; ô chọn chủ hàng trên thanh tiêu đề. Flyway V23 (mục 8.32) |
 | 0.39 | 13/12/2026 | Đóng gói và triển khai: Dockerfile cho backend và web, `deploy/docker-compose.yml` dựng PostgreSQL, Redis, 2 backend, web và nginx làm load balancer (WebSocket, `X-Forwarded-For`), một lệnh chạy cả hệ thống (mục 8.31) |
 | 0.38 | 13/12/2026 | Kiểm thử lại toàn bộ (test tự động, luồng nghiệp vụ trên hệ thống thật, mọi màn hình). Sửa lỗi: hoàn tất phiếu kiểm kê từng nhả cả hàng `HOLD` do người dùng đặt tay; nay chỉ nhả phần do báo thiếu giữ (mục 8.7). Màn hình PDA soạn, cất, bổ sung hàng: tác vụ bị hủy (đơn hủy khi đang làm) hiện thông báo "Tác vụ đã bị hủy" thay vì vẫn cho quét, cập nhật ngay qua realtime |

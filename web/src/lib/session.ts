@@ -15,7 +15,14 @@ export type Me = {
   hasPin?: boolean;
   /** Minutes of inactivity before the PDA locks; 0: never. */
   pdaLockMinutes?: number;
+  /** Set for a client user, who works in the client portal (design doc 8.33). */
+  owner?: { id: number; code: string; name: string } | null;
 };
+
+/** First page after signing in: the client portal for a client user, the dashboard for warehouse staff. */
+export function homeOf(user: Pick<Me, "owner">): string {
+  return user.owner ? "/portal" : "/dashboard";
+}
 
 const USER = "wms.user";
 let accessToken: string | null = null;

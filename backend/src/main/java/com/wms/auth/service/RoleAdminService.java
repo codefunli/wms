@@ -32,7 +32,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class RoleAdminService {
 
     /** Display order of permission modules. */
-    private static final List<String> MODULES = List.of("masterdata", "inbound", "outbound", "inventory", "task", "report", "system");
+    private static final List<String> MODULES = List.of("masterdata", "inbound", "outbound", "inventory", "task", "report", "system", "portal");
 
     private final RoleRepository roles;
     private final PermissionRepository permissions;

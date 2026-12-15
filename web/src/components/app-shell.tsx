@@ -75,7 +75,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     .sort((x, y) => y.length - x.length)[0];
 
   useEffect(() => {
-    ensureSession().then((u) => (u ? setUser(u) : router.replace(isLocked() ? "/pda" : "/login")));
+    ensureSession().then((u) => {
+      // A client user works in the client portal only
+      if (u?.owner) router.replace("/portal");
+      else if (u) setUser(u);
+      else router.replace(isLocked() ? "/pda" : "/login");
+    });
   }, [router]);
 
   // A temporary password must be replaced before anything else

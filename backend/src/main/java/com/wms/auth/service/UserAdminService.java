@@ -115,6 +115,8 @@ public class UserAdminService {
         fill(u, f);
         u.getRoles().addAll(grantable(f.roleIds()));
         u.getWarehouseIds().addAll(assignable(f.warehouseIds(), Set.of()));
+        u.setOwnerId(f.ownerId());
+        checkClient(u);
         String temp = policy.temporary();
         u.setPasswordHash(encoder.encode(temp));
         u.setMustChangePassword(true);
@@ -133,6 +135,7 @@ public class UserAdminService {
         Map<String, Object> before = snapshot(u);
         Set<Long> oldRoles = u.getRoles().stream().map(Role::getId).collect(Collectors.toSet());
         Set<Long> oldWhs = Set.copyOf(u.getWarehouseIds());
+        Long oldOwner = u.getOwnerId();
         fill(u, f);
 
         Set<Long> newRoleIds = new HashSet<>(f.roleIds());
@@ -157,7 +160,9 @@ public class UserAdminService {
             u.getWarehouseIds().clear();
             u.getWarehouseIds().addAll(newWhs);
         }
-        if (!newRoleIds.equals(oldRoles) || !newWhs.equals(oldWhs)) {
+        u.setOwnerId(f.ownerId());
+        checkClient(u);
+        if (!newRoleIds.equals(oldRoles) || !newWhs.equals(oldWhs) || !Objects.equals(oldOwner, u.getOwnerId())) {
             revoke(u);
         }
         users.flush();
@@ -236,6 +241,8 @@ public class UserAdminService {
         }
         for (Role r : found) {
             Set<String> perms = r.getPermissions().stream().map(Permission::getCode).collect(Collectors.toSet());
+            // Portal rights only reach the data of the user's own owner: any user manager may hand them out
+            perms.removeIf(p -> p.startsWith(AuthService.PORTAL_PREFIX));
             if (ADMIN.equals(r.getCode()) || !me.permissions().containsAll(perms)) {
                 throw new ApiException(ErrorCode.FORBIDDEN);
             }
@@ -255,6 +262,32 @@ public class UserAdminService {
         Set<Long> all = new HashSet<>(kept);
         all.addAll(added);
         return all;
+    }
+
+    /**
+     * A client user (bound to an owner) holds only roles made of portal rights, and portal rights belong to client
+     * users only: one account never mixes warehouse work with a client's view.
+     */
+    private void checkClient(User u) {
+        Set<String> perms = u.getRoles().stream().flatMap(r -> r.getPermissions().stream()).map(Permission::getCode)
+                .collect(Collectors.toSet());
+        if (u.getOwnerId() == null) {
+            if (perms.stream().anyMatch(p -> p.startsWith(AuthService.PORTAL_PREFIX))) {
+                throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.clientNeedsOwner"));
+            }
+            return;
+        }
+        String[] owner = jdbc.query("select code, is_active from owners where id = ?",
+                rs -> rs.next() ? new String[] {rs.getString(1), String.valueOf(rs.getBoolean(2))} : null, u.getOwnerId());
+        if (owner == null) {
+            throw ApiException.notFound("owner", u.getOwnerId());
+        }
+        if (!Boolean.parseBoolean(owner[1])) {
+            throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.ownerInactive", owner[0]));
+        }
+        if (u.getRoles().isEmpty() || !perms.stream().allMatch(p -> p.startsWith(AuthService.PORTAL_PREFIX))) {
+            throw new ApiException(ErrorCode.INVALID_STATE, messages.get("state.clientRolesOnly"));
+        }
     }
 
     /** A user may only be managed by someone who could hand out all of that user's roles. */
@@ -318,7 +351,7 @@ public class UserAdminService {
                 .sorted(Comparator.comparing(Warehouse::getCode)).map(w -> new WarehouseRef(w.getId(), w.getCode(), w.getName())).toList();
         return new UserView(u.getId(), u.getUsername(), u.getFullName(), u.getEmail(), u.getPhone(), u.getStatus().name(),
                 u.getLocale(), u.getLastLoginAt(), u.getFailedLoginCount(), u.isMustChangePassword(), u.getPasswordChangedAt(),
-                rs, isAdmin(u), ws, u.getCreatedAt(), u.getVersion());
+                rs, isAdmin(u), ws, u.getCreatedAt(), u.getVersion(), u.getOwnerId());
     }
 
     /** What the audit log keeps of a user: never the password hash. */
@@ -332,6 +365,7 @@ public class UserAdminService {
         m.put("status", u.getStatus().name());
         m.put("roles", u.getRoles().stream().map(Role::getCode).sorted().toList());
         m.put("warehouseIds", u.getWarehouseIds().stream().sorted().toList());
+        m.put("ownerId", u.getOwnerId());
         return m;
     }
 }

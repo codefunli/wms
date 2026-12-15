@@ -7,7 +7,8 @@ import java.util.Set;
  *
  * @param warehouseIds  warehouses from user_warehouses
  * @param allWarehouses true for ADMIN, who may operate in every warehouse
- * @param ownerId       set for an API client bound to one owner (client): it sees and creates only that owner's data
+ * @param ownerId       set for an API client bound to one owner and for a client portal user: they see and create
+ *                      only that owner's data
  */
 public record AuthenticatedUser(Long id, String username, Set<String> permissions,
                                 Set<Long> warehouseIds, boolean allWarehouses, Long ownerId) {

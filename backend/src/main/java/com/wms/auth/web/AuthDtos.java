@@ -20,9 +20,13 @@ public final class AuthDtos {
     public record WarehouseRef(Long id, String code, String name) {
     }
 
+    /** owner: set for a client user, who works in the client portal (design doc 8.33). */
     public record MeResponse(Long id, String username, String fullName, String locale,
                              List<String> roles, List<String> permissions, List<WarehouseRef> warehouses,
-                             boolean mustChangePassword, boolean hasPin, int pdaLockMinutes) {
+                             boolean mustChangePassword, boolean hasPin, int pdaLockMinutes, OwnerRef owner) {
+    }
+
+    public record OwnerRef(Long id, String code, String name) {
     }
 
     public record ChangePasswordRequest(@NotBlank String currentPassword, @NotBlank String newPassword) {

@@ -1105,3 +1105,35 @@ flowchart LR
 **Chuyển dữ liệu cũ (V23):** tạo chủ hàng `DEFAULT` và gán cho mọi sản phẩm, nhà cung cấp, khách hàng và chứng từ đã có; ràng buộc duy nhất của SKU, mã vạch, mã đối tác, thiết lập đổi sang theo chủ hàng.
 
 **Đã thử:** test tự động cho hai chủ hàng cùng SKU và mã vạch, chứng từ trộn chủ hàng, đối tác của chủ hàng khác, nhận hàng quét mã trùng, tra mã không rõ chủ hàng, thiết lập riêng (nhập thừa 10 % qua với chủ hàng cho 20 %, bị chặn với chủ hàng theo mức kho 5 %), khách API gắn chủ hàng, tách phiếu điều chỉnh khi kiểm kê vị trí chung. Trên dữ liệu dev: migration giữ nguyên dữ liệu cũ dưới chủ hàng `DEFAULT`; tạo chủ hàng thứ hai và sản phẩm trùng SKU, mã vạch qua giao diện; lọc theo chủ hàng trên thanh tiêu đề.
+
+### 8.33. Cổng chủ hàng
+
+Từ bản 0.41, người của chủ hàng (khách thuê kho) tự đăng nhập để xem tồn kho, theo dõi đơn, gửi đơn xuất và báo hàng sắp nhập, không cần gọi điện hay gửi email cho kho. Cổng dùng chung trang đăng nhập với nhân viên kho; sau khi đăng nhập, tài khoản chủ hàng vào thẳng `/portal`, nhân viên kho vào màn hình vận hành.
+
+```mermaid
+flowchart LR
+  C["Client user<br/>users.owner_id"] -->|"PORTAL_VIEW, PORTAL_ORDER"| P["/api/v1/portal"]
+  P -->|"owner and warehouses<br/>from the token"| D[("stock, orders,<br/>reports of one owner")]
+  P -->|"create + confirm"| O["outbound / inbound order<br/>CONFIRMED"]
+  O -->|"notification"| S["Warehouse staff<br/>OUTBOUND_ALLOCATE / INBOUND_RECEIVE"]
+```
+
+| Quy tắc | Cách làm |
+|---|---|
+| Tài khoản | Người dùng có `owner_id` là tài khoản chủ hàng. Quản trị tạo ở Hệ thống → Người dùng: chọn chủ hàng, vai trò **Chủ hàng** (`CLIENT`) và kho được dùng. Tài khoản chủ hàng chỉ được có vai trò gồm toàn quyền cổng (`PORTAL_*`); quyền cổng chỉ dành cho tài khoản chủ hàng. Đổi chủ hàng, vai trò hay kho thì phiên đăng nhập cũ bị thu hồi |
+| Quyền | `PORTAL_VIEW`: xem tồn kho, đơn, báo cáo. `PORTAL_ORDER`: gửi và hủy đơn. Khi cấp token, tài khoản chủ hàng chỉ giữ quyền `PORTAL_*`, nhân viên kho không bao giờ có quyền `PORTAL_*`, dù vai trò ghi gì: mọi API vận hành kho đóng với chủ hàng, API cổng đóng với nhân viên |
+| Phạm vi dữ liệu | Chủ hàng và kho lấy từ token, không từ yêu cầu. Chứng từ, sản phẩm của chủ hàng khác hoặc ở kho không được gán trả về 404 (không lộ là có tồn tại) |
+| Chủ hàng ngừng hoạt động | Người của chủ hàng đó không đăng nhập được nữa |
+| Gửi đơn xuất | Chọn khách hàng (của chủ hàng) hoặc chỉ ghi người nhận, đơn vị vận chuyển (dùng chung), ngày cần giao, dòng hàng theo SKU và đơn vị quy đổi. Đơn vào kho ở trạng thái `CONFIRMED`, loại `SALES`; người có quyền `OUTBOUND_ALLOCATE` ở kho đó nhận thông báo `CLIENT_OUTBOUND` |
+| Báo hàng sắp nhập | Nhà cung cấp, ngày dự kiến, dòng hàng (có thể ghi lô, hạn dùng). Phiếu nhập `PURCHASE` ở trạng thái `CONFIRMED`; người có quyền `INBOUND_RECEIVE` nhận thông báo `CLIENT_INBOUND` |
+| Hủy | Đơn xuất hủy được khi kho chưa phân bổ (`DRAFT`, `CONFIRMED`); phiếu nhập hủy được khi chưa nhận hàng. Kho nhận thông báo `CLIENT_CANCELLED` |
+| Tồn kho | Mỗi sản phẩm một dòng: tồn thực tế, đã giữ cho đơn, có thể xuất (trạng thái `AVAILABLE` trừ phần đã giữ), tạm giữ / hỏng; mở xem theo lô và hạn dùng (hết hạn sớm trước). Không hiện vị trí trong kho |
+| Báo cáo | Xuất nhập tồn, sắp hết hạn, chậm luân chuyển, giao đúng hạn, luôn lọc theo chủ hàng của tài khoản; xem trên màn hình hoặc tải Excel, PDF |
+
+**API** (`/api/v1/portal`): `GET summary`, `GET stock`, `GET stock/{productId}/lots`, `GET products`, `GET partners?type=`, `GET/POST outbound-orders`, `GET outbound-orders/{id}`, `POST outbound-orders/{id}/cancel`, `GET/POST inbound-orders`, `GET inbound-orders/{id}`, `POST inbound-orders/{id}/cancel`, `GET reports`, `GET reports/{code}` (`format=json|xlsx|pdf`). Mọi yêu cầu đọc cần `warehouseId` của một kho được gán. `GET /auth/me` có thêm `owner` (mã, tên) với tài khoản chủ hàng.
+
+**Giao diện** (`/portal`): thanh trên cùng ghi mã và tên chủ hàng, kho (chọn được khi có nhiều kho), ngôn ngữ, đổi mật khẩu; các trang Tổng quan (số mã đang có tồn, lô hết hạn trong 30 ngày, đơn đang xử lý, hàng sắp nhập, số đơn theo trạng thái), Tồn kho, Đơn xuất, Thông báo nhập, Báo cáo. Lần đăng nhập đầu phải đổi mật khẩu tạm như nhân viên kho.
+
+**Chuyển dữ liệu (V24):** cột `users.owner_id`, quyền `PORTAL_VIEW`, `PORTAL_ORDER`, vai trò `CLIENT`.
+
+**Đã thử:** test tự động cho tài khoản chủ hàng (vai trò sai bị từ chối, token chỉ có quyền cổng, API kho trả 403, API cổng trả 403 với nhân viên), tồn kho chỉ của chủ hàng mình, sản phẩm và chứng từ của chủ hàng khác trả 404, kho không được gán trả 403, gửi đơn xuất vào kho ở trạng thái đã xác nhận kèm thông báo, hàng của chủ hàng khác trên đơn bị từ chối, hủy đơn trước và sau khi phân bổ, gửi và hủy báo hàng sắp nhập, báo cáo được phép và không được phép, tải PDF, chủ hàng ngừng hoạt động không đăng nhập được.
